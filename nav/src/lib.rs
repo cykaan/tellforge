@@ -2,7 +2,8 @@
 //!
 //! - [`NavGrid`]: the ground as a grid of 1 m cells (by default): the height to stand at in each
 //!   cell, or nothing where no one can walk (inside or on top of buildings, under trees, too
-//!   steep). The factory makes it from the map; the player gets it as a small `.rrn` file.
+//!   steep). The factory makes it from the map; the player gets it as a tiny `.rrn` file (which
+//!   cells are walkable) and works the heights out from the map itself.
 //! - [`Finder`]: the shortest way between two cells (A*), straightened where the way is clear.
 //! - [`Crowd`]: walkers that keep choosing somewhere new to go and walk there, following the
 //!   ground's height and keeping a little apart.
@@ -146,31 +147,82 @@ impl NavGrid {
     }
 }
 
-const MAGIC: &[u8; 4] = b"RRN1";
+/// The grid that covers a set of points with cells of `cell` metres: (origin, w, h).
+pub fn layout(positions: &[[f32; 3]], cell: f32) -> ([f32; 2], usize, usize) {
+    if positions.is_empty() {
+        return ([0.0; 2], 0, 0);
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in positions {
+        lo = [lo[0].min(p[0]), lo[1].min(p[2])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[2])];
+    }
+    let (w, h) = (
+        ((hi[0] - lo[0]) / cell) as usize + 1,
+        ((hi[1] - lo[1]) / cell) as usize + 1,
+    );
+    ([lo[0] + cell / 2.0, lo[1] + cell / 2.0], w, h)
+}
 
-/// `.rrn` layout (little-endian): `RRN1`, f32 origin x, origin z, cell, max step, u32 w, h,
-/// f32 lowest height, height step; then one bit per cell (walkable), then per cell the height in
-/// steps above the lowest as an i16 difference from the cell before (row by row; a cell no one can
-/// walk repeats the one before). Ground changes slowly, so the differences are mostly 0 and ±1
-/// and the file shrinks a lot under gzip.
+/// For every cell centre, the height of the first thing met looking straight down from above
+/// (the highest triangle over that point): ground, road, roof or tree top. NaN where there is
+/// nothing. The factory and the player both use this, so they always agree on the heights.
+pub fn heights_from_above(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    origin: [f32; 2],
+    cell: f32,
+    w: usize,
+    h: usize,
+) -> Vec<f32> {
+    let mut out = vec![f32::NAN; w * h];
+    for t in indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| positions.get(i as usize).copied().unwrap_or([f32::NAN; 3]));
+        let det = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+        if det.abs() < 1e-9 || det.is_nan() {
+            continue; // seen edge-on from above (a wall) or broken
+        }
+        let to_cell = |v: f32, o: f32| (v - o) / cell;
+        let (x0, x1) = (a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]));
+        let (z0, z1) = (a[2].min(b[2]).min(c[2]), a[2].max(b[2]).max(c[2]));
+        let i0 = to_cell(x0, origin[0]).ceil().max(0.0) as usize;
+        let k0 = to_cell(z0, origin[1]).ceil().max(0.0) as usize;
+        let i1 = (to_cell(x1, origin[0]).floor() as i64).min(w as i64 - 1);
+        let k1 = (to_cell(z1, origin[1]).floor() as i64).min(h as i64 - 1);
+        if i1 < 0 || k1 < 0 {
+            continue;
+        }
+        for k in k0..=k1 as usize {
+            for i in i0..=i1 as usize {
+                let (px, pz) = (origin[0] + i as f32 * cell, origin[1] + k as f32 * cell);
+                let u = ((px - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (pz - a[2])) / det;
+                let v = ((b[0] - a[0]) * (pz - a[2]) - (px - a[0]) * (b[2] - a[2])) / det;
+                const E: f32 = -1e-5;
+                if u >= E && v >= E && u + v <= 1.0 - E {
+                    let y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]);
+                    let o = &mut out[k * w + i];
+                    if o.is_nan() || y > *o {
+                        *o = y;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+const MAGIC: &[u8; 4] = b"RRN2";
+
+/// `.rrn` layout (little-endian): `RRN2`, f32 origin x, origin z, cell, max step, u32 w, h, then
+/// one bit per cell: can someone walk there. Heights are not stored: the player works them out
+/// from the map with [`heights_from_above`], exactly as the factory did, so the file is tiny.
 pub fn encode(g: &NavGrid) -> Vec<u8> {
-    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    for h in g.heights.iter().filter(|h| !h.is_nan()) {
-        lo = lo.min(*h);
-        hi = hi.max(*h);
-    }
-    if lo > hi {
-        (lo, hi) = (0.0, 0.0);
-    }
-    let step = ((hi - lo) / 60_000.0).max(0.02);
     let mut o = MAGIC.to_vec();
     for f in [g.origin[0], g.origin[1], g.cell, g.max_step] {
         o.extend_from_slice(&f.to_le_bytes());
     }
     o.extend_from_slice(&(g.w as u32).to_le_bytes());
     o.extend_from_slice(&(g.h as u32).to_le_bytes());
-    o.extend_from_slice(&lo.to_le_bytes());
-    o.extend_from_slice(&step.to_le_bytes());
     let mut bits = vec![0u8; g.heights.len().div_ceil(8)];
     for (i, h) in g.heights.iter().enumerate() {
         if !h.is_nan() {
@@ -178,20 +230,12 @@ pub fn encode(g: &NavGrid) -> Vec<u8> {
         }
     }
     o.extend_from_slice(&bits);
-    let mut prev = 0i32;
-    for h in &g.heights {
-        let q = if h.is_nan() {
-            prev
-        } else {
-            ((h - lo) / step).round() as i32
-        };
-        o.extend_from_slice(&((q - prev) as i16).to_le_bytes());
-        prev = q;
-    }
     o
 }
 
-pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
+/// Reads a `.rrn` file; the heights come from the map it was made for (its positions and
+/// triangles, as the player has them).
+pub fn decode(b: &[u8], positions: &[[f32; 3]], indices: &[u32]) -> Result<NavGrid, String> {
     let cut = || "ground file (.rrn) is cut short".to_string();
     if b.get(..4) != Some(MAGIC) {
         return Err("not a Rustreal ground file (.rrn)".into());
@@ -206,7 +250,6 @@ pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
     };
     let (origin, cell, max_step) = ([f(4)?, f(8)?], f(12)?, f(16)?);
     let (w, h) = (u(20)?, u(24)?);
-    let (lo, step) = (f(28)?, f(32)?);
     let n = w
         .checked_mul(h)
         .filter(|n| *n <= 1 << 28)
@@ -214,18 +257,12 @@ pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
     if cell.is_nan() || cell <= 0.0 {
         return Err("ground file has a bad cell size".into());
     }
-    let bits = b.get(36..36 + n.div_ceil(8)).ok_or_else(cut)?;
-    let at = 36 + n.div_ceil(8);
-    let deltas = b.get(at..at + n * 2).ok_or_else(cut)?;
-    let mut heights = Vec::with_capacity(n);
-    let mut q = 0i32;
-    for (i, d) in deltas.as_chunks::<2>().0.iter().enumerate() {
-        q += i16::from_le_bytes(*d) as i32;
-        heights.push(if bits[i / 8] & (1 << (i % 8)) != 0 {
-            lo + q as f32 * step
-        } else {
-            f32::NAN
-        });
+    let bits = b.get(28..28 + n.div_ceil(8)).ok_or_else(cut)?;
+    let mut heights = heights_from_above(positions, indices, origin, cell, w, h);
+    for (i, hgt) in heights.iter_mut().enumerate() {
+        if bits[i / 8] & (1 << (i % 8)) == 0 {
+            *hgt = f32::NAN;
+        }
     }
     Ok(NavGrid {
         origin,
@@ -624,31 +661,99 @@ mod tests {
         }
     }
 
+    /// A 30 x 30 m slope (rising 0.1 m per metre east) with a 4 m tall block standing on it.
+    fn hill_with_block() -> (Vec<[f32; 3]>, Vec<u32>) {
+        let mut pos = vec![
+            [0.0, 0.0, 0.0],
+            [30.0, 3.0, 0.0],
+            [30.0, 3.0, 30.0],
+            [0.0, 0.0, 30.0],
+        ];
+        let mut idx = vec![0, 1, 2, 0, 2, 3];
+        let roof = [
+            [10.0, 5.0, 10.0],
+            [14.0, 5.4, 10.0],
+            [14.0, 5.4, 14.0],
+            [10.0, 5.0, 14.0],
+        ];
+        pos.extend(roof);
+        idx.extend([4, 5, 6, 4, 6, 7]);
+        // A wall, seen edge-on from above: ignored.
+        pos.extend([[10.0, 0.0, 10.0], [10.0, 5.0, 10.0], [10.0, 5.0, 14.0]]);
+        idx.extend([8, 9, 10]);
+        (pos, idx)
+    }
+
     #[test]
-    fn ground_file_round_trips() {
-        let g = yard();
-        let d = decode(&encode(&g)).unwrap();
+    fn heights_are_what_you_meet_looking_down() {
+        let (pos, idx) = hill_with_block();
+        let (origin, w, h) = layout(&pos, 1.0);
+        let hs = heights_from_above(&pos, &idx, origin, 1.0, w, h);
+        let at = |x: f32, z: f32| {
+            let i = ((x - origin[0]) / 1.0).round() as usize
+                + ((z - origin[1]) / 1.0).round() as usize * w;
+            hs[i]
+        };
+        assert!(
+            (at(5.5, 5.5) - 0.55).abs() < 1e-4,
+            "slope: {}",
+            at(5.5, 5.5)
+        );
+        assert!(
+            (at(12.5, 12.5) - 5.25).abs() < 1e-4,
+            "roof: {}",
+            at(12.5, 12.5)
+        );
+        // Cell centres run from 0.5 to 30.5 m; the last row and column lie just off the slope.
+        let over =
+            |i: usize| origin[0] + (i % w) as f32 <= 30.0 && origin[1] + (i / w) as f32 <= 30.0;
+        assert!(
+            (0..w * h).filter(|i| over(*i)).all(|i| !hs[i].is_nan()),
+            "the slope covers every cell over it"
+        );
+    }
+
+    #[test]
+    fn ground_file_is_only_the_walkable_cells_and_gives_back_the_same_heights() {
+        let (pos, idx) = hill_with_block();
+        let (origin, w, h) = layout(&pos, 1.0);
+        let mut heights = heights_from_above(&pos, &idx, origin, 1.0, w, h);
+        for (i, v) in heights.iter_mut().enumerate() {
+            if *v > 4.0 || i % 7 == 0 {
+                *v = f32::NAN;
+            }
+        }
+        let g = NavGrid {
+            origin,
+            cell: 1.0,
+            w,
+            h,
+            max_step: 0.4,
+            heights,
+        };
+        let e = encode(&g);
+        assert_eq!(e.len(), 28 + (w * h).div_ceil(8));
+        let d = decode(&e, &pos, &idx).unwrap();
         assert_eq!(
             (d.w, d.h, d.cell, d.origin, d.max_step),
             (g.w, g.h, g.cell, g.origin, g.max_step)
         );
         for (a, b) in d.heights.iter().zip(&g.heights) {
-            assert_eq!(a.is_nan(), b.is_nan());
-            if !a.is_nan() {
-                assert!((a - b).abs() < 0.011, "{a} vs {b}");
-            }
+            assert!(a.is_nan() && b.is_nan() || a == b, "{a} vs {b}");
         }
     }
 
     #[test]
     fn broken_ground_files_are_refused() {
+        let (pos, idx) = hill_with_block();
         let e = encode(&yard());
-        for cut in [0, 3, 20, 40, e.len() - 1] {
-            assert!(decode(&e[..cut]).is_err(), "cut at {cut}");
+        for cut in [0, 3, 20, 27, e.len() - 1] {
+            assert!(decode(&e[..cut], &pos, &idx).is_err(), "cut at {cut}");
         }
         let mut huge = e.clone();
         huge[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(decode(&huge).is_err());
+        assert!(decode(&huge, &pos, &idx).is_err());
+        assert!(decode(b"RRN1", &pos, &idx).is_err());
     }
 
     #[test]

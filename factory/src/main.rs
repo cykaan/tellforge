@@ -397,41 +397,15 @@ fn walk_speed(m: &rr_format::Model) -> f32 {
 const CELL: f32 = 1.0;
 const STEP: f32 = 0.4;
 
-/// The ground walkers can use: for each 1 m cell the first thing straight below (ground, road,
-/// roof or tree top), kept only where all eight neighbours are within a step of it (so a metre
+/// The ground walkers can use: for each 1 m cell the first thing met looking straight down (ground,
+/// road, roof or tree top), kept only where all eight neighbours are within a step of it (so a metre
 /// clear of walls, kerbs too high and edges) and only in the largest connected piece (roofs,
 /// closed yards and tree tops drop out). Works on hills: nothing assumes the ground is flat.
 fn ground_grid(map: &rr_format::MapMesh) -> Result<rr_nav::NavGrid, String> {
-    if map.positions.is_empty() {
-        return Ok(rr_nav::NavGrid {
-            origin: [0.0; 2],
-            cell: CELL,
-            w: 0,
-            h: 0,
-            max_step: STEP,
-            heights: Vec::new(),
-        });
-    }
-    let obstacles = rr_physics::Obstacles::new(map)?;
-    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for p in &map.positions {
-        lo = [lo[0].min(p[0]), lo[1].min(p[2])];
-        hi = [hi[0].max(p[0]), hi[1].max(p[2])];
-    }
-    let (w, h) = (
-        ((hi[0] - lo[0]) / CELL) as usize + 1,
-        ((hi[1] - lo[1]) / CELL) as usize + 1,
-    );
-    let origin = [lo[0] + CELL / 2.0, lo[1] + CELL / 2.0];
-    let first: Vec<f32> = (0..w * h)
-        .map(|i| {
-            let (x, z) = (
-                origin[0] + (i % w) as f32 * CELL,
-                origin[1] + (i / w) as f32 * CELL,
-            );
-            obstacles.first_below(x, z).unwrap_or(f32::NAN)
-        })
-        .collect();
+    // The player works the same heights out from the same packed map (see rr_nav::decode).
+    let map = rr_format::decode(&rr_format::encode(map))?;
+    let (origin, w, h) = rr_nav::layout(&map.positions, CELL);
+    let first = rr_nav::heights_from_above(&map.positions, &map.indices, origin, CELL, w, h);
     // A metre clear of every edge: all eight neighbours there and within a step.
     let mut heights: Vec<f32> = (0..w * h)
         .map(|i| {
@@ -925,17 +899,18 @@ mod tests {
             g.heights.iter().all(|h| h.is_nan() || h.abs() < 1.0),
             "nothing walkable up high (roofs)"
         );
-        let o = rr_physics::Obstacles::new(&map).unwrap();
-        let roof = (0..g.w * g.h).find(|&i| {
-            let c = g.centre(i);
-            o.first_below(c[0], c[1]).is_some_and(|y| y > 5.0)
-        });
-        assert!(roof.is_some_and(|i| !g.walkable(i)));
+        let above =
+            rr_nav::heights_from_above(&map.positions, &map.indices, g.origin, g.cell, g.w, g.h);
+        let roofs = (0..g.w * g.h).filter(|&i| above[i] > 5.0).count();
+        assert!(
+            roofs > 1000 && (0..g.w * g.h).all(|i| above[i] <= 5.0 || !g.walkable(i)),
+            "roofs are not walkable"
+        );
         let starts = start_places(&g, 16.0, 1000);
         assert!(starts.len() >= 400, "{} starts", starts.len());
         let packed = gzip(&rr_nav::encode(&g));
         eprintln!("ground file {} bytes gzipped", packed.len());
-        assert!(packed.len() < 200_000);
+        assert!(packed.len() < 5_000);
         let v = walk_speed(&model);
         assert!((1.0..4.0).contains(&v), "walking speed {v}");
     }

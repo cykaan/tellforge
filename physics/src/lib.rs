@@ -1,9 +1,6 @@
 //! Rustreal physics (Rapier). Only games whose recipe has a `[physics]` part get it, so games
 //! without it stay small.
 //!
-//! [`Obstacles`] is for build time: the factory uses it to find the ground walkers can use, so the
-//! game itself needs no physics for that.
-//!
 //! First piece: boxes dropped over the map. The map's own triangles are the ground and walls they
 //! hit, so they land on roofs and streets and pile up. The interface uses plain arrays so the
 //! players do not depend on Rapier's maths types.
@@ -53,36 +50,6 @@ impl Seq {
             .wrapping_mul(6364136223846793005)
             .wrapping_add(1442695040888963407);
         (self.0 >> 40) as f32 / (1u64 << 24) as f32
-    }
-}
-
-/// The map as something to bump into, for checking where things fit.
-pub struct Obstacles {
-    mesh: rapier3d::parry::shape::TriMesh,
-}
-
-impl Obstacles {
-    pub fn new(map: &rr_format::MapMesh) -> Result<Obstacles, String> {
-        let vertices = map
-            .positions
-            .iter()
-            .map(|p| Vector::new(p[0], p[1], p[2]))
-            .collect();
-        let triangles = map.indices.as_chunks::<3>().0.to_vec();
-        let mesh = rapier3d::parry::shape::TriMesh::new(vertices, triangles)
-            .map_err(|e| format!("map collision mesh: {e}"))?;
-        Ok(Obstacles { mesh })
-    }
-
-    /// Height of the first thing straight down from high above (x, z): the ground, or a roof,
-    /// a tree top or anything else in the way. `None` off the map.
-    pub fn first_below(&self, x: f32, z: f32) -> Option<f32> {
-        use rapier3d::parry::query::{Ray, RayCast};
-        let top = self.mesh.local_aabb().maxs.y + 10.0;
-        let down = Ray::new(Vector::new(x, top, z), Vector::new(0.0, -1.0, 0.0));
-        self.mesh
-            .cast_local_ray(&down, f32::MAX, true)
-            .map(|t| top - t)
     }
 }
 
@@ -311,14 +278,6 @@ mod tests {
         let t = std::time::Instant::now();
         w.advance(3600.0);
         assert!(t.elapsed().as_secs() < 5);
-    }
-
-    #[test]
-    fn first_thing_below_is_the_floor_or_the_roof() {
-        let o = Obstacles::new(&town()).unwrap();
-        assert_eq!(o.first_below(30.0, 30.0), Some(0.0));
-        assert_eq!(o.first_below(0.0, 0.0), Some(10.0));
-        assert_eq!(o.first_below(80.0, 0.0), None);
     }
 
     #[test]
