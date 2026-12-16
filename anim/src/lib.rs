@@ -105,6 +105,16 @@ impl Rig {
         }
     }
 
+    /// Length of the whole show.
+    pub fn seconds(&self) -> f32 {
+        self.seconds
+    }
+
+    /// The node everything else hangs from.
+    pub fn root(&self) -> usize {
+        self.order.first().copied().unwrap_or(0)
+    }
+
     /// World matrices of every node, `t` seconds after the start.
     pub fn pose(&mut self, t: f32, out: &mut Vec<Mat4>) {
         self.now.clone_from(&self.rest);

@@ -1,0 +1,16 @@
+# A real hillside: part of Malatya with its real ground heights (36 m from lowest to highest).
+# Walkers find their own way up and down the streets.
+# Map data (c) OpenStreetMap contributors, ODbL. Elevation: see malatya_pilot_dem.source.txt.
+name = "Yokuşlu mahalle"
+
+[map]
+osm = "malatya_pilot.osm"
+terrain = "malatya_pilot_dem.asc"   # real ground heights (ESRI ASCII grid), for hills
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 150
+spacing = 12
+
+[camera]
+view = "far"

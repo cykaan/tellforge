@@ -2,6 +2,8 @@
 //! The static map is merged into one vertex buffer and drawn in one call; every part of the
 //! walking robot is drawn for all robots at once (instancing). Logs "rr-ready" and "rr-fps N".
 
+#[cfg(feature = "physics")]
+use glam::Quat;
 use glam::{Mat4, Vec3};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -48,8 +50,10 @@ struct Config {
     eye: Option<[Vec3; 2]>,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
-    /// Where walkers may stand (x, z), chosen by the factory clear of buildings; empty: a grid.
+    /// Where walkers start (x, z), chosen by the factory on open ground; empty: a grid.
     spots: Vec<[f32; 2]>,
+    /// Walking speed when the game has a ground file: walkers then find their own way.
+    speed: Option<f32>,
 }
 
 fn game_config() -> Config {
@@ -77,6 +81,7 @@ fn game_config() -> Config {
                     num("spread", 60.0) as f32,
                 )
             }),
+            speed: get(&c, "speed").and_then(|v| v.as_f64()).map(|v| v as f32),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -117,6 +122,7 @@ fn game_config() -> Config {
         eye: None,
         boxes: None,
         spots: Vec::new(),
+        speed: None,
     }
 }
 
@@ -166,13 +172,13 @@ struct App {
     map: (wgpu::Buffer, u32),
     identity: wgpu::Buffer,
     parts: Vec<Part>,
-    rig: rr_anim::Rig,
-    offsets: Vec<Vec3>,
+    walkers: rr_play::Walkers,
+    map_lo: Vec3,
+    map_hi: Vec3,
     inst: Vec<wgpu::Buffer>,
     #[cfg(feature = "physics")]
     boxes: Option<Boxes>,
     last: f64,
-    scratch: Vec<Mat4>,
     start: f64,
     frames: u32,
     since: f64,
@@ -280,9 +286,54 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX,
         });
 
-        // The walker: one buffer per mesh, in the node's own space.
+        // The walker and where each one goes.
         let walker = rr_format::decode_model(&walker_rra).map_err(|e| JsValue::from_str(&e))?;
-        let rig = rr_anim::Rig::new(&walker);
+        let cfg = game_config();
+        let n = cfg.walkers;
+        let walkers = match cfg.speed {
+            // The game has a ground file: walkers find their own way over it.
+            Some(speed) if !cfg.spots.is_empty() => {
+                let ground = rr_nav::decode(&fetch("ground.rrn").await?)
+                    .map_err(|e| JsValue::from_str(&e))?;
+                let starts = &cfg.spots[..n.min(cfg.spots.len())];
+                rr_play::Walkers::own_way(&walker, ground, starts, speed)
+            }
+            _ => {
+                let side = (n as f32).sqrt().ceil() as usize;
+                let d = cfg.spacing;
+                let places = if cfg.spots.is_empty() {
+                    (0..n)
+                        .map(|i| {
+                            Vec3::new(
+                                (i % side) as f32 * d - 60.0,
+                                0.0,
+                                (i / side) as f32 * d - 60.0,
+                            )
+                        })
+                        .collect()
+                } else {
+                    // They stay where they are, on the ground there.
+                    let ground = rr_nav::decode(&fetch("ground.rrn").await?)
+                        .map_err(|e| JsValue::from_str(&e))?;
+                    let y = |s: &[f32; 2]| ground.height_at(*s).unwrap_or(0.0);
+                    cfg.spots
+                        .iter()
+                        .take(n)
+                        .map(|s| Vec3::new(s[0], y(s), s[1]))
+                        .collect()
+                };
+                rr_play::Walkers::fixed(&walker, places)
+            }
+        };
+        let n = walkers.count();
+        // The map's extent, for the camera.
+        let (mut map_lo, mut map_hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for p in &map.positions {
+            map_lo = map_lo.min(Vec3::from(*p));
+            map_hi = map_hi.max(Vec3::from(*p));
+        }
+
+        // The walker: one buffer per mesh, in the node's own space.
         let parts = walker
             .parts
             .iter()
@@ -296,28 +347,6 @@ impl App {
                 }),
             })
             .collect::<Vec<_>>();
-        let cfg = game_config();
-        let n = cfg.walkers;
-        let side = (n as f32).sqrt().ceil() as usize;
-        let d = cfg.spacing;
-        let offsets: Vec<Vec3> = if cfg.spots.is_empty() {
-            (0..n)
-                .map(|i| {
-                    Vec3::new(
-                        (i % side) as f32 * d - 60.0,
-                        0.0,
-                        (i / side) as f32 * d - 60.0,
-                    )
-                })
-                .collect()
-        } else {
-            // The factory's places: as many as asked, or all there are.
-            cfg.spots
-                .iter()
-                .take(n)
-                .map(|s| Vec3::new(s[0], 0.0, s[1]))
-                .collect()
-        };
         let inst = parts
             .iter()
             .map(|_| {
@@ -464,13 +493,13 @@ impl App {
             map: (map_buf, verts.len() as u32),
             identity,
             parts,
-            rig,
-            offsets,
+            walkers,
+            map_lo,
+            map_hi,
             inst,
             #[cfg(feature = "physics")]
             boxes,
             last: now(),
-            scratch: Vec::new(),
             start: now(),
             frames: 0,
             since: now(),
@@ -481,19 +510,17 @@ impl App {
     }
 
     fn frame(&mut self) {
-        let t = ((now() - self.start) / 1000.0) as f32;
-        self.rig.pose(t, &mut self.scratch);
-        for (part, buf) in self.parts.iter().zip(&self.inst) {
-            let mats: Vec<[f32; 16]> = self
-                .offsets
-                .iter()
-                .map(|o| (Mat4::from_translation(*o) * self.scratch[part.node]).to_cols_array())
-                .collect();
-            self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&mats));
-        }
         let now_ms = now();
         let dt = ((now_ms - self.last) / 1000.0) as f32;
         self.last = now_ms;
+        self.walkers
+            .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        let mut mats = Vec::new();
+        for (part, buf) in self.parts.iter().zip(&self.inst) {
+            mats.clear();
+            self.walkers.instances(part.node, &mut mats);
+            self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&mats));
+        }
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {
             b.world.advance(dt);
@@ -504,7 +531,7 @@ impl App {
                 .map(|(t, r)| {
                     Mat4::from_scale_rotation_translation(
                         Vec3::splat(b.size),
-                        glam::Quat::from_array(*r),
+                        Quat::from_array(*r),
                         Vec3::from(*t),
                     )
                     .to_cols_array()
@@ -517,18 +544,13 @@ impl App {
         let _ = dt;
         let aspect = self.config.width as f32 / self.config.height as f32;
         #[allow(deprecated)]
-        let vp = Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0)
-            * if self.near {
-                Mat4::look_at_rh(
-                    Vec3::new(-52.0, 10.0, -36.0),
-                    Vec3::new(-54.0, 1.0, -58.0),
-                    Vec3::Y,
-                )
-            } else if let Some([eye, target]) = self.eye {
-                Mat4::look_at_rh(eye, target, Vec3::Y)
-            } else {
-                Mat4::look_at_rh(Vec3::new(0.0, 140.0, 220.0), Vec3::ZERO, Vec3::Y)
+        let vp = Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0) * {
+            let (eye, at) = match self.eye {
+                Some([eye, at]) if !self.near => (eye, at),
+                _ => rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
             };
+            Mat4::look_at_rh(eye, at, Vec3::Y)
+        };
         let mut g = vp.to_cols_array().to_vec();
         g.extend([0.4, 1.0, 0.6, 0.0]);
         self.queue
@@ -573,7 +595,7 @@ impl App {
             pass.set_vertex_buffer(0, self.map.0.slice(..));
             pass.set_vertex_buffer(1, self.identity.slice(..));
             pass.draw(0..self.map.1, 0..1);
-            let n = self.offsets.len() as u32;
+            let n = self.walkers.count() as u32;
             for (part, buf) in self.parts.iter().zip(&self.inst) {
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_vertex_buffer(1, buf.slice(..));
@@ -593,7 +615,7 @@ impl App {
         if !self.ready {
             self.ready = true;
             self.since = ms;
-            log(&format!("rr-ready walkers={}", self.offsets.len()));
+            log(&format!("rr-ready walkers={}", self.walkers.count()));
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
                 log(&format!("rr-physics boxes={}", b.world.box_count()));

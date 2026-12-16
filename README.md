@@ -17,6 +17,7 @@ name = "Mahalle yürüyüşü"
 [map]                        # Fl0wers
 osm = "ornek_mahalle.osm"
 season = "summer"
+# terrain = "heights.asc"    # real ground heights, for hills
 
 [[crowd]]                    # kımıltı + Sculta-TR
 model = "walker.kimilti"
@@ -52,7 +53,8 @@ view = "crowd"               # in front of them, from the side with the clearest
 ```
 
 Clips written `klip ad, döngü` go round and round; the others play once and stay at their end.
-Without `play` the model repeats its first clip.
+With `play` the crowd stays where it stands; without it, walkers go about their own way playing the
+first clip.
 
 ## Parts
 
@@ -60,7 +62,9 @@ Without `play` the model repeats its first clip.
 - `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
 - `anim`: plays a model's clips and eases from one into the next; shared by the players
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
-  uses it to place walkers where their walk stays clear of buildings
+  uses it to find the ground walkers can use
+- `nav`: the ground as a grid, the way from here to there, and a crowd that keeps going places
+- `players/common`: what both players share (the walk animation, walkers on their own ways)
 - `players/thin`: the player (wgpu, browser first)
 - `players/webgl`: trial player drawing with WebGL2 directly (measurement 3)
 - `players/bevy`: the Bevy player used for comparison
@@ -70,7 +74,8 @@ Without `play` the model repeats its first clip.
 - [Measurement 3: WebGL2 directly vs wgpu](docs/measurements/2026-12-16-webgl-vs-wgpu.md)
 - [Measurement 4: physics only where the recipe asks](docs/measurements/2026-12-16-physics.md)
 - [Measurement 5: walkers kept clear of buildings](docs/measurements/2026-12-16-walk-clear.md)
-- [Measurement 6: many moves per model](docs/measurements/2026-12-16-clips.md)
+- [Measurement 6: walkers find their own way, also on hills](docs/measurements/2026-12-16-own-way.md)
+- [Measurement 7: many moves per model](docs/measurements/2026-12-16-clips.md)
 
 ## License
 

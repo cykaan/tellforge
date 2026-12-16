@@ -1,8 +1,8 @@
 //! Rustreal physics (Rapier). Only games whose recipe has a `[physics]` part get it, so games
 //! without it stay small.
 //!
-//! [`Obstacles`] is for build time: the factory uses it to put walkers only where their walk
-//! never touches a building, so the game itself needs no physics for that.
+//! [`Obstacles`] is for build time: the factory uses it to find the ground walkers can use, so the
+//! game itself needs no physics for that.
 //!
 //! First piece: boxes dropped over the map. The map's own triangles are the ground and walls they
 //! hit, so they land on roofs and streets and pile up. The interface uses plain arrays so the
@@ -85,50 +85,15 @@ impl Obstacles {
         !self.mesh.intersects_local_ray(&ray, 1.0)
     }
 
-    /// True when an upright person (a capsule `radius` wide and `height` tall, its feet 0.25 m
-    /// above `at`'s height so the ground itself does not count) can follow `path`, moved to `at`,
-    /// without touching anything and with open sky above (so not inside a building, nor under a
-    /// roof or a tree). The path is checked every half metre.
-    pub fn path_is_free(&self, path: &[[f32; 3]], at: [f32; 3], radius: f32, height: f32) -> bool {
-        let lift = 0.25;
-        let half = ((height - lift) / 2.0 - radius).max(0.0);
-        let body = rapier3d::parry::shape::Capsule::new_y(half, radius);
-        let here = rapier3d::parry::math::Pose::identity();
-        let fits = |p: [f32; 3]| {
-            use rapier3d::parry::query::{Ray, RayCast};
-            let centre = Vector::new(p[0] + at[0], at[1] + lift + radius + half, p[2] + at[2]);
-            // Nothing overhead: a path can sit inside a building without touching its walls.
-            let up = Ray::new(centre, Vector::new(0.0, 1.0, 0.0));
-            if self.mesh.intersects_local_ray(&up, 1000.0) {
-                return false;
-            }
-            !rapier3d::parry::query::intersection_test(
-                &rapier3d::parry::math::Pose::from_translation(centre),
-                &body,
-                &here,
-                &self.mesh,
-            )
-            .map_or(true, |i| i.intersecting)
-        };
-        let mut points = path.iter().copied();
-        let Some(mut prev) = points.next() else {
-            return fits([0.0; 3]);
-        };
-        if !fits(prev) {
-            return false;
-        }
-        for p in points.chain(path.first().copied()) {
-            let d = ((p[0] - prev[0]).powi(2) + (p[2] - prev[2]).powi(2)).sqrt();
-            let n = (d / 0.5).ceil().max(1.0) as usize;
-            for i in 1..=n {
-                let t = i as f32 / n as f32;
-                if !fits(std::array::from_fn(|k| prev[k] + (p[k] - prev[k]) * t)) {
-                    return false;
-                }
-            }
-            prev = p;
-        }
-        true
+    /// Height of the first thing straight down from high above (x, z): the ground, or a roof,
+    /// a tree top or anything else in the way. `None` off the map.
+    pub fn first_below(&self, x: f32, z: f32) -> Option<f32> {
+        use rapier3d::parry::query::{Ray, RayCast};
+        let top = self.mesh.local_aabb().maxs.y + 10.0;
+        let down = Ray::new(Vector::new(x, top, z), Vector::new(0.0, -1.0, 0.0));
+        self.mesh
+            .cast_local_ray(&down, f32::MAX, true)
+            .map(|t| top - t)
     }
 }
 
@@ -360,30 +325,11 @@ mod tests {
     }
 
     #[test]
-    fn walk_paths_that_hit_the_block_are_refused() {
+    fn first_thing_below_is_the_floor_or_the_roof() {
         let o = Obstacles::new(&town()).unwrap();
-        let square = [
-            [0.0, 0.0, 0.0],
-            [4.0, 0.0, 0.0],
-            [4.0, 0.0, 4.0],
-            [0.0, 0.0, 4.0],
-        ];
-        assert!(
-            o.path_is_free(&square, [20.0, 0.0, 20.0], 0.4, 1.8),
-            "open floor"
-        );
-        assert!(
-            !o.path_is_free(&square, [0.0, 0.0, 0.0], 0.4, 1.8),
-            "inside the block"
-        );
-        assert!(
-            !o.path_is_free(&square, [-13.0, 0.0, -2.0], 0.4, 1.8),
-            "walks into the wall"
-        );
-        assert!(
-            o.path_is_free(&square, [-15.0, 0.0, -2.0], 0.4, 1.8),
-            "passes beside the wall"
-        );
+        assert_eq!(o.first_below(30.0, 30.0), Some(0.0));
+        assert_eq!(o.first_below(0.0, 0.0), Some(10.0));
+        assert_eq!(o.first_below(80.0, 0.0), None);
     }
 
     #[test]

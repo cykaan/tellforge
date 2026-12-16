@@ -17,3 +17,7 @@ gltf = { version = "1.4.1", default-features = false, features = ["utils", "name
 glam = "0.33"
 flate2 = "1"
 rr-physics = { path = "../physics" }
+rr-nav = { path = "../nav" }
+
+[dev-dependencies]
+rr-play = { path = "../players/common" }
