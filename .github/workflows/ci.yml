@@ -1,0 +1,66 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # the whole history
+      - name: Check every commit for access tokens, keys and secret files
+        run: python3 scripts/check_secrets.py --history
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check -p rr-factory -p rr-thin
+      - run: cargo clippy --release -p rr-factory --all-targets -- -D warnings
+      - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo test --release -p rr-factory
+  game:
+    # The whole road: the three tools, the player, then both example recipes.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with: { repository: cykaan/fl0wers, path: tools/fl0wers }
+      - uses: actions/checkout@v4
+        with: { repository: cykaan/kimilti, path: tools/kimilti }
+      - uses: actions/checkout@v4
+        with: { repository: cykaan/sculta-tr, path: tools/sculta-tr }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            tools/fl0wers -> target
+            tools/kimilti -> target
+            tools/sculta-tr -> target
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: wasm-bindgen-cli@0.2.130
+      - name: Build the tools
+        run: |
+          cargo build --release -p fl0wers-cli --manifest-path tools/fl0wers/Cargo.toml
+          cargo build --release --manifest-path tools/kimilti/Cargo.toml --bin kimilti
+          cargo build --release -p sculta-cli --manifest-path tools/sculta-tr/Cargo.toml
+      - run: scripts/build-player.sh
+      - run: cargo build --release -p rr-factory
+      - name: Build both example games
+        run: |
+          export PATH="$PWD/tools/fl0wers/target/release:$PWD/tools/kimilti/target/release:$PWD/tools/sculta-tr/target/release:$PATH"
+          for g in mahalle kis-harabe; do
+            target/release/rr build games/$g/recipe.toml -o out/$g
+            for f in index.html rr.js rr_bg.wasm game.js; do test -s out/$g/$f; done
+            grep -q '"walker.glb"' out/$g/game.js
+          done

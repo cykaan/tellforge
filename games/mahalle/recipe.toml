@@ -1,0 +1,19 @@
+# Rustreal recipe: one small game, described in plain settings.
+# Build it with:  rr build games/mahalle/recipe.toml -o out/mahalle
+# Paths are relative to this file.
+
+name = "Mahalle yürüyüşü"
+
+# The level, built by Fl0wers from OpenStreetMap data.
+[map]
+osm = "ornek_mahalle.osm"   # or: place = "Moda, Kadıköy" with radius = 300 (metres)
+season = "summer"           # summer, autumn or winter
+
+# People and things that move, built by kımıltı (shape by Sculta-TR, motion by kımıltı).
+[[crowd]]
+model = "walker.kimilti"
+count = 100
+spacing = 16                # metres between them
+
+[camera]
+view = "far"                # far (whole town) or near (street level)

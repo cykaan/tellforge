@@ -1,0 +1,16 @@
+# The same streets after the end of the world, in winter, seen from street level.
+name = "Kış harabesi"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "winter"
+ruin = "apocalyptic"
+ruin_level = 0.8
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 30
+spacing = 6
+
+[camera]
+view = "near"

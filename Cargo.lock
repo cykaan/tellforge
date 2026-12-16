@@ -4341,6 +4341,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rr-factory"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "toml",
+]
+
+[[package]]
 name = "rr-thin"
 version = "0.0.1"
 dependencies = [

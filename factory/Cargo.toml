@@ -1,0 +1,14 @@
+[package]
+name = "rr-factory"
+description = "Rustreal's factory: turns a recipe into a ready-to-open game"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "rr"
+path = "src/main.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = "1"

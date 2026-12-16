@@ -7,6 +7,37 @@ Early work. Plan: you describe a game in plain words, AI turns it into a recipe 
 factory runs the three tools, compresses their `.glb` files and builds a player with only the parts
 the recipe asks for: as fast and as small as that game can be.
 
+## Make a game
+
+A game is a short recipe ([example](games/mahalle/recipe.toml)):
+
+```toml
+name = "Mahalle yürüyüşü"
+
+[map]                        # Fl0wers
+osm = "ornek_mahalle.osm"
+season = "summer"
+
+[[crowd]]                    # kımıltı + Sculta-TR
+model = "walker.kimilti"
+count = 100
+
+[camera]
+view = "far"
+```
+
+```sh
+scripts/build-player.sh                          # once: the player, into players/thin/pkg
+cargo run --release -p rr-factory -- check games/mahalle/recipe.toml
+cargo run --release -p rr-factory -- build games/mahalle/recipe.toml -o out/mahalle
+```
+
+`out/mahalle` is the whole game: open its `index.html` through any web server. `fl0wers`, `kimilti`
+and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
+
+## Parts
+
+- `factory`: `rr`, reads a recipe and builds the game
 - `players/thin`: the player (wgpu, browser first)
 - `players/bevy`: the Bevy player used for comparison
 - `bench/measure.py`: size, load time and frame-rate measurement in headless Chrome

@@ -5,8 +5,8 @@
 use glam::{Mat4, Quat, Vec3};
 use std::cell::RefCell;
 use std::rc::Rc;
-use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
+use wasm_bindgen::prelude::*;
 use wgpu::util::DeviceExt;
 
 #[repr(C)]
@@ -56,22 +56,53 @@ async fn fetch(url: &str) -> Result<Vec<u8>, JsValue> {
     Ok(js_sys::Uint8Array::new(&buf).to_vec())
 }
 
-/// Settings come from the query (`?n=100&near=1`) or the hash (`#n100-near`).
-fn settings() -> String {
-    let loc = web_sys::window().unwrap().location();
-    format!("{}{}", loc.search().unwrap_or_default(), loc.hash().unwrap_or_default())
+/// Game settings. The page sets `window.RR_CONFIG = {walkers, spacing, near}` (the factory writes
+/// these from the recipe); without it they come from the query (`?n=100&near=1`) or the hash
+/// (`#n100-near`), which the benchmark uses.
+struct Config {
+    walkers: usize,
+    spacing: f32,
+    near: bool,
 }
 
-fn walkers() -> usize {
-    let s = settings();
+fn game_config() -> Config {
+    let window = web_sys::window().unwrap();
+    let get = |o: &JsValue, k: &str| {
+        js_sys::Reflect::get(o, &k.into())
+            .ok()
+            .filter(|v| !v.is_undefined())
+    };
+    if let Some(c) = get(&window, "RR_CONFIG") {
+        return Config {
+            walkers: get(&c, "walkers").and_then(|v| v.as_f64()).unwrap_or(1.0) as usize,
+            spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
+            near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
+        };
+    }
+    let loc = window.location();
+    let s = format!(
+        "{}{}",
+        loc.search().unwrap_or_default(),
+        loc.hash().unwrap_or_default()
+    );
     let i = match s.find('n') {
         Some(i) if s[i..].starts_with("near") => s[i + 4..].find('n').map(|j| i + 4 + j),
         other => other,
     };
-    i.map(|i| s[i + 1..].trim_start_matches('='))
-        .map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>())
+    let walkers = i
+        .map(|i| s[i + 1..].trim_start_matches('='))
+        .map(|r| {
+            r.chars()
+                .take_while(char::is_ascii_digit)
+                .collect::<String>()
+        })
         .and_then(|n| n.parse().ok())
-        .unwrap_or(1)
+        .unwrap_or(1);
+    Config {
+        walkers,
+        spacing: 16.0,
+        near: s.contains("near"),
+    }
 }
 
 fn color_of(p: &gltf::Primitive) -> [f32; 3] {
@@ -92,7 +123,11 @@ fn vertices(p: &gltf::Primitive, blob: &[u8], m: Mat4, out: &mut Vec<Vertex>) {
     let mut push = |i: usize| {
         let p = m.transform_point3(Vec3::from(pos[i]));
         let n = nm.transform_vector3(Vec3::from(nor[i])).normalize_or_zero();
-        out.push(Vertex { pos: p.into(), normal: n.into(), color });
+        out.push(Vertex {
+            pos: p.into(),
+            normal: n.into(),
+            color,
+        });
     };
     match r.read_indices() {
         Some(idx) => idx.into_u32().for_each(|i| push(i as usize)),
@@ -131,10 +166,18 @@ fn load_rig(doc: &gltf::Document, blob: &[u8]) -> Rig {
                 Some(O::Scales(v)) => Track::S(times, v.map(Vec3::from).collect()),
                 _ => continue,
             };
-            channels.push(Channel { node: ch.target().node().index(), track });
+            channels.push(Channel {
+                node: ch.target().node().index(),
+                track,
+            });
         }
     }
-    Rig { parents, rest, channels, duration: duration.max(0.001) }
+    Rig {
+        parents,
+        rest,
+        channels,
+        duration: duration.max(0.001),
+    }
 }
 
 /// Index and blend factor of time `t` in sorted keyframe times.
@@ -251,7 +294,11 @@ fn depth_view(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: None,
-            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
@@ -271,7 +318,10 @@ impl App {
             .get_element_by_id("rr")
             .unwrap()
             .dyn_into()?;
-        let dpr = web_sys::window().unwrap().device_pixel_ratio().clamp(1.0, 2.0);
+        let dpr = web_sys::window()
+            .unwrap()
+            .device_pixel_ratio()
+            .clamp(1.0, 2.0);
         let w = (canvas.client_width().max(1) as f64 * dpr) as u32;
         let h = (canvas.client_height().max(1) as f64 * dpr) as u32;
         canvas.set_width(w);
@@ -314,7 +364,8 @@ impl App {
 
         // The map: every mesh moved to its place and merged into one buffer, one draw.
         let (map_glb, walker_glb) = (fetch("map.glb").await?, fetch("walker.glb").await?);
-        let parse = |b: &[u8]| gltf::Gltf::from_slice(b).map_err(|e| JsValue::from_str(&e.to_string()));
+        let parse =
+            |b: &[u8]| gltf::Gltf::from_slice(b).map_err(|e| JsValue::from_str(&e.to_string()));
         let map = parse(&map_glb)?;
         let blob = map.blob.as_deref().unwrap_or(&[]);
         let mut verts = Vec::new();
@@ -359,10 +410,18 @@ impl App {
                 });
             }
         }
-        let n = walkers();
+        let cfg = game_config();
+        let n = cfg.walkers;
         let side = (n as f32).sqrt().ceil() as usize;
+        let d = cfg.spacing;
         let offsets: Vec<Vec3> = (0..n)
-            .map(|i| Vec3::new((i % side) as f32 * 16.0 - 60.0, 0.0, (i / side) as f32 * 16.0 - 60.0))
+            .map(|i| {
+                Vec3::new(
+                    (i % side) as f32 * d - 60.0,
+                    0.0,
+                    (i / side) as f32 * d - 60.0,
+                )
+            })
             .collect();
         let inst = parts
             .iter()
@@ -407,7 +466,10 @@ impl App {
         let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &layout,
-            entries: &[wgpu::BindGroupEntry { binding: 0, resource: globals.as_entire_binding() }],
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            }],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: None,
@@ -442,7 +504,10 @@ impl App {
                 compilation_options: Default::default(),
                 targets: &[Some(format.into())],
             }),
-            primitive: wgpu::PrimitiveState { cull_mode: None, ..Default::default() },
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
             depth_stencil: Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
                 depth_write_enabled: Some(true),
@@ -475,7 +540,7 @@ impl App {
             frames: 0,
             since: now(),
             ready: false,
-            near: settings().contains("near"),
+            near: cfg.near,
         })
     }
 
@@ -494,16 +559,22 @@ impl App {
         #[allow(deprecated)]
         let vp = Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0)
             * if self.near {
-                Mat4::look_at_rh(Vec3::new(-52.0, 10.0, -36.0), Vec3::new(-54.0, 1.0, -58.0), Vec3::Y)
+                Mat4::look_at_rh(
+                    Vec3::new(-52.0, 10.0, -36.0),
+                    Vec3::new(-54.0, 1.0, -58.0),
+                    Vec3::Y,
+                )
             } else {
                 Mat4::look_at_rh(Vec3::new(0.0, 140.0, 220.0), Vec3::ZERO, Vec3::Y)
             };
         let mut g = vp.to_cols_array().to_vec();
         g.extend([0.4, 1.0, 0.6, 0.0]);
-        self.queue.write_buffer(&self.globals, 0, bytemuck::cast_slice(&g));
+        self.queue
+            .write_buffer(&self.globals, 0, bytemuck::cast_slice(&g));
 
         let out = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(t) | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
+            wgpu::CurrentSurfaceTexture::Success(t)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(t) => t,
             _ => return,
         };
         let view = out.texture.create_view(&Default::default());
@@ -516,7 +587,12 @@ impl App {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.62, g: 0.75, b: 0.88, a: 1.0 }),
+                        load: wgpu::LoadOp::Clear(wgpu::Color {
+                            r: 0.62,
+                            g: 0.75,
+                            b: 0.88,
+                            a: 1.0,
+                        }),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -554,12 +630,18 @@ impl App {
         }
         self.frames += 1;
         if ms - self.since >= 1000.0 {
-            log(&format!("rr-fps {:.1}", self.frames as f64 * 1000.0 / (ms - self.since)));
+            log(&format!(
+                "rr-fps {:.1}",
+                self.frames as f64 * 1000.0 / (ms - self.since)
+            ));
             self.frames = 0;
             self.since = ms;
         }
     }
 }
+
+/// The requestAnimationFrame callback, kept alive by itself.
+type FrameLoop = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 #[wasm_bindgen(start)]
 pub fn start() {
@@ -571,7 +653,7 @@ pub fn start() {
                 return;
             }
         };
-        let f: Rc<RefCell<Option<Closure<dyn FnMut()>>>> = Rc::new(RefCell::new(None));
+        let f: FrameLoop = Rc::new(RefCell::new(None));
         let g = f.clone();
         *g.borrow_mut() = Some(Closure::new(move || {
             app.borrow_mut().frame();
