@@ -9,9 +9,10 @@ use glam::{Mat4, Quat, Vec3};
 
 mod hero;
 pub mod light;
+pub mod sound;
 pub use hero::{Hero, Input, ground_speed};
 
-use rr_anim::Rig;
+pub use rr_anim::Rig;
 
 /// A camera's view (for `Mat4::look_at_rh`): from far, the whole map seen from the south and above;
 /// from near, behind and above `follow` (a place and the way it faces), looking where it goes.
@@ -49,6 +50,7 @@ pub struct Walkers {
     /// `nodes` matrices per walker (or one set for all, at fixed places).
     mats: Vec<Mat4>,
     scratch: Vec<Mat4>,
+    feet: sound::Feet,
 }
 
 enum Mode {
@@ -77,6 +79,7 @@ impl Walkers {
             nodes,
             mats: Vec::new(),
             scratch: Vec::new(),
+            feet: sound::Feet::of(model),
         }
     }
 
@@ -116,6 +119,7 @@ impl Walkers {
             nodes,
             mats: Vec::new(),
             scratch: Vec::new(),
+            feet: sound::Feet::of(model),
         }
     }
 
@@ -180,6 +184,24 @@ impl Walkers {
                 .walkers
                 .first()
                 .map(|w| (Vec3::new(w.pos[0], w.y, w.pos[1]), w.yaw)),
+        }
+    }
+
+    /// Where walkers' feet have touched the ground since the last frame (one point each).
+    pub fn footsteps(&mut self, out: &mut Vec<Vec3>) {
+        let n = self.nodes;
+        match &self.mode {
+            Mode::Fixed(places) => {
+                for (i, p) in places.iter().enumerate() {
+                    let at = Mat4::from_translation(*p);
+                    self.feet.watch(i, |k| at * self.mats[k], out);
+                }
+            }
+            Mode::OwnWay(_) => {
+                for (i, w) in self.mats.chunks(n).enumerate() {
+                    self.feet.watch(i, |k| w[k], out);
+                }
+            }
         }
     }
 

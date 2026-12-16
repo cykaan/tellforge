@@ -33,6 +33,8 @@ struct Config {
     near: bool,
     /// Sun shadows (on unless the recipe or the page turns them off).
     shadows: bool,
+    /// The sound of the place ("city", "wind", "none"); `None`: the game has no sound at all.
+    sound: Option<String>,
     /// Where the camera stands and what it looks at, when the recipe asks to see the crowd.
     eye: Option<[Vec3; 2]>,
     /// The player's character: walking speed (x, z), running speed, where it starts, then how far
@@ -59,6 +61,11 @@ fn game_config() -> Config {
             spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
             near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
             shadows: get(&c, "shadows").and_then(|v| v.as_bool()).unwrap_or(true),
+            sound: match get(&c, "sound") {
+                Some(v) if v.as_bool() == Some(false) => None,
+                Some(v) => Some(v.as_string().unwrap_or_else(|| "city".into())),
+                None => Some("city".into()),
+            },
             eye: get(&c, "eye").map(|v| {
                 let v = js_sys::Array::from(&v);
                 let n = |i| v.get(i).as_f64().unwrap_or(0.0) as f32;
@@ -115,6 +122,7 @@ fn game_config() -> Config {
         spacing: 16.0,
         near: s.contains("near"),
         shadows: !s.contains("flat"),
+        sound: Some("city".into()),
         eye: None,
         player: Vec::new(),
         boxes: None,
@@ -269,6 +277,16 @@ struct App {
     near: bool,
     shadows: bool,
     eye: Option<[Vec3; 2]>,
+    /// Sound: what the place sounds like, the sound itself once the page allows it, the player's
+    /// feet, and this frame's footsteps and bumps.
+    ambient: Option<rr_audio::Ambient>,
+    audio: Option<rr_audio::Audio>,
+    hero_feet: Option<rr_play::sound::Feet>,
+    heard: Vec<Vec3>,
+    /// Sounds started since the last frame-rate line (footsteps, bumps), for the log.
+    played: [u32; 2],
+    #[cfg(feature = "physics")]
+    bumped: Vec<([f32; 3], f32)>,
 }
 
 fn now() -> f64 {
@@ -434,6 +452,7 @@ impl App {
             }
             _ => None,
         };
+        let hero_feet = hero.as_ref().map(|(_, _, m)| rr_play::sound::Feet::of(m));
         // The map's extent, for the camera.
         let (mut map_lo, mut map_hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in &map.positions {
@@ -625,6 +644,13 @@ impl App {
             near: cfg.near,
             shadows: cfg.shadows,
             eye: cfg.eye,
+            ambient: cfg.sound.as_deref().map(rr_audio::Ambient::named),
+            audio: None,
+            hero_feet,
+            heard: Vec::new(),
+            played: [0; 2],
+            #[cfg(feature = "physics")]
+            bumped: Vec::new(),
         })
     }
 
@@ -695,6 +721,55 @@ impl App {
         }
     }
 
+    /// This frame's sounds: footsteps and bumps near the camera, heard from where the camera is.
+    fn hear(&mut self, eye: Vec3, at: Vec3) {
+        #[cfg(feature = "physics")]
+        {
+            self.bumped.clear();
+            if let Some(b) = &mut self.boxes {
+                b.world.bumps(&mut self.bumped);
+            }
+        }
+        if self.audio.is_none()
+            && let Some(kind) = self.ambient
+        {
+            self.audio = rr_audio::Audio::attach(kind);
+        }
+        let Some(audio) = &mut self.audio else {
+            return;
+        };
+        // The ears stay near what the camera looks at (at most 15 m from it), so a camera high
+        // over the town still hears the street it looks at.
+        let back = eye - at;
+        let ear = at + back.normalize_or_zero() * back.length().min(15.0);
+        audio.listen(ear.to_array(), at.to_array());
+        let ear = ear.to_array();
+        self.heard.clear();
+        self.walkers.footsteps(&mut self.heard);
+        let steps: Vec<[f32; 3]> = self.heard.iter().map(|p| p.to_array()).collect();
+        for (p, _) in rr_audio::nearest(&steps, ear, 25.0, 3) {
+            audio.step(p, 0.7);
+            self.played[0] += 1;
+        }
+        if let (Some(feet), Some((hero, ..))) = (&mut self.hero_feet, &self.hero) {
+            self.heard.clear();
+            feet.watch(0, |n| hero.node(n), &mut self.heard);
+            for p in &self.heard {
+                audio.step(p.to_array(), 1.0);
+                self.played[0] += 1;
+            }
+        }
+        #[cfg(feature = "physics")]
+        {
+            let points: Vec<[f32; 3]> = self.bumped.iter().map(|b| b.0).collect();
+            for (p, _) in rr_audio::nearest(&points, ear, 150.0, 6) {
+                let hard = self.bumped.iter().find(|b| b.0 == p).map_or(3.0, |b| b.1);
+                audio.bump(p, hard);
+                self.played[1] += 1;
+            }
+        }
+    }
+
     fn frame(&mut self) {
         use rr_play::light;
         let now_ms = now();
@@ -728,6 +803,7 @@ impl App {
         let (centre, half) = light::shadow_area(self.map_lo, self.map_hi, close.then_some(at));
         let light_vp =
             light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, true);
+        self.hear(eye, at);
         let gl = &self.gl;
 
         // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
@@ -799,6 +875,16 @@ impl App {
                 "rr-fps {:.1}",
                 self.frames as f64 * 1000.0 / (ms - self.since)
             ));
+            if let Some(audio) = &mut self.audio {
+                log(&format!(
+                    "rr-sound steps={} bumps={} playing={} clock={:.2}",
+                    self.played[0],
+                    self.played[1],
+                    audio.playing(),
+                    audio.clock()
+                ));
+                self.played = [0; 2];
+            }
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
                 let ys = b.poses.iter().map(|p| p.0[1]);

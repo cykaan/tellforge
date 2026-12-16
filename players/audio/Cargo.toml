@@ -1,0 +1,16 @@
+[package]
+name = "rr-audio"
+description = "Rustreal sound in the browser: footsteps, bumps and the sound of the place, made on the spot (no sound files)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = [
+  "Window", "AudioContext", "AudioContextState", "BaseAudioContext", "AudioBuffer", "AudioBufferSourceNode",
+  "AudioScheduledSourceNode", "AudioNode", "AudioParam", "AudioDestinationNode", "GainNode",
+  "BiquadFilterNode", "BiquadFilterType", "PannerNode", "PanningModelType", "DistanceModelType",
+  "AudioListener", "OscillatorNode", "OscillatorType",
+] }
