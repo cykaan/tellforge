@@ -52,6 +52,8 @@ struct Physics {
 struct Map {
     osm: Option<PathBuf>,
     place: Option<String>,
+    /// Real ground heights (ESRI ASCII grid, as Fl0wers takes them), for hills.
+    terrain: Option<PathBuf>,
     radius: Option<u32>,
     season: Option<String>,
     ruin: Option<String>,
@@ -111,6 +113,14 @@ fn load(path: &Path) -> Result<Recipe, String> {
             return Err(format!("map: osm file {} not found", dir.join(f).display()));
         }
         _ => {}
+    }
+    if let Some(t) = &r.map.terrain
+        && !dir.join(t).is_file()
+    {
+        return Err(format!(
+            "map: terrain file {} not found",
+            dir.join(t).display()
+        ));
     }
     if r.map.radius.is_some() && r.map.place.is_none() {
         return Err("map: radius only goes with place".into());
@@ -173,6 +183,9 @@ fn summary(r: &Recipe) -> String {
     }
     if let Some(x) = &r.map.ruin {
         s += &format!(", ruin: {x}");
+    }
+    if let Some(t) = &r.map.terrain {
+        s += &format!(", hills from {}", t.display());
     }
     s += "\n";
     for c in &r.crowd {
@@ -361,16 +374,43 @@ fn walk_path(m: &rr_format::Model) -> Vec<[f32; 3]> {
     }
 }
 
-/// Places for walkers, nearest the map's centre first, `spacing` apart, where the whole walk is
-/// free of buildings, trees and anything overhead. Gives at most `max` places.
-fn free_spots(
-    map: &rr_format::MapMesh,
-    path: &[[f32; 3]],
-    spacing: f32,
-    max: usize,
-) -> Result<Vec<[f32; 2]>, String> {
+/// Walking speed that matches the walk animation: the length of its walk over its duration.
+fn walk_speed(m: &rr_format::Model) -> f32 {
+    let path = walk_path(m);
+    let len: f32 = path
+        .windows(2)
+        .map(|p| ((p[1][0] - p[0][0]).powi(2) + (p[1][2] - p[0][2]).powi(2)).sqrt())
+        .sum();
+    let duration = m
+        .channels
+        .iter()
+        .filter_map(|c| c.times.last())
+        .fold(0.0f32, |a, b| a.max(*b));
+    if duration > 0.0 && len > 0.0 {
+        len / duration
+    } else {
+        1.4
+    }
+}
+
+/// Cell size and highest step of the ground grid, metres.
+const CELL: f32 = 1.0;
+const STEP: f32 = 0.4;
+
+/// The ground walkers can use: for each 1 m cell the first thing straight below (ground, road,
+/// roof or tree top), kept only where all eight neighbours are within a step of it (so a metre
+/// clear of walls, kerbs too high and edges) and only in the largest connected piece (roofs,
+/// closed yards and tree tops drop out). Works on hills: nothing assumes the ground is flat.
+fn ground_grid(map: &rr_format::MapMesh) -> Result<rr_nav::NavGrid, String> {
     if map.positions.is_empty() {
-        return Ok(Vec::new());
+        return Ok(rr_nav::NavGrid {
+            origin: [0.0; 2],
+            cell: CELL,
+            w: 0,
+            h: 0,
+            max_step: STEP,
+            heights: Vec::new(),
+        });
     }
     let obstacles = rr_physics::Obstacles::new(map)?;
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -378,39 +418,99 @@ fn free_spots(
         lo = [lo[0].min(p[0]), lo[1].min(p[2])];
         hi = [hi[0].max(p[0]), hi[1].max(p[2])];
     }
-    // The walk's own middle goes on the grid point, so the walk stays around it.
-    let (mut plo, mut phi) = ([f32::MAX; 2], [f32::MIN; 2]);
-    for p in path {
-        plo = [plo[0].min(p[0]), plo[1].min(p[2])];
-        phi = [phi[0].max(p[0]), phi[1].max(p[2])];
-    }
-    let mid = [(plo[0] + phi[0]) / 2.0, (plo[1] + phi[1]) / 2.0];
-    let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
-    let (nx, nz) = (
-        ((hi[0] - lo[0]) / spacing) as i32,
-        ((hi[1] - lo[1]) / spacing) as i32,
+    let (w, h) = (
+        ((hi[0] - lo[0]) / CELL) as usize + 1,
+        ((hi[1] - lo[1]) / CELL) as usize + 1,
     );
-    let mut grid: Vec<[f32; 2]> = (-nx..=nx)
-        .flat_map(|i| {
-            (-nz..=nz).map(move |k| {
-                [
-                    centre[0] + i as f32 * spacing,
-                    centre[1] + k as f32 * spacing,
-                ]
-            })
+    let origin = [lo[0] + CELL / 2.0, lo[1] + CELL / 2.0];
+    let first: Vec<f32> = (0..w * h)
+        .map(|i| {
+            let (x, z) = (
+                origin[0] + (i % w) as f32 * CELL,
+                origin[1] + (i / w) as f32 * CELL,
+            );
+            obstacles.first_below(x, z).unwrap_or(f32::NAN)
         })
-        .filter(|g| g[0] >= lo[0] && g[0] <= hi[0] && g[1] >= lo[1] && g[1] <= hi[1])
         .collect();
-    grid.sort_by(|a, b| {
-        let d = |g: &[f32; 2]| (g[0] - centre[0]).powi(2) + (g[1] - centre[1]).powi(2);
+    // A metre clear of every edge: all eight neighbours there and within a step.
+    let mut heights: Vec<f32> = (0..w * h)
+        .map(|i| {
+            let (x, z) = ((i % w) as i64, (i / w) as i64);
+            let here = first[i];
+            let clear = (-1..=1).all(|dz| {
+                (-1..=1).all(|dx| {
+                    let (a, b) = (x + dx, z + dz);
+                    a >= 0 && b >= 0 && (a as usize) < w && (b as usize) < h && {
+                        let n = first[b as usize * w + a as usize];
+                        !n.is_nan() && (n - here).abs() <= STEP
+                    }
+                })
+            });
+            if clear { here } else { f32::NAN }
+        })
+        .collect();
+    // Keep the largest piece you can walk around in.
+    let mut piece = vec![u32::MAX; w * h];
+    let (mut best, mut best_size, mut id) = (u32::MAX, 0usize, 0u32);
+    for s in 0..w * h {
+        if heights[s].is_nan() || piece[s] != u32::MAX {
+            continue;
+        }
+        let (mut size, mut todo) = (0usize, vec![s]);
+        piece[s] = id;
+        while let Some(i) = todo.pop() {
+            size += 1;
+            let (x, z) = (i % w, i / w);
+            let near = [
+                (x > 0).then(|| i - 1),
+                (x + 1 < w).then(|| i + 1),
+                (z > 0).then(|| i - w),
+                (z + 1 < h).then(|| i + w),
+            ];
+            for j in near.into_iter().flatten() {
+                if piece[j] == u32::MAX
+                    && !heights[j].is_nan()
+                    && (heights[j] - heights[i]).abs() <= STEP
+                {
+                    piece[j] = id;
+                    todo.push(j);
+                }
+            }
+        }
+        if size > best_size {
+            (best, best_size) = (id, size);
+        }
+        id += 1;
+    }
+    for (hgt, p) in heights.iter_mut().zip(&piece) {
+        if *p != best {
+            *hgt = f32::NAN;
+        }
+    }
+    Ok(rr_nav::NavGrid {
+        origin,
+        cell: CELL,
+        w,
+        h,
+        max_step: STEP,
+        heights,
+    })
+}
+
+/// Starting places, `spacing` apart, nearest the map's centre first, on ground walkers can use.
+fn start_places(g: &rr_nav::NavGrid, spacing: f32, max: usize) -> Vec<[f32; 2]> {
+    let every = ((spacing / g.cell).round() as usize).max(1);
+    let (cx, cz) = (g.w as f32 / 2.0, g.h as f32 / 2.0);
+    let mut cells: Vec<usize> = (0..g.w * g.h)
+        .filter(|i| {
+            (i % g.w).is_multiple_of(every) && (i / g.w).is_multiple_of(every) && g.walkable(*i)
+        })
+        .collect();
+    cells.sort_by(|a, b| {
+        let d = |i: &usize| ((i % g.w) as f32 - cx).powi(2) + ((i / g.w) as f32 - cz).powi(2);
         d(a).total_cmp(&d(b))
     });
-    Ok(grid
-        .into_iter()
-        .map(|g| [g[0] - mid[0], g[1] - mid[1]])
-        .filter(|s| obstacles.path_is_free(path, [s[0], 0.0, s[1]], 0.45, 1.9))
-        .take(max)
-        .collect())
+    cells.into_iter().take(max).map(|i| g.centre(i)).collect()
 }
 
 fn gzip(data: &[u8]) -> Vec<u8> {
@@ -472,6 +572,9 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     if let Some(s) = &r.map.ruin {
         c.args(["--ruin", s]);
     }
+    if let Some(t) = &r.map.terrain {
+        c.arg("--terrain").arg(dir.join(t));
+    }
     if let Some(l) = r.map.ruin_level {
         c.args(["--ruin-level", &l.to_string()]);
     }
@@ -481,6 +584,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
     let map = map_from_glb(&glb)?;
     let mut spots = Vec::new();
+    let mut speed = 0.0f32;
     let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map)))];
 
     // 2. The crowd.
@@ -500,17 +604,25 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         let model = model_from_glb(&glb)?;
         files.push(("walker.rra.gz", gzip(&rr_format::encode_model(&model))));
 
-        // Only where the whole walk stays clear of buildings (room for more than asked, for the
-        // page's robot-count buttons).
-        spots = free_spots(&map, &walk_path(&model), cr.spacing, cr.count.max(1000))?;
+        // The ground they can walk on; they find their own ways over it in the game.
+        let t = std::time::Instant::now();
+        let ground = ground_grid(&map)?;
+        let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
+        files.push(("ground.rrn.gz", gzip(&rr_nav::encode(&ground))));
+        speed = walk_speed(&model);
+        // Room for more than asked, for the page's robot-count buttons.
+        spots = start_places(&ground, cr.spacing, cr.count.max(1000));
         let placed = spots.len().min(cr.count);
+        eprintln!(
+            "  ground: {walkable} of {} m² walkable, found in {:.1} s; walking speed {speed:.2} m/s",
+            ground.w * ground.h,
+            t.elapsed().as_secs_f32()
+        );
         if placed < cr.count {
             eprintln!(
                 "  warning: room for only {placed} of {} walkers on this map",
                 cr.count
             );
-        } else {
-            eprintln!("  {placed} walkers placed clear of buildings");
         }
     }
 
@@ -543,6 +655,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             p.boxes, p.box_size, p.spread
         )
     });
+    let walk = if speed > 0.0 {
+        format!(",\"speed\":{speed:.3}")
+    } else {
+        String::new()
+    };
     let spots = if spots.is_empty() {
         String::new()
     } else {
@@ -553,7 +670,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         format!(",\"spots\":[{}]", list.join(","))
     };
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}{walk}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -787,31 +904,59 @@ mod tests {
         );
     }
 
-    /// On the test town every chosen place keeps the whole walk clear; the old fixed grid did not.
+    /// The test town's ground: streets walkable, roofs and the park under the trees not, all in
+    /// one piece, and the walkers' starts on it.
     #[test]
-    fn walkers_are_placed_clear_of_buildings() {
+    fn ground_of_the_test_town() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
         let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
         let model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
-        let path = walk_path(&model);
-        assert!(path.len() > 1, "the walker walks");
-        let spots = free_spots(&map, &path, 16.0, 1000).unwrap();
-        let o = rr_physics::Obstacles::new(&map).unwrap();
-        assert!(spots.len() >= 100, "room for 100 walkers ({})", spots.len());
-        assert!(
-            spots
-                .iter()
-                .all(|s| o.path_is_free(&path, [s[0], 0.0, s[1]], 0.45, 1.9))
-        );
-        let old_grid_blocked = (0..100)
-            .map(|i| [(i % 10) as f32 * 16.0 - 60.0, (i / 10) as f32 * 16.0 - 60.0])
-            .filter(|s| !o.path_is_free(&path, [s[0], 0.0, s[1]], 0.45, 1.9))
-            .count();
+        let t = std::time::Instant::now();
+        let g = ground_grid(&map).unwrap();
+        let walkable = g.heights.iter().filter(|h| !h.is_nan()).count();
         eprintln!(
-            "{} free places; the old grid had {old_grid_blocked} of 100 walking into something",
-            spots.len()
+            "{} x {} cells, {walkable} walkable, in {:?}",
+            g.w,
+            g.h,
+            t.elapsed()
         );
-        assert!(old_grid_blocked > 0);
+        assert!(walkable * 2 > g.w * g.h, "most of the town is open ground");
+        assert!(
+            g.heights.iter().all(|h| h.is_nan() || h.abs() < 1.0),
+            "nothing walkable up high (roofs)"
+        );
+        let o = rr_physics::Obstacles::new(&map).unwrap();
+        let roof = (0..g.w * g.h).find(|&i| {
+            let c = g.centre(i);
+            o.first_below(c[0], c[1]).is_some_and(|y| y > 5.0)
+        });
+        assert!(roof.is_some_and(|i| !g.walkable(i)));
+        let starts = start_places(&g, 16.0, 1000);
+        assert!(starts.len() >= 400, "{} starts", starts.len());
+        let packed = gzip(&rr_nav::encode(&g));
+        eprintln!("ground file {} bytes gzipped", packed.len());
+        assert!(packed.len() < 200_000);
+        let v = walk_speed(&model);
+        assert!((1.0..4.0).contains(&v), "walking speed {v}");
+    }
+
+    /// What walkers finding their own way cost per frame, on the test town (native, release).
+    #[test]
+    fn own_way_cost_per_frame() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
+        let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
+        let model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        let g = ground_grid(&map).unwrap();
+        let starts = start_places(&g, 16.0, 400);
+        let mut ws = rr_play::Walkers::own_way(&model, g, &starts, walk_speed(&model));
+        let t = std::time::Instant::now();
+        let frames = 600;
+        for f in 0..frames {
+            ws.update(f as f32 / 60.0, 1.0 / 60.0);
+        }
+        let ms = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
+        eprintln!("400 walkers: {ms:.2} ms per frame");
+        assert!(ms < 8.0);
     }
 
     #[test]

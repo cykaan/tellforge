@@ -1,0 +1,11 @@
+[package]
+name = "rr-play"
+description = "What both Rustreal players share: the walk animation and walkers finding their own way"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rr-format = { path = "../../format" }
+rr-nav = { path = "../../nav" }
+glam = "0.33"

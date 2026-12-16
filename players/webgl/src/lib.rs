@@ -2,31 +2,14 @@
 //! through wgpu. Same files, same scene, same logs ("rr-ready", "rr-fps N"); only the drawing
 //! layer differs, to measure what wgpu costs in the browser.
 
-use glam::{Mat4, Quat, Vec3};
+#[cfg(feature = "physics")]
+use glam::Quat;
+use glam::{Mat4, Vec3};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
 use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlProgram, WebGlUniformLocation};
-
-/// TRS keyframes for one node property.
-enum Track {
-    T(Vec<f32>, Vec<Vec3>),
-    R(Vec<f32>, Vec<Quat>),
-    S(Vec<f32>, Vec<Vec3>),
-}
-
-struct Channel {
-    node: usize,
-    track: Track,
-}
-
-struct Rig {
-    parents: Vec<Option<usize>>,
-    rest: Vec<(Vec3, Quat, Vec3)>,
-    channels: Vec<Channel>,
-    duration: f32,
-}
 
 fn log(s: &str) {
     web_sys::console::log_1(&s.into());
@@ -50,8 +33,10 @@ struct Config {
     near: bool,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
-    /// Where walkers may stand (x, z), chosen by the factory clear of buildings; empty: a grid.
+    /// Where walkers start (x, z), chosen by the factory on open ground; empty: a grid.
     spots: Vec<[f32; 2]>,
+    /// Walking speed when the game has a ground file: walkers then find their own way.
+    speed: Option<f32>,
 }
 
 fn game_config() -> Config {
@@ -74,6 +59,7 @@ fn game_config() -> Config {
                     num("spread", 60.0) as f32,
                 )
             }),
+            speed: get(&c, "speed").and_then(|v| v.as_f64()).map(|v| v as f32),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -113,126 +99,7 @@ fn game_config() -> Config {
         near: s.contains("near"),
         boxes: None,
         spots: Vec::new(),
-    }
-}
-
-/// The walker's rig from the factory's `.rra` model.
-fn load_rig(m: &rr_format::Model) -> Rig {
-    use rr_format::Path;
-    let parents = m
-        .nodes
-        .iter()
-        .map(|n| n.parent.map(|p| p as usize))
-        .collect();
-    let rest = m
-        .nodes
-        .iter()
-        .map(|n| {
-            (
-                Vec3::from(n.translation),
-                Quat::from_array(n.rotation),
-                Vec3::from(n.scale),
-            )
-        })
-        .collect();
-    let mut duration = 0.0f32;
-    let channels = m
-        .channels
-        .iter()
-        .map(|c| {
-            duration = duration.max(c.times.last().copied().unwrap_or(0.0));
-            let t = c.times.clone();
-            let v3 = || {
-                c.values
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|v| Vec3::from(*v))
-                    .collect()
-            };
-            let track = match c.path {
-                Path::Translation => Track::T(t, v3()),
-                Path::Rotation => Track::R(
-                    t,
-                    c.values
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|v| Quat::from_array(*v))
-                        .collect(),
-                ),
-                Path::Scale => Track::S(t, v3()),
-            };
-            Channel {
-                node: c.node as usize,
-                track,
-            }
-        })
-        .collect();
-    Rig {
-        parents,
-        rest,
-        channels,
-        duration: duration.max(0.001),
-    }
-}
-
-/// Index and blend factor of time `t` in sorted keyframe times.
-fn key(times: &[f32], t: f32) -> (usize, usize, f32) {
-    if times.len() < 2 || t <= times[0] {
-        return (0, 0, 0.0);
-    }
-    let i = times.partition_point(|&x| x <= t).min(times.len() - 1);
-    let (a, b) = (times[i - 1], times[i]);
-    (i - 1, i, ((t - a) / (b - a).max(1e-6)).clamp(0.0, 1.0))
-}
-
-/// World matrices of every node of the rig at time `t`.
-fn pose(rig: &Rig, t: f32, out: &mut Vec<Mat4>) {
-    let mut trs = rig.rest.clone();
-    for ch in &rig.channels {
-        let e = &mut trs[ch.node];
-        match &ch.track {
-            Track::T(ts, v) => {
-                let (a, b, f) = key(ts, t);
-                e.0 = v[a].lerp(v[b], f);
-            }
-            Track::R(ts, v) => {
-                let (a, b, f) = key(ts, t);
-                e.1 = v[a].slerp(v[b], f);
-            }
-            Track::S(ts, v) => {
-                let (a, b, f) = key(ts, t);
-                e.2 = v[a].lerp(v[b], f);
-            }
-        }
-    }
-    out.clear();
-    out.resize(trs.len(), Mat4::IDENTITY);
-    // Parents come before children in kımıltı/Sculta files, but resolve in any order.
-    let mut done = vec![false; trs.len()];
-    fn world(
-        i: usize,
-        rig: &Rig,
-        trs: &[(Vec3, Quat, Vec3)],
-        out: &mut [Mat4],
-        done: &mut [bool],
-    ) -> Mat4 {
-        if done[i] {
-            return out[i];
-        }
-        let (t, r, s) = trs[i];
-        let local = Mat4::from_scale_rotation_translation(s, r, t);
-        let m = match rig.parents[i] {
-            Some(p) => world(p, rig, trs, out, done) * local,
-            None => local,
-        };
-        out[i] = m;
-        done[i] = true;
-        m
-    }
-    for i in 0..trs.len() {
-        world(i, rig, &trs, out, &mut done);
+        speed: None,
     }
 }
 
@@ -283,12 +150,12 @@ struct App {
     view_proj: WebGlUniformLocation,
     map: (WebGlBuffer, i32),
     parts: Vec<Part>,
-    rig: Rig,
-    offsets: Vec<Vec3>,
+    walkers: rr_play::Walkers,
+    map_lo: Vec3,
+    map_hi: Vec3,
     #[cfg(feature = "physics")]
     boxes: Option<Boxes>,
     last: f64,
-    scratch: Vec<Mat4>,
     mats: Vec<f32>,
     start: f64,
     frames: u32,
@@ -400,29 +267,47 @@ impl App {
         let map_buf = upload(&gl, GL::ARRAY_BUFFER, &verts, GL::STATIC_DRAW)?;
 
         let walker = rr_format::decode_model(&walker_rra).map_err(|e| JsValue::from_str(&e))?;
-        let rig = load_rig(&walker);
         let cfg = game_config();
         let n = cfg.walkers;
-        let side = (n as f32).sqrt().ceil() as usize;
-        let d = cfg.spacing;
-        let offsets: Vec<Vec3> = if cfg.spots.is_empty() {
-            (0..n)
-                .map(|i| {
-                    Vec3::new(
-                        (i % side) as f32 * d - 60.0,
-                        0.0,
-                        (i / side) as f32 * d - 60.0,
-                    )
-                })
-                .collect()
-        } else {
-            // The factory's places: as many as asked, or all there are.
-            cfg.spots
-                .iter()
-                .take(n)
-                .map(|s| Vec3::new(s[0], 0.0, s[1]))
-                .collect()
+        let walkers = match cfg.speed {
+            // The game has a ground file: walkers find their own way over it.
+            Some(speed) if !cfg.spots.is_empty() => {
+                let ground = rr_nav::decode(&fetch("ground.rrn").await?)
+                    .map_err(|e| JsValue::from_str(&e))?;
+                let starts = &cfg.spots[..n.min(cfg.spots.len())];
+                rr_play::Walkers::own_way(&walker, ground, starts, speed)
+            }
+            _ => {
+                let side = (n as f32).sqrt().ceil() as usize;
+                let d = cfg.spacing;
+                let places = if cfg.spots.is_empty() {
+                    (0..n)
+                        .map(|i| {
+                            Vec3::new(
+                                (i % side) as f32 * d - 60.0,
+                                0.0,
+                                (i / side) as f32 * d - 60.0,
+                            )
+                        })
+                        .collect()
+                } else {
+                    cfg.spots
+                        .iter()
+                        .take(n)
+                        .map(|s| Vec3::new(s[0], 0.0, s[1]))
+                        .collect()
+                };
+                rr_play::Walkers::fixed(&walker, places)
+            }
         };
+        let n = walkers.count();
+        // The map's extent, for the camera.
+        let (mut map_lo, mut map_hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
+        for p in &map.positions {
+            map_lo = map_lo.min(Vec3::from(*p));
+            map_hi = map_hi.max(Vec3::from(*p));
+        }
+
         let mut parts = Vec::new();
         for p in &walker.parts {
             parts.push(Part {
@@ -515,12 +400,12 @@ impl App {
             view_proj,
             map: (map_buf, (verts.len() / 9) as i32),
             parts,
-            rig,
-            offsets,
+            walkers,
+            map_lo,
+            map_hi,
             #[cfg(feature = "physics")]
             boxes,
             last: now(),
-            scratch: Vec::new(),
             mats: Vec::new(),
             start: now(),
             frames: 0,
@@ -532,32 +417,27 @@ impl App {
 
     fn frame(&mut self) {
         let gl = &self.gl;
-        let t = ((now() - self.start) / 1000.0) as f32 % self.rig.duration;
-        pose(&self.rig, t, &mut self.scratch);
+        let now_ms = now();
+        let dt = ((now_ms - self.last) / 1000.0) as f32;
+        self.last = now_ms;
+        self.walkers
+            .update(((now_ms - self.start) / 1000.0) as f32, dt);
         let aspect = self.width as f32 / self.height as f32;
         #[allow(deprecated)]
-        let vp = Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0)
-            * if self.near {
-                Mat4::look_at_rh(
-                    Vec3::new(-52.0, 10.0, -36.0),
-                    Vec3::new(-54.0, 1.0, -58.0),
-                    Vec3::Y,
-                )
-            } else {
-                Mat4::look_at_rh(Vec3::new(0.0, 140.0, 220.0), Vec3::ZERO, Vec3::Y)
-            };
+        let vp = Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * {
+            let (eye, at) =
+                rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near);
+            Mat4::look_at_rh(eye, at, Vec3::Y)
+        };
         gl.uniform_matrix4fv_with_f32_array(Some(&self.view_proj), false, &vp.to_cols_array());
         gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
 
         bind(gl, &self.map.0, None);
         gl.draw_arrays(GL::TRIANGLES, 0, self.map.1);
-        let n = self.offsets.len() as i32;
+        let n = self.walkers.count() as i32;
         for part in &self.parts {
             self.mats.clear();
-            for o in &self.offsets {
-                self.mats
-                    .extend((Mat4::from_translation(*o) * self.scratch[part.node]).to_cols_array());
-            }
+            self.walkers.instances(part.node, &mut self.mats);
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
             gl.buffer_sub_data_with_i32_and_array_buffer_view(
                 GL::ARRAY_BUFFER,
@@ -567,9 +447,6 @@ impl App {
             bind(gl, &part.vbuf, Some(&part.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
         }
-        let now_ms = now();
-        let dt = ((now_ms - self.last) / 1000.0) as f32;
-        self.last = now_ms;
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {
             b.world.advance(dt);
@@ -599,7 +476,7 @@ impl App {
         if !self.ready {
             self.ready = true;
             self.since = ms;
-            log(&format!("rr-ready walkers={}", self.offsets.len()));
+            log(&format!("rr-ready walkers={}", self.walkers.count()));
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
                 log(&format!("rr-physics boxes={}", b.world.box_count()));
