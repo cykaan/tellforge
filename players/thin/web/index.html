@@ -16,6 +16,20 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
 button{font:600 15px system-ui,sans-serif;min-height:44px;padding:0 14px;border-radius:10px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
 button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #msg{color:#ffb38a;font-size:13px}
+/* Someone to play as: a stick and buttons over the game instead of the panel. */
+.play canvas,.play #pad,.play #acts button{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+.play #hud{bottom:auto;top:0;right:auto;background:none;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-left));pointer-events:none;gap:2px;text-shadow:0 1px 3px #000}
+.play #read b{font-size:17px}.play #read div:nth-child(n+2),.play #btns{display:none}
+.play #msg{color:#fff}
+#pad,#acts{display:none}
+.play #pad{display:block;position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:rgba(10,16,28,.35);border:2px solid rgba(255,255,255,.35)}
+#pad i{position:absolute;left:39px;top:39px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.75)}
+.play #acts{display:flex;flex-direction:column;gap:10px;position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom))}
+#acts button{min-width:96px;min-height:52px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
+#acts button:active,#acts button.on{background:#ff6a1a;border-color:#ff6a1a}
+#acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
+@media (pointer:fine){.play #pad{display:none}}
+@media (pointer:coarse){#acts kbd{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head>
 <body>
@@ -25,18 +39,70 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   <div id="btns"></div>
   <div id="msg">Yükleniyor…</div>
 </div>
+<div id="pad" aria-hidden="true"><i></i></div>
+<div id="acts"></div>
 <script type="module">
 {
   // game.js comes from the factory: the recipe's settings plus the model files.
   const $ = id => document.getElementById(id), samples = [];
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const set = (nn, nr) => { location.hash = 'n' + nn + (nr ? '-near' : ''); location.reload(); };
+  const hint = matchMedia('(pointer:fine)').matches
+    ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
+    : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
+  // Collects keys, stick and drags into window.RR_INPUT = [right, ahead, run, action, turn]; the
+  // player program reads it every frame and takes the action and the turn out.
+  const controls = names => {
+    const I = window.RR_INPUT = [0, 0, 0, 0, 0], keys = new Set();
+    let stick = [0, 0];
+    const set = () => {
+      const on = (...k) => k.some(x => keys.has(x)) ? 1 : 0;
+      let x = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), y = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown');
+      const l = Math.hypot(x, y) || 1, pushed = Math.hypot(...stick);
+      I[0] = x / l || stick[0]; I[1] = y / l || stick[1];
+      I[2] = on('ShiftLeft', 'ShiftRight') || pushed > 0.92 ? 1 : 0;
+    };
+    const act = i => { if (i >= 1 && i <= names.length) I[3] = i; };
+    addEventListener('keydown', e => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
+      if (!e.repeat) act(e.code === 'Space' ? 1 : +(e.code.match(/^(?:Digit|Numpad)([1-9])$/) || [])[1]);
+      keys.add(e.code); set();
+    });
+    addEventListener('keyup', e => { keys.delete(e.code); set(); });
+    // Nothing stays pressed when the page loses the keyboard.
+    addEventListener('blur', () => { keys.clear(); stick = [0, 0]; knob.style.transform = ''; set(); });
+    const pad = $('pad'), knob = pad.firstElementChild;
+    const push = e => {
+      const r = pad.getBoundingClientRect(), R = r.width / 2 - 14;
+      let x = (e.clientX - r.left - r.width / 2) / R, y = (e.clientY - r.top - r.height / 2) / R;
+      const l = Math.max(1, Math.hypot(x, y)); x /= l; y /= l;
+      knob.style.transform = `translate(${x * R}px,${y * R}px)`; stick = [x, -y]; set();
+    };
+    const let_go = () => { knob.style.transform = ''; stick = [0, 0]; set(); };
+    pad.onpointerdown = e => { pad.setPointerCapture(e.pointerId); push(e); };
+    pad.onpointermove = e => { if (pad.hasPointerCapture(e.pointerId)) push(e); };
+    pad.onpointerup = pad.onpointercancel = let_go;
+    const cv = $('rr');
+    let drag = null;
+    cv.onpointerdown = e => { if (drag === null) { drag = [e.pointerId, e.clientX]; cv.setPointerCapture(e.pointerId); } };
+    cv.onpointermove = e => { if (drag && drag[0] === e.pointerId) { I[4] -= (e.clientX - drag[1]) * 0.006; drag[1] = e.clientX; } };
+    cv.onpointerup = cv.onpointercancel = e => { if (drag && drag[0] === e.pointerId) drag = null; };
+    names.forEach((n, i) => {
+      const b = document.createElement('button'), k = document.createElement('kbd');
+      k.textContent = i + 1; b.append(k, n);
+      b.onpointerdown = e => { e.preventDefault(); act(i + 1); };
+      b.onkeydown = e => { if (e.code === 'Enter') act(i + 1); };
+      $('acts').append(b);
+    });
+    document.body.classList.add('play');
+  };
   const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
   const log = console.log.bind(console), err = console.error.bind(console);
   console.log = (...a) => {
     log(...a);
     const s = String(a[0]);
-    if (s.startsWith('rr-ready')) { $('ready').textContent = (performance.now() / 1000).toFixed(2) + ' sn'; $('msg').textContent = s.slice(17) + ' robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.'; }
+    if (s.startsWith('rr-ready')) { $('ready').textContent = (performance.now() / 1000).toFixed(2) + ' sn'; $('msg').textContent = window.RR_INPUT ? hint : s.slice(17) + ' robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.'; }
     if (s.startsWith('rr-fps')) {
       const f = parseFloat(s.slice(7)); $('fps').textContent = Math.round(f);
       samples.push(f); const use = samples.slice(1);
@@ -50,6 +116,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     if (h) c.near = h.includes('near');
     window.RR_CONFIG = c;
     if (g.config.name) document.title = g.config.name;
+    if (c.player) controls(c.actions || []);
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {
       const b = document.createElement('button');
       b.textContent = k + ' robot'; b.setAttribute('aria-pressed', k === c.walkers);

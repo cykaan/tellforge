@@ -10,3 +10,8 @@ rr-anim = { path = "../../anim" }
 rr-format = { path = "../../format" }
 rr-nav = { path = "../../nav" }
 glam = "0.33"
+
+# Reading the keys and buttons the page collects.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"

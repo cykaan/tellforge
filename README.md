@@ -56,6 +56,20 @@ Clips written `klip ad, döngü` go round and round; the others play once and st
 With `play` the crowd stays where it stands; without it, walkers go about their own way playing the
 first clip.
 
+### Someone to play as
+
+```toml
+[player]
+model = "kahraman.kimilti"
+actions = ["savur", "tekme", "takla 2.5"]   # keys 1 2 3; "takla 2.5" goes 2.5 m ahead meanwhile
+# stand = "bekle", walk = "yürü", run = "koş"   the clips it uses, if they have other names
+```
+
+W A S D or the arrows walk, Shift runs, the number keys (Space for the first) do the actions and
+dragging turns the camera; on a phone there is a stick and buttons. How fast it walks and runs comes
+from the clips themselves, so its feet do not slide. Full example:
+[games/kahraman](games/kahraman/recipe.toml).
+
 ## Parts
 
 - `factory`: `rr`, reads a recipe and builds the game
@@ -64,7 +78,8 @@ first clip.
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
   uses it to find the ground walkers can use
 - `nav`: the ground as a grid, the way from here to there, and a crowd that keeps going places
-- `players/common`: what both players share (the walk animation, walkers on their own ways)
+- `players/common`: what both players share (walkers on their own ways, the character someone
+  plays, the cameras)
 - `players/thin`: the player (wgpu, browser first)
 - `players/webgl`: trial player drawing with WebGL2 directly (measurement 3)
 - `players/bevy`: the Bevy player used for comparison
@@ -76,6 +91,7 @@ first clip.
 - [Measurement 5: walkers kept clear of buildings](docs/measurements/2026-12-16-walk-clear.md)
 - [Measurement 6: walkers find their own way, also on hills](docs/measurements/2026-12-16-own-way.md)
 - [Measurement 7: many moves per model](docs/measurements/2026-12-16-clips.md)
+- [Measurement 8: someone to play as](docs/measurements/2026-12-16-player.md)
 
 ## License
 
