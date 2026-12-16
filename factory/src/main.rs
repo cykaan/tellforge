@@ -346,6 +346,73 @@ fn model_from_glb(glb: &[u8]) -> Result<rr_format::Model, String> {
     Ok(m)
 }
 
+/// The walk of a model: where its root node goes during the animation (its translation keys).
+fn walk_path(m: &rr_format::Model) -> Vec<[f32; 3]> {
+    let root = m.nodes.iter().position(|n| n.parent.is_none());
+    let keys = root.and_then(|r| {
+        m.channels
+            .iter()
+            .find(|c| c.node as usize == r && c.path == rr_format::Path::Translation)
+    });
+    match (root, keys) {
+        (_, Some(c)) => c.values.as_chunks::<3>().0.to_vec(),
+        (Some(r), None) => vec![m.nodes[r].translation],
+        (None, None) => vec![[0.0; 3]],
+    }
+}
+
+/// Places for walkers, nearest the map's centre first, `spacing` apart, where the whole walk is
+/// free of buildings, trees and anything overhead. Gives at most `max` places.
+fn free_spots(
+    map: &rr_format::MapMesh,
+    path: &[[f32; 3]],
+    spacing: f32,
+    max: usize,
+) -> Result<Vec<[f32; 2]>, String> {
+    if map.positions.is_empty() {
+        return Ok(Vec::new());
+    }
+    let obstacles = rr_physics::Obstacles::new(map)?;
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in &map.positions {
+        lo = [lo[0].min(p[0]), lo[1].min(p[2])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[2])];
+    }
+    // The walk's own middle goes on the grid point, so the walk stays around it.
+    let (mut plo, mut phi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in path {
+        plo = [plo[0].min(p[0]), plo[1].min(p[2])];
+        phi = [phi[0].max(p[0]), phi[1].max(p[2])];
+    }
+    let mid = [(plo[0] + phi[0]) / 2.0, (plo[1] + phi[1]) / 2.0];
+    let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+    let (nx, nz) = (
+        ((hi[0] - lo[0]) / spacing) as i32,
+        ((hi[1] - lo[1]) / spacing) as i32,
+    );
+    let mut grid: Vec<[f32; 2]> = (-nx..=nx)
+        .flat_map(|i| {
+            (-nz..=nz).map(move |k| {
+                [
+                    centre[0] + i as f32 * spacing,
+                    centre[1] + k as f32 * spacing,
+                ]
+            })
+        })
+        .filter(|g| g[0] >= lo[0] && g[0] <= hi[0] && g[1] >= lo[1] && g[1] <= hi[1])
+        .collect();
+    grid.sort_by(|a, b| {
+        let d = |g: &[f32; 2]| (g[0] - centre[0]).powi(2) + (g[1] - centre[1]).powi(2);
+        d(a).total_cmp(&d(b))
+    });
+    Ok(grid
+        .into_iter()
+        .map(|g| [g[0] - mid[0], g[1] - mid[1]])
+        .filter(|s| obstacles.path_is_free(path, [s[0], 0.0, s[1]], 0.45, 1.9))
+        .take(max)
+        .collect())
+}
+
 fn gzip(data: &[u8]) -> Vec<u8> {
     use std::io::Write;
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
@@ -412,7 +479,9 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     run("map (Fl0wers)", c)?;
 
     let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
-    let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map_from_glb(&glb)?)))];
+    let map = map_from_glb(&glb)?;
+    let mut spots = Vec::new();
+    let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map)))];
 
     // 2. The crowd.
     if let Some(cr) = r.crowd.first() {
@@ -428,10 +497,21 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         }
         run("crowd (kımıltı + Sculta-TR)", c)?;
         let glb = fs::read(&walker).map_err(|e| format!("{}: {e}", walker.display()))?;
-        files.push((
-            "walker.rra.gz",
-            gzip(&rr_format::encode_model(&model_from_glb(&glb)?)),
-        ));
+        let model = model_from_glb(&glb)?;
+        files.push(("walker.rra.gz", gzip(&rr_format::encode_model(&model))));
+
+        // Only where the whole walk stays clear of buildings (room for more than asked, for the
+        // page's robot-count buttons).
+        spots = free_spots(&map, &walk_path(&model), cr.spacing, cr.count.max(1000))?;
+        let placed = spots.len().min(cr.count);
+        if placed < cr.count {
+            eprintln!(
+                "  warning: room for only {placed} of {} walkers on this map",
+                cr.count
+            );
+        } else {
+            eprintln!("  {placed} walkers placed clear of buildings");
+        }
     }
 
     // 3. The player, and game.js with the settings and the models.
@@ -463,8 +543,17 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             p.boxes, p.box_size, p.spread
         )
     });
+    let spots = if spots.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = spots
+            .iter()
+            .map(|s| format!("[{:.2},{:.2}]", s[0], s[1]))
+            .collect();
+        format!(",\"spots\":[{}]", list.join(","))
+    };
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -696,6 +785,33 @@ mod tests {
             poses.iter().all(|p| p.0[1] < 60.0),
             "every box has come down"
         );
+    }
+
+    /// On the test town every chosen place keeps the whole walk clear; the old fixed grid did not.
+    #[test]
+    fn walkers_are_placed_clear_of_buildings() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
+        let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
+        let model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        let path = walk_path(&model);
+        assert!(path.len() > 1, "the walker walks");
+        let spots = free_spots(&map, &path, 16.0, 1000).unwrap();
+        let o = rr_physics::Obstacles::new(&map).unwrap();
+        assert!(spots.len() >= 100, "room for 100 walkers ({})", spots.len());
+        assert!(
+            spots
+                .iter()
+                .all(|s| o.path_is_free(&path, [s[0], 0.0, s[1]], 0.45, 1.9))
+        );
+        let old_grid_blocked = (0..100)
+            .map(|i| [(i % 10) as f32 * 16.0 - 60.0, (i / 10) as f32 * 16.0 - 60.0])
+            .filter(|s| !o.path_is_free(&path, [s[0], 0.0, s[1]], 0.45, 1.9))
+            .count();
+        eprintln!(
+            "{} free places; the old grid had {old_grid_blocked} of 100 walking into something",
+            spots.len()
+        );
+        assert!(old_grid_blocked > 0);
     }
 
     #[test]

@@ -65,6 +65,8 @@ struct Config {
     near: bool,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
+    /// Where walkers may stand (x, z), chosen by the factory clear of buildings; empty: a grid.
+    spots: Vec<[f32; 2]>,
 }
 
 fn game_config() -> Config {
@@ -87,6 +89,18 @@ fn game_config() -> Config {
                     num("spread", 60.0) as f32,
                 )
             }),
+            spots: get(&c, "spots")
+                .map(|v| {
+                    js_sys::Array::from(&v)
+                        .iter()
+                        .map(|p| {
+                            let p = js_sys::Array::from(&p);
+                            let n = |i| p.get(i).as_f64().unwrap_or(0.0) as f32;
+                            [n(0), n(1)]
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
         };
     }
     let loc = window.location();
@@ -113,6 +127,7 @@ fn game_config() -> Config {
         spacing: 16.0,
         near: s.contains("near"),
         boxes: None,
+        spots: Vec::new(),
     }
 }
 
@@ -415,15 +430,24 @@ impl App {
         let n = cfg.walkers;
         let side = (n as f32).sqrt().ceil() as usize;
         let d = cfg.spacing;
-        let offsets: Vec<Vec3> = (0..n)
-            .map(|i| {
-                Vec3::new(
-                    (i % side) as f32 * d - 60.0,
-                    0.0,
-                    (i / side) as f32 * d - 60.0,
-                )
-            })
-            .collect();
+        let offsets: Vec<Vec3> = if cfg.spots.is_empty() {
+            (0..n)
+                .map(|i| {
+                    Vec3::new(
+                        (i % side) as f32 * d - 60.0,
+                        0.0,
+                        (i / side) as f32 * d - 60.0,
+                    )
+                })
+                .collect()
+        } else {
+            // The factory's places: as many as asked, or all there are.
+            cfg.spots
+                .iter()
+                .take(n)
+                .map(|s| Vec3::new(s[0], 0.0, s[1]))
+                .collect()
+        };
         let inst = parts
             .iter()
             .map(|_| {

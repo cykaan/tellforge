@@ -42,7 +42,8 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 
 - `factory`: `rr`, reads a recipe and builds the game
 - `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
-- `physics`: Rapier, built into the player only when the recipe has `[physics]`
+- `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
+  uses it to place walkers where their walk stays clear of buildings
 - `players/thin`: the player (wgpu, browser first)
 - `players/webgl`: trial player drawing with WebGL2 directly (measurement 3)
 - `players/bevy`: the Bevy player used for comparison
@@ -51,6 +52,7 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 - [Measurement 2: smaller models](docs/measurements/2026-12-16-small-models.md)
 - [Measurement 3: WebGL2 directly vs wgpu](docs/measurements/2026-12-16-webgl-vs-wgpu.md)
 - [Measurement 4: physics only where the recipe asks](docs/measurements/2026-12-16-physics.md)
+- [Measurement 5: walkers kept clear of buildings](docs/measurements/2026-12-16-walk-clear.md)
 
 ## License
 
