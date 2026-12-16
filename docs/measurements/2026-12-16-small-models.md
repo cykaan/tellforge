@@ -12,7 +12,7 @@ Game: `games/mahalle` (71 buildings, 36,856 triangles, 100 walkers). Same machin
 | walker file | 176 KB (`.glb`) | 22 KB (`.rra`, gzipped) |
 | player (`.wasm`) | 3,112 KB | 2,791 KB |
 | whole game on disk | 6.6 MB | 3.1 MB |
-| download with brotli (wasm, js, page, models) | 1.08 MB | 0.90 MB |
+| download with brotli (wasm, js, page, models) | 1.11 MB | 0.90 MB |
 | ready, 100 walkers | 0.64 s | 0.35 s |
 | frames per second, 100 walkers | 20 | 20 |
 
