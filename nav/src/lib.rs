@@ -110,6 +110,19 @@ impl NavGrid {
         }
     }
 
+    /// True when a walker at `from` can take a small step to `to`: onto a walkable cell, and not up
+    /// or down a step too high. From a cell no one should be on (a bad start), any walkable cell.
+    pub fn can_step(&self, from: [f32; 2], to: [f32; 2]) -> bool {
+        match (self.cell_of(from), self.cell_of(to)) {
+            (Some(a), Some(b)) => {
+                self.walkable(b)
+                    && (!self.walkable(a)
+                        || (self.heights[a] - self.heights[b]).abs() <= self.max_step)
+            }
+            _ => false,
+        }
+    }
+
     /// True when a walker can go straight from `a` to `b`: every cell on the way is walkable and
     /// no step between them is too high.
     pub fn line_clear(&self, a: [f32; 2], b: [f32; 2]) -> bool {
@@ -209,6 +222,59 @@ pub fn heights_from_above(
         }
     }
     out
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// Seconds until two discs `body` apart at the centres touch, each keeping its velocity; 0 if
+/// they already overlap and are getting closer, `f32::MAX` if they never touch.
+fn time_to_touch(p: [f32; 2], v: [f32; 2], q: [f32; 2], u: [f32; 2], body: f32) -> f32 {
+    let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
+    let (wx, wz) = (v[0] - u[0], v[1] - u[1]);
+    let closing = dx * wx + dz * wz; // > 0: getting closer
+    let c = dx * dx + dz * dz - body * body;
+    if c < 0.0 {
+        return if closing > 0.0 { 0.0 } else { f32::MAX };
+    }
+    let a = wx * wx + wz * wz;
+    let disc = closing * closing - a * c;
+    if closing <= 0.0 || disc < 0.0 || a < 1e-9 {
+        return f32::MAX;
+    }
+    (closing - disc.sqrt()) / a
+}
+
+/// Walkers sorted into 3 m squares, to find who is near whom quickly.
+struct Buckets(HashMap<(i32, i32), Vec<usize>>);
+
+impl Buckets {
+    const SIZE: f32 = 3.0;
+
+    fn new(walkers: &[Walker]) -> Buckets {
+        let mut m: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (i, w) in walkers.iter().enumerate() {
+            m.entry(Self::key(w.pos)).or_default().push(i);
+        }
+        Buckets(m)
+    }
+
+    fn key(p: [f32; 2]) -> (i32, i32) {
+        (
+            (p[0] / Self::SIZE).floor() as i32,
+            (p[1] / Self::SIZE).floor() as i32,
+        )
+    }
+
+    /// Everyone in the 3 x 3 squares around `p` (so everyone within 3 m, and some further).
+    fn around(&self, p: [f32; 2]) -> impl Iterator<Item = usize> + '_ {
+        let (x, z) = Self::key(p);
+        (-1..=1)
+            .flat_map(move |dz| (-1..=1).filter_map(move |dx| self.0.get(&(x + dx, z + dz))))
+            .flatten()
+            .copied()
+    }
 }
 
 const MAGIC: &[u8; 4] = b"RRN2";
@@ -398,6 +464,8 @@ pub struct Walker {
     pub phase: f32,
     way: Vec<[f32; 2]>,
     next: usize,
+    /// How it moved in the last step, metres per second (x, z): what the others expect it to do.
+    vel: [f32; 2],
 }
 
 pub struct Crowd {
@@ -406,6 +474,9 @@ pub struct Crowd {
     pub speed: f32,
     /// How far away a new place to go is picked, metres.
     pub range: f32,
+    /// Look ahead and steer round each other (on by default); off, walkers only step aside once
+    /// they touch.
+    pub avoid: bool,
     finder: Finder,
     seed: u64,
     turn: usize,
@@ -418,6 +489,7 @@ impl Crowd {
             walkers: Vec::new(),
             speed,
             range: 50.0,
+            avoid: true,
             finder: Finder::default(),
             seed: seed | 1,
             turn: 0,
@@ -432,6 +504,7 @@ impl Crowd {
                 phase,
                 way: Vec::new(),
                 next: 0,
+                vel: [0.0; 2],
             });
         }
         c
@@ -486,47 +559,47 @@ impl Crowd {
         }
         self.turn = (self.turn + 24) % n.max(1);
 
-        for w in &mut self.walkers {
-            let mut left = self.speed * dt;
-            let mut heading = None;
-            while left > 0.0 && w.next < w.way.len() {
-                let t = w.way[w.next];
-                let (dx, dz) = (t[0] - w.pos[0], t[1] - w.pos[1]);
-                let d = (dx * dx + dz * dz).sqrt();
-                if d > 1e-4 {
-                    heading = Some(dx.atan2(dz));
-                }
-                let (to, done) = if d <= left {
-                    (t, true)
-                } else {
-                    ([w.pos[0] + dx / d * left, w.pos[1] + dz / d * left], false)
-                };
-                // Never onto a cell no one can walk on or up a step too high (being pushed aside
-                // can leave a walker off its line): stop and find a new way instead.
-                let (from_c, to_c) = (g.cell_of(w.pos), g.cell_of(to));
-                let fine = match (from_c, to_c) {
-                    // From a cell no one should be on (a bad start), any walkable cell will do.
-                    (Some(a), Some(b)) => {
-                        g.walkable(b)
-                            && (!g.walkable(a) || (g.heights[a] - g.heights[b]).abs() <= g.max_step)
-                    }
-                    _ => false,
-                };
-                if !fine {
-                    w.way.clear();
-                    w.next = 0;
-                    break;
-                }
-                w.pos = to;
-                if done {
-                    left -= d;
-                    w.next += 1;
-                } else {
-                    left = 0.0;
-                }
+        // Who is near whom (where everyone was at the start of this step).
+        let near = Buckets::new(&self.walkers);
+        let mut moves = Vec::with_capacity(n);
+        for i in 0..n {
+            let w = &mut self.walkers[i];
+            // Way points reached (or as good as) are passed.
+            while w.next < w.way.len() && dist(w.pos, w.way[w.next]) < 0.3 {
+                w.next += 1;
             }
-            if let Some(want) = heading {
+            let wish = match w.way.get(w.next) {
+                Some(t) => {
+                    let (dx, dz) = (t[0] - w.pos[0], t[1] - w.pos[1]);
+                    let d = (dx * dx + dz * dz).sqrt().max(1e-6);
+                    let v = self.speed.min(d / dt.max(1e-4));
+                    [dx / d * v, dz / d * v]
+                }
+                None => [0.0, 0.0],
+            };
+            let v = if self.avoid {
+                self.steer(g, i, wish, &near)
+            } else {
+                wish
+            };
+            moves.push(v);
+        }
+        for (w, v) in self.walkers.iter_mut().zip(moves) {
+            let to = [w.pos[0] + v[0] * dt, w.pos[1] + v[1] * dt];
+            // Never onto a cell no one can walk on or up a step too high (steering round others
+            // can take a walker off its line): stop and find a new way instead.
+            if !g.can_step(w.pos, to) {
+                w.way.clear();
+                w.next = 0;
+                w.vel = [0.0; 2];
+                continue;
+            }
+            w.pos = to;
+            w.vel = v;
+            let fast = v[0] * v[0] + v[1] * v[1] > (0.2 * self.speed).powi(2);
+            if fast {
                 // Turn smoothly, the short way round.
+                let want = v[0].atan2(v[1]);
                 let mut diff = (want - w.yaw).rem_euclid(std::f32::consts::TAU);
                 if diff > std::f32::consts::PI {
                     diff -= std::f32::consts::TAU;
@@ -540,6 +613,72 @@ impl Crowd {
             if let Some(y) = g.height_at(w.pos) {
                 w.y = y;
             }
+        }
+    }
+
+    /// The velocity walker `i` takes: of a few directions (up to 90° either side of where it
+    /// wants to go) and speeds, the one that best balances keeping to its wish against bumping
+    /// into someone soon. Others are expected to keep going as they did in the last step. Only
+    /// velocities that keep it on walkable ground for the next half second count.
+    fn steer(&self, g: &NavGrid, i: usize, wish: [f32; 2], near: &Buckets) -> [f32; 2] {
+        const BODY: f32 = 0.75; // two walkers' half-widths together, metres
+        const AHEAD: f32 = 3.0; // seconds looked ahead
+        let w = &self.walkers[i];
+        let wish_speed = (wish[0] * wish[0] + wish[1] * wish[1]).sqrt();
+        if wish_speed < 1e-4 {
+            return [0.0; 2];
+        }
+        let others: Vec<usize> = near
+            .around(w.pos)
+            .filter(|&j| j != i && dist(self.walkers[j].pos, w.pos) < 8.0)
+            .collect();
+        if others.is_empty() {
+            return wish;
+        }
+        let base = wish[0].atan2(wish[1]);
+        let mut best = ([0.0f32; 2], f32::MAX);
+        for turn in [0.0f32, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.57, -1.57] {
+            for pace in [1.0f32, 0.6, 0.3] {
+                let (a, sp) = (base + turn, wish_speed * pace);
+                let v = [a.sin() * sp, a.cos() * sp];
+                if !g.can_step(w.pos, [w.pos[0] + v[0] * 0.5, w.pos[1] + v[1] * 0.5]) {
+                    continue;
+                }
+                let mut soonest = f32::MAX;
+                for &j in &others {
+                    let o = &self.walkers[j];
+                    soonest = soonest.min(time_to_touch(w.pos, v, o.pos, o.vel, BODY));
+                }
+                let off = ((v[0] - wish[0]).powi(2) + (v[1] - wish[1]).powi(2)).sqrt() / wish_speed;
+                // Passing on the right is a little cheaper, so two walkers face to face agree.
+                let side = if turn > 0.0 { 0.05 } else { 0.0 };
+                let danger = if soonest < AHEAD {
+                    1.5 / soonest.max(0.05) - 1.5 / AHEAD
+                } else {
+                    0.0
+                };
+                let cost = off + side + danger;
+                if cost < best.1 {
+                    best = (v, cost);
+                }
+            }
+        }
+        // Standing still is the last resort.
+        let mut still = f32::MAX;
+        for &j in &others {
+            let o = &self.walkers[j];
+            still = still.min(time_to_touch(w.pos, [0.0; 2], o.pos, o.vel, BODY));
+        }
+        let still_cost = 1.0
+            + if still < AHEAD {
+                1.5 / still.max(0.05) - 1.5 / AHEAD
+            } else {
+                0.0
+            };
+        if still_cost < best.1 {
+            [0.0; 2]
+        } else {
+            best.0
         }
     }
 
@@ -825,6 +964,87 @@ mod tests {
             .count();
         assert!(moved > 25, "only {moved} of 30 went somewhere");
         assert!(crossed, "someone found the way past the wall");
+    }
+
+    /// Two groups of eight walk at each other down a corridor 8 m wide. Counts, frame by frame,
+    /// the pairs whose bodies touch (centres under 0.8 m apart), and who gets through.
+    fn corridor(avoid: bool) -> (usize, usize) {
+        let (w, h) = (60, 12);
+        let heights = (0..w * h)
+            .map(|i| {
+                if i / w == 0 || i / w == h - 1 {
+                    f32::NAN
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w,
+            h,
+            max_step: 0.4,
+            heights,
+        };
+        let mut starts = Vec::new();
+        for k in 0..8 {
+            starts.push([4.0 + (k % 2) as f32, 2.0 + k as f32]);
+        }
+        for k in 0..8 {
+            starts.push([55.0 + (k % 2) as f32, 2.0 + k as f32]);
+        }
+        let mut c = Crowd::new(&g, &starts, 1.4, 3);
+        c.avoid = avoid;
+        let goals: Vec<[f32; 2]> = c
+            .walkers
+            .iter()
+            .map(|w| [if w.pos[0] < 30.0 { 56.0 } else { 4.0 }, w.pos[1]])
+            .collect();
+        for (w, goal) in c.walkers.iter_mut().zip(&goals) {
+            w.way = vec![*goal];
+            w.next = 0;
+        }
+        let (mut overlaps, mut through) = (0, vec![false; 16]);
+        for _ in 0..60 * 50 {
+            c.step(&g, 1.0 / 60.0);
+            for a in 0..16 {
+                through[a] |= dist(c.walkers[a].pos, goals[a]) < 1.0;
+                // Once through, a walker would go somewhere new; keep it at its goal.
+                if through[a] {
+                    c.walkers[a].way = vec![goals[a]];
+                    c.walkers[a].next = 0;
+                }
+                for b in a + 1..16 {
+                    if dist(c.walkers[a].pos, c.walkers[b].pos) < 0.8 {
+                        overlaps += 1;
+                    }
+                }
+            }
+        }
+        (overlaps, through.iter().filter(|t| **t).count())
+    }
+
+    #[test]
+    fn walkers_steer_round_each_other() {
+        let (with, through_with) = corridor(true);
+        let (without, through_without) = corridor(false);
+        eprintln!(
+            "looking ahead: {through_with} of 16 through, {with} touching pair-frames; \
+             only stepping aside: {through_without} through, {without} touching"
+        );
+        assert!(
+            through_with >= 15,
+            "looking ahead, only {through_with} of 16 got through"
+        );
+        assert!(
+            through_with > through_without,
+            "looking ahead is what gets them past each other"
+        );
+        assert!(
+            with < 60,
+            "looking ahead, walkers touched for {with} pair-frames"
+        );
     }
 
     #[test]
