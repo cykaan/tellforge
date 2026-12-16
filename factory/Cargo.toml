@@ -16,3 +16,6 @@ rr-format = { path = "../format" }
 gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
 glam = "0.33"
 flate2 = "1"
+
+[dev-dependencies]
+rr-physics = { path = "../physics" }

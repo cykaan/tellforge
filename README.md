@@ -24,6 +24,9 @@ count = 100
 
 [camera]
 view = "far"
+
+[physics]                    # optional: Rapier, only in games that ask for it
+boxes = 300
 ```
 
 ```sh
@@ -39,6 +42,7 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 
 - `factory`: `rr`, reads a recipe and builds the game
 - `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
+- `physics`: Rapier, built into the player only when the recipe has `[physics]`
 - `players/thin`: the player (wgpu, browser first)
 - `players/webgl`: trial player drawing with WebGL2 directly (measurement 3)
 - `players/bevy`: the Bevy player used for comparison
@@ -46,6 +50,7 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 - [Measurement 1: Bevy vs the thin player](docs/measurements/2026-12-16-bevy-vs-thin.md)
 - [Measurement 2: smaller models](docs/measurements/2026-12-16-small-models.md)
 - [Measurement 3: WebGL2 directly vs wgpu](docs/measurements/2026-12-16-webgl-vs-wgpu.md)
+- [Measurement 4: physics only where the recipe asks](docs/measurements/2026-12-16-physics.md)
 
 ## License
 

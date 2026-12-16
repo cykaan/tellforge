@@ -19,3 +19,8 @@ web-sys = { version = "0.3", features = [
   "WebGl2RenderingContext", "WebGlProgram", "WebGlShader", "WebGlBuffer", "WebGlUniformLocation",
   "WebGlVertexArrayObject",
 ] }
+rr-physics = { path = "../../physics", optional = true }
+
+[features]
+# Only games whose recipe has [physics] get a player built with this (the factory picks it).
+physics = ["dep:rr-physics"]

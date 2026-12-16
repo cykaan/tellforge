@@ -48,6 +48,8 @@ struct Config {
     walkers: usize,
     spacing: f32,
     near: bool,
+    /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
+    boxes: Option<(usize, f32, f32)>,
 }
 
 fn game_config() -> Config {
@@ -62,6 +64,14 @@ fn game_config() -> Config {
             walkers: get(&c, "walkers").and_then(|v| v.as_f64()).unwrap_or(1.0) as usize,
             spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
             near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
+            boxes: get(&c, "physics").map(|p| {
+                let num = |k: &str, d: f64| get(&p, k).and_then(|v| v.as_f64()).unwrap_or(d);
+                (
+                    num("boxes", 0.0) as usize,
+                    num("box_size", 1.5) as f32,
+                    num("spread", 60.0) as f32,
+                )
+            }),
         };
     }
     let loc = window.location();
@@ -87,6 +97,7 @@ fn game_config() -> Config {
         walkers,
         spacing: 16.0,
         near: s.contains("near"),
+        boxes: None,
     }
 }
 
@@ -241,6 +252,47 @@ struct Part {
     count: i32,
 }
 
+/// The falling boxes: the physics world and one mesh drawn for every box.
+#[cfg(feature = "physics")]
+struct Boxes {
+    world: rr_physics::World,
+    mesh: Part,
+    size: f32,
+    poses: Vec<rr_physics::Pose>,
+}
+
+/// A unit cube (edge 1, centred), wood-coloured: 36 vertices of position, normal, colour.
+#[cfg(feature = "physics")]
+fn cube() -> Vec<f32> {
+    let mut v = Vec::with_capacity(36 * 9);
+    for axis in 0..3 {
+        for sign in [-1.0f32, 1.0] {
+            let n = std::array::from_fn::<f32, 3, _>(|k| if k == axis { sign } else { 0.0 });
+            let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+            let corner = |a: f32, b: f32| {
+                let mut p = [0.0f32; 3];
+                p[axis] = 0.5 * sign;
+                p[u] = 0.5 * a;
+                p[w] = 0.5 * b * sign;
+                p
+            };
+            for (a, b) in [
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+            ] {
+                v.extend(corner(a, b));
+                v.extend(n);
+                v.extend([0.42, 0.24, 0.1]);
+            }
+        }
+    }
+    v
+}
+
 struct App {
     gl: GL,
     width: u32,
@@ -250,6 +302,9 @@ struct App {
     parts: Vec<Part>,
     rig: Rig,
     offsets: Vec<Vec3>,
+    #[cfg(feature = "physics")]
+    boxes: Option<Boxes>,
+    last: f64,
     scratch: Vec<Mat4>,
     mats: Vec<f32>,
     start: f64,
@@ -396,6 +451,44 @@ impl App {
             });
         }
 
+        #[cfg(feature = "physics")]
+        let boxes = match cfg.boxes {
+            Some((count, size, spread)) if count > 0 => {
+                let drop = rr_physics::Drop {
+                    count,
+                    size,
+                    spread,
+                    ..Default::default()
+                };
+                let world =
+                    rr_physics::World::new(&map, &drop).map_err(|e| JsValue::from_str(&e))?;
+                let mesh = Part {
+                    node: 0,
+                    count: 36,
+                    vbuf: upload(&gl, GL::ARRAY_BUFFER, &cube(), GL::STATIC_DRAW)?,
+                    inst: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        &vec![0.0; count * 16],
+                        GL::DYNAMIC_DRAW,
+                    )?,
+                };
+                Some(Boxes {
+                    world,
+                    mesh,
+                    size,
+                    poses: Vec::new(),
+                })
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "physics"))]
+        if cfg.boxes.is_some_and(|b| b.0 > 0) {
+            log(
+                "rr-warning this player has no physics; the factory should have picked the physics player",
+            );
+        }
+
         let prog = program(&gl)?;
         gl.use_program(Some(&prog));
         let view_proj = gl
@@ -427,6 +520,9 @@ impl App {
             parts,
             rig,
             offsets,
+            #[cfg(feature = "physics")]
+            boxes,
+            last: now(),
             scratch: Vec::new(),
             mats: Vec::new(),
             start: now(),
@@ -474,12 +570,43 @@ impl App {
             bind(gl, &part.vbuf, Some(&part.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
         }
+        let now_ms = now();
+        let dt = ((now_ms - self.last) / 1000.0) as f32;
+        self.last = now_ms;
+        #[cfg(feature = "physics")]
+        if let Some(b) = &mut self.boxes {
+            b.world.advance(dt);
+            b.world.box_poses(&mut b.poses);
+            self.mats.clear();
+            for (t, r) in &b.poses {
+                let m = Mat4::from_scale_rotation_translation(
+                    Vec3::splat(b.size),
+                    Quat::from_array(*r),
+                    Vec3::from(*t),
+                );
+                self.mats.extend(m.to_cols_array());
+            }
+            gl.bind_buffer(GL::ARRAY_BUFFER, Some(&b.mesh.inst));
+            gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(self.mats.as_slice()),
+            );
+            bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
+        }
+        #[cfg(not(feature = "physics"))]
+        let _ = dt;
 
         let ms = now();
         if !self.ready {
             self.ready = true;
             self.since = ms;
             log(&format!("rr-ready walkers={}", self.offsets.len()));
+            #[cfg(feature = "physics")]
+            if let Some(b) = &self.boxes {
+                log(&format!("rr-physics boxes={}", b.world.box_count()));
+            }
             return;
         }
         self.frames += 1;
@@ -488,6 +615,15 @@ impl App {
                 "rr-fps {:.1}",
                 self.frames as f64 * 1000.0 / (ms - self.since)
             ));
+            #[cfg(feature = "physics")]
+            if let Some(b) = &self.boxes {
+                let ys = b.poses.iter().map(|p| p.0[1]);
+                let (lo, hi) = ys.fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(y), h.max(y)));
+                log(&format!(
+                    "rr-boxes moving={} lowest={lo:.1} highest={hi:.1}",
+                    b.world.awake()
+                ));
+            }
             self.frames = 0;
             self.since = ms;
         }

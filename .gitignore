@@ -3,3 +3,4 @@
 /players/thin/pkg
 /out
 /players/webgl/pkg
+/players/*/pkg-physics

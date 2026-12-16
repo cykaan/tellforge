@@ -13,7 +13,8 @@ USAGE:
   rr build <recipe.toml> -o <dir>    build the game into <dir> (open <dir>/index.html via any web server)
 
 BUILD OPTIONS:
-  --player <dir>     the built player (default: players/thin/pkg, made by scripts/build-player.sh)
+  --player <dir>     the built player (default: players/thin/pkg, made by scripts/build-player.sh);
+                     games with [physics] use the same path with -physics added
   --fl0wers <path>   Fl0wers program   (else env RR_FL0WERS, else `fl0wers` on PATH)
   --kimilti <path>   kımıltı program   (else env RR_KIMILTI, else `kimilti` on PATH)
   --sculta <path>    Sculta-TR program (else env RR_SCULTA or SCULTA, else what kımıltı finds)
@@ -29,6 +30,21 @@ struct Recipe {
     crowd: Vec<Crowd>,
     #[serde(default)]
     camera: Camera,
+    /// Only games with this part get the player built with physics.
+    physics: Option<Physics>,
+}
+
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Physics {
+    /// Boxes dropped over the map.
+    #[serde(default)]
+    boxes: usize,
+    #[serde(default = "box_size")]
+    box_size: f32,
+    /// Half the side of the square they fall over, around the map's centre, metres.
+    #[serde(default = "spread")]
+    spread: f32,
 }
 
 #[derive(Deserialize, Debug)]
@@ -76,6 +92,12 @@ fn one() -> usize {
 fn sixteen() -> f32 {
     16.0
 }
+fn box_size() -> f32 {
+    1.5
+}
+fn spread() -> f32 {
+    60.0
+}
 
 /// Reads a recipe and checks what the current player can do with it.
 fn load(path: &Path) -> Result<Recipe, String> {
@@ -120,6 +142,17 @@ fn load(path: &Path) -> Result<Recipe, String> {
             return Err("crowd: spacing must be above 0".into());
         }
     }
+    if let Some(p) = &r.physics {
+        if p.boxes > 5_000 {
+            return Err("physics: boxes must be 5000 or fewer".into());
+        }
+        if p.box_size.is_nan() || !(0.1..=20.0).contains(&p.box_size) {
+            return Err("physics: box_size must be between 0.1 and 20 metres".into());
+        }
+        if p.spread.is_nan() || !(0.0..=2000.0).contains(&p.spread) {
+            return Err("physics: spread must be between 0 and 2000 metres".into());
+        }
+    }
     Ok(r)
 }
 
@@ -148,6 +181,12 @@ fn summary(r: &Recipe) -> String {
             c.count,
             c.model.display(),
             c.spacing
+        );
+    }
+    if let Some(p) = &r.physics {
+        s += &format!(
+            "Physics: {} boxes of {} m dropped within {} m of the centre (Rapier)\n",
+            p.boxes, p.box_size, p.spread
         );
     }
     s += &format!(
@@ -396,17 +435,36 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     }
 
     // 3. The player, and game.js with the settings and the models.
+    // Only a game that asks for physics gets the (much larger) player built with it.
+    let player = match &r.physics {
+        Some(_) => {
+            let mut p = o.player.clone().into_os_string();
+            p.push("-physics");
+            PathBuf::from(p)
+        }
+        None => o.player.clone(),
+    };
     for f in ["index.html", "rr.js", "rr_bg.wasm"] {
-        fs::copy(o.player.join(f), o.out.join(f)).map_err(|e| {
+        fs::copy(player.join(f), o.out.join(f)).map_err(|e| {
+            let how = match r.physics {
+                Some(_) => " with physics: scripts/build-player.sh <player> physics",
+                None => ": scripts/build-player.sh <player>",
+            };
             format!(
-                "player file {}: {e} (run scripts/build-player.sh first)",
-                o.player.join(f).display()
+                "player file {}: {e} (build the player first{how})",
+                player.join(f).display()
             )
         })?;
     }
     let (walkers, spacing) = r.crowd.first().map_or((0, 16.0), |c| (c.count, c.spacing));
+    let physics = r.physics.as_ref().map_or(String::new(), |p| {
+        format!(
+            ",\"physics\":{{\"boxes\":{},\"box_size\":{},\"spread\":{}}}",
+            p.boxes, p.box_size, p.spread
+        )
+    });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -546,6 +604,20 @@ mod tests {
     }
 
     #[test]
+    fn physics_recipe_loads_and_is_checked() {
+        let r = load(Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../games/kutu-yagmuru/recipe.toml"
+        )))
+        .unwrap();
+        assert!(r.physics.as_ref().is_some_and(|p| p.boxes > 0));
+        assert!(summary(&r).contains("Rapier"));
+        let bad =
+            toml::from_str::<Recipe>("name='x'\n[map]\nosm='a'\n[physics]\nbox_size=0").unwrap();
+        assert!(bad.physics.unwrap().box_size == 0.0); // parses; load() refuses it
+    }
+
+    #[test]
     fn unknown_keys_are_refused() {
         let e = toml::from_str::<Recipe>("name='x'\n[map]\nosm='a'\nseasn='winter'").unwrap_err();
         assert!(e.to_string().contains("seasn"));
@@ -585,6 +657,44 @@ mod tests {
         assert_eq!(
             rr_format::decode_model(&rr_format::encode_model(&m)).unwrap(),
             m
+        );
+    }
+
+    /// Physics on the real test town: 200 boxes, 15 seconds.
+    #[test]
+    fn boxes_land_in_the_test_town() {
+        let glb = fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/test/map.glb"
+        ))
+        .unwrap();
+        let map = map_from_glb(&glb).unwrap();
+        let drop = rr_physics::Drop {
+            count: 200,
+            ..Default::default()
+        };
+        let t = std::time::Instant::now();
+        let mut w = rr_physics::World::new(&map, &drop).unwrap();
+        let built = t.elapsed();
+        for _ in 0..15 * 60 {
+            w.advance(1.0 / 60.0);
+        }
+        let mut poses = Vec::new();
+        w.box_poses(&mut poses);
+        let ground = map.positions.iter().map(|p| p[1]).fold(f32::MAX, f32::min);
+        let lowest = poses.iter().map(|p| p.0[1]).fold(f32::MAX, f32::min);
+        eprintln!(
+            "built in {built:?}, 15 s simulated in {:?}, lowest box {lowest:.2} m, {} still moving",
+            t.elapsed() - built,
+            w.awake()
+        );
+        assert!(
+            lowest > ground - 0.5,
+            "a box fell through the map ({lowest} < {ground})"
+        );
+        assert!(
+            poses.iter().all(|p| p.0[1] < 60.0),
+            "every box has come down"
         );
     }
 
