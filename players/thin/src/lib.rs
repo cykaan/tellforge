@@ -56,13 +56,20 @@ async fn fetch(url: &str) -> Result<Vec<u8>, JsValue> {
     Ok(js_sys::Uint8Array::new(&buf).to_vec())
 }
 
+/// Settings come from the query (`?n=100&near=1`) or the hash (`#n100-near`).
+fn settings() -> String {
+    let loc = web_sys::window().unwrap().location();
+    format!("{}{}", loc.search().unwrap_or_default(), loc.hash().unwrap_or_default())
+}
+
 fn walkers() -> usize {
-    web_sys::window()
-        .and_then(|w| w.location().search().ok())
-        .and_then(|q| {
-            q.split(['?', '&'])
-                .find_map(|kv| kv.strip_prefix("n=").map(str::to_string))
-        })
+    let s = settings();
+    let i = match s.find('n') {
+        Some(i) if s[i..].starts_with("near") => s[i + 4..].find('n').map(|j| i + 4 + j),
+        other => other,
+    };
+    i.map(|i| s[i + 1..].trim_start_matches('='))
+        .map(|r| r.chars().take_while(char::is_ascii_digit).collect::<String>())
         .and_then(|n| n.parse().ok())
         .unwrap_or(1)
 }
@@ -264,7 +271,9 @@ impl App {
             .get_element_by_id("rr")
             .unwrap()
             .dyn_into()?;
-        let (w, h) = (canvas.client_width().max(1) as u32, canvas.client_height().max(1) as u32);
+        let dpr = web_sys::window().unwrap().device_pixel_ratio().clamp(1.0, 2.0);
+        let w = (canvas.client_width().max(1) as f64 * dpr) as u32;
+        let h = (canvas.client_height().max(1) as f64 * dpr) as u32;
         canvas.set_width(w);
         canvas.set_height(h);
 
@@ -466,9 +475,7 @@ impl App {
             frames: 0,
             since: now(),
             ready: false,
-            near: web_sys::window()
-                .and_then(|w| w.location().search().ok())
-                .is_some_and(|q| q.contains("near=")),
+            near: settings().contains("near"),
         })
     }
 
