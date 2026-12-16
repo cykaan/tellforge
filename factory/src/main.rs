@@ -71,6 +71,15 @@ struct Crowd {
     count: usize,
     #[serde(default = "sixteen")]
     spacing: f32,
+    /// Clips to play one after another: "koş" or "koş 4" (seconds). None: the first, over and over.
+    #[serde(default)]
+    play: Vec<String>,
+    /// After the last clip, from the top again; otherwise stay in it.
+    #[serde(default = "yes")]
+    again: bool,
+    /// Seconds to ease from one clip into the next.
+    #[serde(default = "blend")]
+    blend: f32,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -86,6 +95,7 @@ enum View {
     #[default]
     Far,
     Near,
+    Crowd,
 }
 
 fn one() -> usize {
@@ -93,6 +103,12 @@ fn one() -> usize {
 }
 fn sixteen() -> f32 {
     16.0
+}
+fn yes() -> bool {
+    true
+}
+fn blend() -> f32 {
+    0.2
 }
 fn box_size() -> f32 {
     1.5
@@ -151,6 +167,17 @@ fn load(path: &Path) -> Result<Recipe, String> {
         if c.spacing.is_nan() || c.spacing <= 0.0 {
             return Err("crowd: spacing must be above 0".into());
         }
+        if !(0.0..=5.0).contains(&c.blend) {
+            return Err("crowd: blend must be between 0 and 5 seconds".into());
+        }
+        if let Some(p) = c.play.iter().find(|p| p.trim().is_empty()) {
+            return Err(format!(
+                "crowd: play has an empty clip name ({p:?}); write for example play = [\"koş 4\", \"vur\"]"
+            ));
+        }
+    }
+    if r.camera.view == View::Crowd && r.crowd.is_empty() {
+        return Err("camera: view = \"crowd\" needs a [[crowd]]".into());
     }
     if let Some(p) = &r.physics {
         if p.boxes > 5_000 {
@@ -195,6 +222,14 @@ fn summary(r: &Recipe) -> String {
             c.model.display(),
             c.spacing
         );
+        if !c.play.is_empty() {
+            let end = if c.again {
+                "and again"
+            } else {
+                "and stays there"
+            };
+            s += &format!("  does: {}, {end}\n", c.play.join(", "));
+        }
     }
     if let Some(p) = &r.physics {
         s += &format!(
@@ -204,10 +239,10 @@ fn summary(r: &Recipe) -> String {
     }
     s += &format!(
         "Camera: {}\n",
-        if r.camera.view == View::Near {
-            "near (street level)"
-        } else {
-            "far (whole map)"
+        match r.camera.view {
+            View::Near => "near (street level)",
+            View::Crowd => "crowd (in front of the crowd)",
+            View::Far => "far (whole map)",
         }
     );
     s
@@ -293,7 +328,8 @@ fn map_from_glb(glb: &[u8]) -> Result<rr_format::MapMesh, String> {
     Ok(m)
 }
 
-/// A moving model as `.rra`: node tree, each node's triangles, and the first animation.
+/// A moving model as `.rra`: node tree, each node's triangles, and every clip. What it plays is
+/// chosen afterwards ([`direct`]).
 fn model_from_glb(glb: &[u8]) -> Result<rr_format::Model, String> {
     use gltf::animation::util::ReadOutputs as O;
     use rr_format::{Channel, Node, Part, Path};
@@ -338,7 +374,8 @@ fn model_from_glb(glb: &[u8]) -> Result<rr_format::Model, String> {
             vertices,
         });
     }
-    if let Some(anim) = g.animations().next() {
+    for anim in g.animations() {
+        let (mut channels, mut seconds) = (Vec::new(), 0.0f32);
         for ch in anim.channels() {
             let r = ch.reader(|_| Some(blob));
             let times: Vec<f32> = r.read_inputs().map(|i| i.collect()).unwrap_or_default();
@@ -348,30 +385,150 @@ fn model_from_glb(glb: &[u8]) -> Result<rr_format::Model, String> {
                 Some(O::Scales(v)) => (Path::Scale, v.flatten().collect()),
                 _ => continue,
             };
-            m.channels.push(Channel {
-                node: ch.target().node().index() as u32,
+            seconds = seconds.max(times.last().copied().unwrap_or(0.0));
+            let node = ch.target().node().index() as u32;
+            let mut c = Channel {
+                node,
                 path,
                 times,
                 values,
-            });
+            };
+            if still(&mut c, &m.nodes[node as usize]) {
+                continue;
+            }
+            channels.push(c);
         }
+        // kımıltı marks the clips that go round and round this way (`klip yürü, döngü`).
+        let name = anim.name().unwrap_or("");
+        let bare = name.strip_suffix("_loop");
+        m.clips.push(rr_format::Clip {
+            name: bare.unwrap_or(name).to_string(),
+            looped: bare.is_some(),
+            seconds,
+            channels,
+        });
     }
     Ok(m)
 }
 
-/// The walk of a model: where its root node goes during the animation (its translation keys).
-fn walk_path(m: &rr_format::Model) -> Vec<[f32; 3]> {
-    let root = m.nodes.iter().position(|n| n.parent.is_none());
-    let keys = root.and_then(|r| {
-        m.channels
-            .iter()
-            .find(|c| c.node as usize == r && c.path == rr_format::Path::Translation)
-    });
-    match (root, keys) {
-        (_, Some(c)) => c.values.as_chunks::<3>().0.to_vec(),
-        (Some(r), None) => vec![m.nodes[r].translation],
-        (None, None) => vec![[0.0; 3]],
+/// Makes one that never changes a single key; true when even that is just the node's rest pose.
+fn still(c: &mut rr_format::Channel, rest: &rr_format::Node) -> bool {
+    use rr_format::Path;
+    let w = c.path.width();
+    let Some((first, all)) = c.values.split_at_checked(w) else {
+        return true;
+    };
+    let near = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6);
+    if !all.chunks(w).all(|v| near(v, first)) {
+        return false;
     }
+    let rest: &[f32] = match c.path {
+        Path::Translation => &rest.translation,
+        Path::Rotation => &rest.rotation,
+        Path::Scale => &rest.scale,
+    };
+    if near(first, rest) {
+        return true;
+    }
+    c.values.truncate(w);
+    c.times.truncate(1);
+    false
+}
+
+/// Gives the model its show from the recipe and drops the clips it does not use.
+fn direct(m: &mut rr_format::Model, cr: &Crowd) -> Result<(), String> {
+    let mut steps: Vec<(usize, f32)> = Vec::new();
+    for p in &cr.play {
+        let p = p.trim();
+        let find = |n: &str| m.clips.iter().position(|c| c.name == n);
+        // A clip's own name may end in a number too, so the whole is tried first.
+        let (name, seconds) = match (find(p), p.rsplit_once(char::is_whitespace)) {
+            (None, Some((name, s))) if s.parse::<f32>().is_ok() => {
+                (name.trim_end(), s.parse::<f32>().ok())
+            }
+            _ => (p, None),
+        };
+        let Some(clip) = find(name) else {
+            let names: Vec<&str> = m.clips.iter().map(|c| c.name.as_str()).collect();
+            return Err(format!(
+                "crowd: {} has no clip {name:?}; it has: {}",
+                cr.model.display(),
+                names.join(", ")
+            ));
+        };
+        let seconds = seconds.unwrap_or(m.clips[clip].seconds);
+        if !(0.05..=3600.0).contains(&seconds) {
+            return Err(format!(
+                "crowd: {p:?} should last between 0.05 and 3600 seconds"
+            ));
+        }
+        steps.push((clip, seconds));
+    }
+    if steps.is_empty()
+        && let Some(c) = m.clips.first_mut()
+    {
+        c.looped = true;
+        steps.push((0, c.seconds));
+    }
+    let mut used: Vec<usize> = steps.iter().map(|s| s.0).collect();
+    used.sort_unstable();
+    used.dedup();
+    let mut i = 0..;
+    m.clips.retain(|_| used.contains(&i.next().unwrap_or(0)));
+    m.show = rr_format::Show {
+        steps: steps
+            .iter()
+            .map(|&(clip, seconds)| rr_format::Step {
+                clip: used.partition_point(|&u| u < clip) as u32,
+                seconds,
+            })
+            .collect(),
+        again: cr.again,
+        blend: cr.blend,
+    };
+    Ok(())
+}
+
+/// The walk of a model: where its root nodes go during its clips (their translation keys).
+fn walk_path(m: &rr_format::Model) -> Vec<[f32; 3]> {
+    let root = |n: usize| m.nodes[n].parent.is_none();
+    let goes = (m.clips.iter().flat_map(|c| &c.channels))
+        .filter(|c| root(c.node as usize) && c.path == rr_format::Path::Translation);
+    let path: Vec<[f32; 3]> = goes
+        .flat_map(|c| c.values.as_chunks::<3>().0.to_vec())
+        .collect();
+    if path.is_empty() {
+        let first = m.nodes.iter().find(|n| n.parent.is_none());
+        return vec![first.map_or([0.0; 3], |n| n.translation)];
+    }
+    path
+}
+
+/// Where the camera stands to see the crowd, and what it looks at: the side from which the most of
+/// them are in plain sight.
+fn crowd_view(map: &rr_format::MapMesh, people: &[[f32; 3]]) -> Result<[[f32; 3]; 2], String> {
+    let o = rr_physics::Obstacles::new(map)?;
+    let n = people.len().max(1) as f32;
+    let mid: [f32; 3] = std::array::from_fn(|k| people.iter().map(|p| p[k]).sum::<f32>() / n);
+    let far = |p: &[f32; 3]| (p[0] - mid[0]).hypot(p[2] - mid[2]);
+    let back = people.iter().map(far).fold(0.0, f32::max) * 1.3 + 6.0;
+    let mut best = (-1, [0.0; 3]);
+    for i in 0..16 {
+        let a = i as f32 * std::f32::consts::TAU / 16.0;
+        let eye = [
+            mid[0] + back * a.sin(),
+            mid[1] + 1.8 + back * 0.3,
+            mid[2] + back * a.cos(),
+        ];
+        let seen = people
+            .iter()
+            .filter(|p| o.sees(eye, [p[0], p[1] + 1.2, p[2]]));
+        let seen = seen.count() as i32;
+        if seen > best.0 {
+            best = (seen, eye);
+        }
+    }
+    Ok([best.1, [mid[0], mid[1] + 0.9, mid[2]]])
 }
 
 /// Walking speed that matches the walk animation: the length of its walk over its duration.
@@ -381,11 +538,7 @@ fn walk_speed(m: &rr_format::Model) -> f32 {
         .windows(2)
         .map(|p| ((p[1][0] - p[0][0]).powi(2) + (p[1][2] - p[0][2]).powi(2)).sqrt())
         .sum();
-    let duration = m
-        .channels
-        .iter()
-        .filter_map(|c| c.times.last())
-        .fold(0.0f32, |a, b| a.max(*b));
+    let duration = m.clips.first().map_or(0.0, |c| c.seconds);
     if duration > 0.0 && len > 0.0 {
         len / duration
     } else {
@@ -558,6 +711,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
     let map = map_from_glb(&glb)?;
     let mut spots = Vec::new();
+    let mut eye = None;
     let mut speed = 0.0f32;
     let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map)))];
 
@@ -575,7 +729,8 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         }
         run("crowd (kımıltı + Sculta-TR)", c)?;
         let glb = fs::read(&walker).map_err(|e| format!("{}: {e}", walker.display()))?;
-        let model = model_from_glb(&glb)?;
+        let mut model = model_from_glb(&glb)?;
+        direct(&mut model, cr)?;
         files.push(("walker.rra.gz", gzip(&rr_format::encode_model(&model))));
 
         // The ground they can walk on; they find their own ways over it in the game.
@@ -583,7 +738,10 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         let ground = ground_grid(&map)?;
         let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
         files.push(("ground.rrn.gz", gzip(&rr_nav::encode(&ground))));
-        speed = walk_speed(&model);
+        // Without moves of their own they walk about; with them they stay and play those.
+        if cr.play.is_empty() {
+            speed = walk_speed(&model);
+        }
         // Room for more than asked, for the page's robot-count buttons.
         spots = start_places(&ground, cr.spacing, cr.count.max(1000));
         let placed = spots.len().min(cr.count);
@@ -592,6 +750,13 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             ground.w * ground.h,
             t.elapsed().as_secs_f32()
         );
+        if r.camera.view == View::Crowd {
+            let at: Vec<_> = spots[..placed]
+                .iter()
+                .map(|s| [s[0], ground.height_at(*s).unwrap_or(0.0), s[1]])
+                .collect();
+            eye = Some(crowd_view(&map, &at)?);
+        }
         if placed < cr.count {
             eprintln!(
                 "  warning: room for only {placed} of {} walkers on this map",
@@ -643,8 +808,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             .collect();
         format!(",\"spots\":[{}]", list.join(","))
     };
+    let eye = eye.map_or(String::new(), |[[a, b, c], [x, y, z]]| {
+        format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
+    });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}{walk}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}{walk}{eye}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -833,7 +1001,8 @@ mod tests {
             m.parts.iter().map(|p| p.vertices.len()).sum::<usize>(),
             3204
         );
-        assert!(!m.channels.is_empty());
+        assert_eq!(m.clips.len(), 1);
+        assert!(!m.clips[0].channels.is_empty());
         assert_eq!(
             rr_format::decode_model(&rr_format::encode_model(&m)).unwrap(),
             m
@@ -884,7 +1053,8 @@ mod tests {
     fn ground_of_the_test_town() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
         let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
-        let model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        direct(&mut model, &crowd("")).unwrap();
         let t = std::time::Instant::now();
         let g = ground_grid(&map).unwrap();
         let walkable = g.heights.iter().filter(|h| !h.is_nan()).count();
@@ -920,7 +1090,8 @@ mod tests {
     fn own_way_cost_per_frame() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
         let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
-        let model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        direct(&mut model, &crowd("")).unwrap();
         let g = ground_grid(&map).unwrap();
         let starts = start_places(&g, 16.0, 400);
         let mut ws = rr_play::Walkers::own_way(&model, g, &starts, walk_speed(&model));
@@ -932,6 +1103,97 @@ mod tests {
         let ms = t.elapsed().as_secs_f64() * 1000.0 / frames as f64;
         eprintln!("400 walkers: {ms:.2} ms per frame");
         assert!(ms < 8.0);
+    }
+
+    /// A model with three clips: one that loops, two that do not.
+    fn actor() -> rr_format::Model {
+        let clip = |name: &str, looped, seconds| rr_format::Clip {
+            name: name.into(),
+            looped,
+            seconds,
+            channels: vec![],
+        };
+        rr_format::Model {
+            clips: vec![
+                clip("bekle", true, 3.0),
+                clip("vur", false, 0.6),
+                clip("koş 2", true, 0.7),
+            ],
+            ..Default::default()
+        }
+    }
+
+    fn crowd(more: &str) -> Crowd {
+        toml::from_str(&format!("model='a.kimilti'\n{more}")).unwrap()
+    }
+
+    #[test]
+    fn recipe_says_what_the_model_plays() {
+        let mut m = actor();
+        direct(
+            &mut m,
+            &crowd("play=['koş 2', 'vur', 'koş 2 1.5']\nagain=false"),
+        )
+        .unwrap();
+        let names: Vec<_> = m.clips.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["vur", "koş 2"], "only what is played is packed");
+        let steps: Vec<_> = m.show.steps.iter().map(|s| (s.clip, s.seconds)).collect();
+        assert_eq!(steps, [(1, 0.7), (0, 0.6), (1, 1.5)]);
+        assert!(!m.show.again && m.show.blend == 0.2);
+
+        // Nothing said: the first clip, over and over.
+        let mut m = actor();
+        m.clips.remove(0);
+        direct(&mut m, &crowd("")).unwrap();
+        assert!(m.clips.len() == 1 && m.clips[0].looped && m.show.again);
+
+        for (play, want) in [
+            ("play=['uç']", "it has: bekle, vur"),
+            ("play=['vur 0']", "0.05"),
+            ("play=['vur nan']", "0.05"),
+        ] {
+            let e = direct(&mut actor(), &crowd(play)).unwrap_err();
+            assert!(e.contains(want), "{play}: {e}");
+        }
+    }
+
+    #[test]
+    fn channels_that_never_change_are_left_out() {
+        let rest = rr_format::Node {
+            parent: None,
+            translation: [1.0, 2.0, 3.0],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0; 3],
+        };
+        let ch = |values: Vec<f32>| rr_format::Channel {
+            node: 0,
+            path: rr_format::Path::Translation,
+            times: vec![0.0, 1.0],
+            values,
+        };
+        assert!(still(&mut ch(vec![1.0, 2.0, 3.0, 1.0, 2.0, 3.0]), &rest));
+        let mut moved = ch(vec![4.0, 2.0, 3.0, 4.0, 2.0, 3.0]);
+        assert!(!still(&mut moved, &rest) && moved.times.len() == 1);
+        let mut moves = ch(vec![1.0, 2.0, 3.0, 1.0, 2.5, 3.0]);
+        assert!(!still(&mut moves, &rest) && moves.times.len() == 2);
+    }
+
+    #[test]
+    fn camera_finds_the_side_with_a_clear_view() {
+        // A wall along x, 2 m in front of the crowd (towards +z).
+        let wall = rr_format::MapMesh {
+            positions: vec![
+                [-50.0, 0.0, 2.0],
+                [50.0, 0.0, 2.0],
+                [50.0, 30.0, 2.0],
+                [-50.0, 30.0, 2.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            groups: vec![],
+        };
+        let [eye, target] = crowd_view(&wall, &[[-2.0, 0.0, 0.0], [2.0, 0.0, 0.0]]).unwrap();
+        assert!(eye[2] < 2.0 && eye[1] > 1.8, "{eye:?}");
+        assert_eq!(target, [0.0, 0.9, 0.0]);
     }
 
     #[test]

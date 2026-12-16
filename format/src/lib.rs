@@ -8,8 +8,8 @@
 //!
 //! The factory gzips the result; together that is about 18 times smaller than the `.glb`.
 //!
-//! The `.rra` format (below [`Model`]) holds a small moving model: its node tree, its meshes and
-//! one animation, so the player needs no `.glb` reader at all.
+//! The `.rra` format (below [`Model`]) holds a small moving model: its node tree, its meshes,
+//! its clips and the order to play them in, so the player needs no `.glb` reader at all.
 //!
 //! Layout (little-endian): `RRM1`, u32 vertices, u32 indices, u32 groups, f32×3 low corner,
 //! f32×3 high corner, groups (u32 first vertex, u32 vertex count, f32×3 colour), u16 x[], u16 y[],
@@ -174,12 +174,40 @@ pub fn normals(m: &MapMesh) -> Vec<[f32; 3]> {
     n
 }
 
-/// A moving model: nodes with their rest pose, one mesh per drawn node, and one looping animation.
+/// A moving model: nodes with their rest pose, one mesh per drawn node, its clips, and the order
+/// they are played in.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Model {
     pub nodes: Vec<Node>,
     pub parts: Vec<Part>,
+    pub clips: Vec<Clip>,
+    pub show: Show,
+}
+
+/// One animation. Nodes it does not mention stay in their rest pose.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Clip {
+    pub name: String,
+    /// Goes round and round; otherwise it stops at its end and stays there.
+    pub looped: bool,
+    pub seconds: f32,
     pub channels: Vec<Channel>,
+}
+
+/// What the model does: clips one after another.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Show {
+    pub steps: Vec<Step>,
+    /// From the top again after the last one; otherwise it stays in the last one.
+    pub again: bool,
+    /// Seconds to ease from one clip into the next.
+    pub blend: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Step {
+    pub clip: u32,
+    pub seconds: f32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -213,7 +241,7 @@ pub struct Channel {
     pub values: Vec<f32>,
 }
 
-const MODEL_MAGIC: &[u8; 4] = b"RRA1";
+const MODEL_MAGIC: &[u8; 4] = b"RRA2";
 
 impl Path {
     pub fn width(self) -> usize {
@@ -239,14 +267,28 @@ pub fn encode_model(m: &Model) -> Vec<u8> {
         u(&mut o, p.vertices.len() as u32);
         p.vertices.iter().for_each(|v| f(&mut o, v));
     }
-    u(&mut o, m.channels.len() as u32);
-    for c in &m.channels {
-        u(&mut o, c.node);
-        u(&mut o, c.path as u32);
-        u(&mut o, c.times.len() as u32);
-        f(&mut o, &c.times);
-        f(&mut o, &c.values);
+    u(&mut o, m.clips.len() as u32);
+    for c in &m.clips {
+        u(&mut o, c.name.len() as u32);
+        o.extend_from_slice(c.name.as_bytes());
+        u(&mut o, c.looped as u32);
+        f(&mut o, &[c.seconds]);
+        u(&mut o, c.channels.len() as u32);
+        for c in &c.channels {
+            u(&mut o, c.node);
+            u(&mut o, c.path as u32);
+            u(&mut o, c.times.len() as u32);
+            f(&mut o, &c.times);
+            f(&mut o, &c.values);
+        }
     }
+    u(&mut o, m.show.steps.len() as u32);
+    for s in &m.show.steps {
+        u(&mut o, s.clip);
+        f(&mut o, &[s.seconds]);
+    }
+    u(&mut o, m.show.again as u32);
+    f(&mut o, &[m.show.blend]);
     o
 }
 
@@ -278,6 +320,51 @@ pub fn decode_model(b: &[u8]) -> Result<Model, String> {
     }
     let nc = rd.u32()? as usize;
     for _ in 0..nc.min(b.len()) {
+        let n = rd.u32()? as usize;
+        let name = String::from_utf8(rd.take(n)?.to_vec())
+            .map_err(|_| "model file has a broken clip name")?;
+        let looped = rd.u32()? != 0;
+        let seconds = rd.floats(1)?[0];
+        let channels = channels(&mut rd)?;
+        model.clips.push(Clip {
+            name,
+            looped,
+            seconds,
+            channels,
+        });
+    }
+    let ns = rd.u32()? as usize;
+    for _ in 0..ns.min(b.len()) {
+        let clip = rd.u32()?;
+        let seconds = rd.floats(1)?[0];
+        model.show.steps.push(Step { clip, seconds });
+    }
+    model.show.again = rd.u32()? != 0;
+    model.show.blend = rd.floats(1)?[0];
+    let n = model.nodes.len() as u32;
+    let bad_parent = model.nodes.iter().any(|x| x.parent.is_some_and(|p| p >= n));
+    let mut moved = model.clips.iter().flat_map(|c| &c.channels);
+    if bad_parent
+        || model.parts.iter().any(|p| p.node >= n)
+        || moved.any(|c| c.node >= n)
+        || (model.show.steps.iter()).any(|s| s.clip as usize >= model.clips.len())
+    {
+        return Err("model file points at a node or clip it does not have".into());
+    }
+    // Times are added up and divided by: only plain, forward ones.
+    let mut times = (model.clips.iter().map(|c| c.seconds))
+        .chain(model.show.steps.iter().map(|s| s.seconds))
+        .chain([model.show.blend]);
+    if times.any(|t| !t.is_finite() || t < 0.0) {
+        return Err("model file has a broken clip length".into());
+    }
+    Ok(model)
+}
+
+fn channels(rd: &mut Reader) -> Result<Vec<Channel>, String> {
+    let mut out = Vec::new();
+    let n = rd.u32()? as usize;
+    for _ in 0..n.min(rd.b.len()) {
         let node = rd.u32()?;
         let path = match rd.u32()? {
             0 => Path::Translation,
@@ -288,22 +375,14 @@ pub fn decode_model(b: &[u8]) -> Result<Model, String> {
         let nk = rd.u32()? as usize;
         let times = rd.floats(nk)?;
         let values = rd.floats(nk.checked_mul(path.width()).ok_or("model file is broken")?)?;
-        model.channels.push(Channel {
+        out.push(Channel {
             node,
             path,
             times,
             values,
         });
     }
-    let n = model.nodes.len() as u32;
-    let bad_parent = model.nodes.iter().any(|x| x.parent.is_some_and(|p| p >= n));
-    if bad_parent
-        || model.parts.iter().any(|p| p.node >= n)
-        || model.channels.iter().any(|c| c.node >= n)
-    {
-        return Err("model file points at a node it does not have".into());
-    }
-    Ok(model)
+    Ok(out)
 }
 
 struct Reader<'a> {
@@ -416,20 +495,33 @@ mod tests {
                 node: 1,
                 vertices: vec![[1.0, 2.0, 3.0, 0.0, 1.0, 0.0, 1.0, 0.5, 0.0]; 3],
             }],
-            channels: vec![
-                Channel {
-                    node: 1,
-                    path: Path::Rotation,
-                    times: vec![0.0, 1.0],
-                    values: vec![0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
-                },
-                Channel {
-                    node: 0,
-                    path: Path::Translation,
-                    times: vec![0.0],
-                    values: vec![1.0, 2.0, 3.0],
-                },
-            ],
+            clips: vec![Clip {
+                name: "yürü".into(),
+                looped: true,
+                seconds: 1.0,
+                channels: vec![
+                    Channel {
+                        node: 1,
+                        path: Path::Rotation,
+                        times: vec![0.0, 1.0],
+                        values: vec![0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0],
+                    },
+                    Channel {
+                        node: 0,
+                        path: Path::Translation,
+                        times: vec![0.0],
+                        values: vec![1.0, 2.0, 3.0],
+                    },
+                ],
+            }],
+            show: Show {
+                steps: vec![Step {
+                    clip: 0,
+                    seconds: 2.5,
+                }],
+                again: true,
+                blend: 0.2,
+            },
         }
     }
 
@@ -449,6 +541,16 @@ mod tests {
         let mut bad = e.clone();
         bad[8..12].copy_from_slice(&7u32.to_le_bytes()); // first node's parent: no node 7
         assert!(decode_model(&bad).is_err());
+        // The show: one step (clip, seconds), again, blend.
+        let n = e.len();
+        let mut no_clip = e.clone();
+        no_clip[n - 16..n - 12].copy_from_slice(&3u32.to_le_bytes());
+        assert!(decode_model(&no_clip).is_err());
+        for (at, bad) in [(n - 12, f32::NAN), (n - 4, -1.0)] {
+            let mut e = e.clone();
+            e[at..at + 4].copy_from_slice(&bad.to_le_bytes());
+            assert!(decode_model(&e).is_err(), "{bad}");
+        }
         let mut huge = e.clone();
         huge[4..8].copy_from_slice(&u32::MAX.to_le_bytes()); // absurd node count
         assert!(decode_model(&huge).is_err());

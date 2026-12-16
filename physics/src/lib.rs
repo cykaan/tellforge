@@ -53,6 +53,37 @@ impl Seq {
     }
 }
 
+/// The map as something to look through: the factory uses it to place a camera that sees the
+/// crowd.
+pub struct Obstacles {
+    mesh: rapier3d::parry::shape::TriMesh,
+}
+
+impl Obstacles {
+    pub fn new(map: &rr_format::MapMesh) -> Result<Obstacles, String> {
+        let vertices = map
+            .positions
+            .iter()
+            .map(|p| Vector::new(p[0], p[1], p[2]))
+            .collect();
+        let triangles = map.indices.as_chunks::<3>().0.to_vec();
+        let mesh = rapier3d::parry::shape::TriMesh::new(vertices, triangles)
+            .map_err(|e| format!("map collision mesh: {e}"))?;
+        Ok(Obstacles { mesh })
+    }
+
+    /// True when nothing stands between two points.
+    pub fn sees(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        use rapier3d::parry::query::{Ray, RayCast};
+        let way: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+        let ray = Ray::new(
+            Vector::new(from[0], from[1], from[2]),
+            Vector::new(way[0], way[1], way[2]),
+        );
+        !self.mesh.intersects_local_ray(&ray, 1.0)
+    }
+}
+
 /// A box for drawing: edge 1, centred, wood-coloured; 36 vertices of position, normal and colour
 /// (9 floats each), the layout both players use. Scale it by the box size when drawing.
 pub fn box_vertices() -> Vec<f32> {
