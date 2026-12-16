@@ -4555,6 +4555,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rr-anim"
+version = "0.0.1"
+dependencies = [
+ "glam 0.33.12",
+ "rr-format",
+]
+
+[[package]]
 name = "rr-bevy"
 version = "0.0.1"
 dependencies = [
@@ -4594,6 +4602,7 @@ dependencies = [
  "bytemuck",
  "glam 0.33.12",
  "js-sys",
+ "rr-anim",
  "rr-format",
  "rr-physics",
  "wasm-bindgen",
@@ -4608,6 +4617,7 @@ version = "0.0.1"
 dependencies = [
  "glam 0.33.12",
  "js-sys",
+ "rr-anim",
  "rr-format",
  "rr-physics",
  "wasm-bindgen",

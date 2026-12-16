@@ -9,6 +9,7 @@ license.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
+rr-anim = { path = "../../anim" }
 rr-format = { path = "../../format" }
 glam = "0.33"
 wasm-bindgen = "0.2"

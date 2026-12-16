@@ -9,6 +9,7 @@ crate-type = ["cdylib", "rlib"]
 
 [dependencies]
 wgpu = { version = "30.0.2", default-features = false, features = ["webgl", "wgsl"] }
+rr-anim = { path = "../../anim" }
 rr-format = { path = "../../format" }
 glam = { version = "0.33", features = ["bytemuck"] }
 bytemuck = { version = "1.25", features = ["derive"] }

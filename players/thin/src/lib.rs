@@ -2,7 +2,7 @@
 //! The static map is merged into one vertex buffer and drawn in one call; every part of the
 //! walking robot is drawn for all robots at once (instancing). Logs "rr-ready" and "rr-fps N".
 
-use glam::{Mat4, Quat, Vec3};
+use glam::{Mat4, Vec3};
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -22,25 +22,6 @@ struct Part {
     node: usize,
     vbuf: wgpu::Buffer,
     count: u32,
-}
-
-/// TRS keyframes for one node property.
-enum Track {
-    T(Vec<f32>, Vec<Vec3>),
-    R(Vec<f32>, Vec<Quat>),
-    S(Vec<f32>, Vec<Vec3>),
-}
-
-struct Channel {
-    node: usize,
-    track: Track,
-}
-
-struct Rig {
-    parents: Vec<Option<usize>>,
-    rest: Vec<(Vec3, Quat, Vec3)>,
-    channels: Vec<Channel>,
-    duration: f32,
 }
 
 fn log(s: &str) {
@@ -63,6 +44,8 @@ struct Config {
     walkers: usize,
     spacing: f32,
     near: bool,
+    /// Where the camera stands and what it looks at, when the recipe asks to see the crowd.
+    eye: Option<[Vec3; 2]>,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
     /// Where walkers may stand (x, z), chosen by the factory clear of buildings; empty: a grid.
@@ -81,6 +64,11 @@ fn game_config() -> Config {
             walkers: get(&c, "walkers").and_then(|v| v.as_f64()).unwrap_or(1.0) as usize,
             spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
             near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
+            eye: get(&c, "eye").map(|v| {
+                let v = js_sys::Array::from(&v);
+                let n = |i| v.get(i).as_f64().unwrap_or(0.0) as f32;
+                [Vec3::new(n(0), n(1), n(2)), Vec3::new(n(3), n(4), n(5))]
+            }),
             boxes: get(&c, "physics").map(|p| {
                 let num = |k: &str, d: f64| get(&p, k).and_then(|v| v.as_f64()).unwrap_or(d);
                 (
@@ -126,128 +114,9 @@ fn game_config() -> Config {
         walkers,
         spacing: 16.0,
         near: s.contains("near"),
+        eye: None,
         boxes: None,
         spots: Vec::new(),
-    }
-}
-
-/// The walker's rig from the factory's `.rra` model.
-fn load_rig(m: &rr_format::Model) -> Rig {
-    use rr_format::Path;
-    let parents = m
-        .nodes
-        .iter()
-        .map(|n| n.parent.map(|p| p as usize))
-        .collect();
-    let rest = m
-        .nodes
-        .iter()
-        .map(|n| {
-            (
-                Vec3::from(n.translation),
-                Quat::from_array(n.rotation),
-                Vec3::from(n.scale),
-            )
-        })
-        .collect();
-    let mut duration = 0.0f32;
-    let channels = m
-        .channels
-        .iter()
-        .map(|c| {
-            duration = duration.max(c.times.last().copied().unwrap_or(0.0));
-            let t = c.times.clone();
-            let v3 = || {
-                c.values
-                    .as_chunks::<3>()
-                    .0
-                    .iter()
-                    .map(|v| Vec3::from(*v))
-                    .collect()
-            };
-            let track = match c.path {
-                Path::Translation => Track::T(t, v3()),
-                Path::Rotation => Track::R(
-                    t,
-                    c.values
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|v| Quat::from_array(*v))
-                        .collect(),
-                ),
-                Path::Scale => Track::S(t, v3()),
-            };
-            Channel {
-                node: c.node as usize,
-                track,
-            }
-        })
-        .collect();
-    Rig {
-        parents,
-        rest,
-        channels,
-        duration: duration.max(0.001),
-    }
-}
-
-/// Index and blend factor of time `t` in sorted keyframe times.
-fn key(times: &[f32], t: f32) -> (usize, usize, f32) {
-    if times.len() < 2 || t <= times[0] {
-        return (0, 0, 0.0);
-    }
-    let i = times.partition_point(|&x| x <= t).min(times.len() - 1);
-    let (a, b) = (times[i - 1], times[i]);
-    (i - 1, i, ((t - a) / (b - a).max(1e-6)).clamp(0.0, 1.0))
-}
-
-/// World matrices of every node of the rig at time `t`.
-fn pose(rig: &Rig, t: f32, out: &mut Vec<Mat4>) {
-    let mut trs = rig.rest.clone();
-    for ch in &rig.channels {
-        let e = &mut trs[ch.node];
-        match &ch.track {
-            Track::T(ts, v) => {
-                let (a, b, f) = key(ts, t);
-                e.0 = v[a].lerp(v[b], f);
-            }
-            Track::R(ts, v) => {
-                let (a, b, f) = key(ts, t);
-                e.1 = v[a].slerp(v[b], f);
-            }
-            Track::S(ts, v) => {
-                let (a, b, f) = key(ts, t);
-                e.2 = v[a].lerp(v[b], f);
-            }
-        }
-    }
-    out.clear();
-    out.resize(trs.len(), Mat4::IDENTITY);
-    // Parents come before children in kımıltı/Sculta files, but resolve in any order.
-    let mut done = vec![false; trs.len()];
-    fn world(
-        i: usize,
-        rig: &Rig,
-        trs: &[(Vec3, Quat, Vec3)],
-        out: &mut [Mat4],
-        done: &mut [bool],
-    ) -> Mat4 {
-        if done[i] {
-            return out[i];
-        }
-        let (t, r, s) = trs[i];
-        let local = Mat4::from_scale_rotation_translation(s, r, t);
-        let m = match rig.parents[i] {
-            Some(p) => world(p, rig, trs, out, done) * local,
-            None => local,
-        };
-        out[i] = m;
-        done[i] = true;
-        m
-    }
-    for i in 0..trs.len() {
-        world(i, rig, &trs, out, &mut done);
     }
 }
 
@@ -297,7 +166,7 @@ struct App {
     map: (wgpu::Buffer, u32),
     identity: wgpu::Buffer,
     parts: Vec<Part>,
-    rig: Rig,
+    rig: rr_anim::Rig,
     offsets: Vec<Vec3>,
     inst: Vec<wgpu::Buffer>,
     #[cfg(feature = "physics")]
@@ -309,6 +178,7 @@ struct App {
     since: f64,
     ready: bool,
     near: bool,
+    eye: Option<[Vec3; 2]>,
 }
 
 fn now() -> f64 {
@@ -412,7 +282,7 @@ impl App {
 
         // The walker: one buffer per mesh, in the node's own space.
         let walker = rr_format::decode_model(&walker_rra).map_err(|e| JsValue::from_str(&e))?;
-        let rig = load_rig(&walker);
+        let rig = rr_anim::Rig::new(&walker);
         let parts = walker
             .parts
             .iter()
@@ -606,12 +476,13 @@ impl App {
             since: now(),
             ready: false,
             near: cfg.near,
+            eye: cfg.eye,
         })
     }
 
     fn frame(&mut self) {
-        let t = ((now() - self.start) / 1000.0) as f32 % self.rig.duration;
-        pose(&self.rig, t, &mut self.scratch);
+        let t = ((now() - self.start) / 1000.0) as f32;
+        self.rig.pose(t, &mut self.scratch);
         for (part, buf) in self.parts.iter().zip(&self.inst) {
             let mats: Vec<[f32; 16]> = self
                 .offsets
@@ -633,7 +504,7 @@ impl App {
                 .map(|(t, r)| {
                     Mat4::from_scale_rotation_translation(
                         Vec3::splat(b.size),
-                        Quat::from_array(*r),
+                        glam::Quat::from_array(*r),
                         Vec3::from(*t),
                     )
                     .to_cols_array()
@@ -653,6 +524,8 @@ impl App {
                     Vec3::new(-54.0, 1.0, -58.0),
                     Vec3::Y,
                 )
+            } else if let Some([eye, target]) = self.eye {
+                Mat4::look_at_rh(eye, target, Vec3::Y)
             } else {
                 Mat4::look_at_rh(Vec3::new(0.0, 140.0, 220.0), Vec3::ZERO, Vec3::Y)
             };

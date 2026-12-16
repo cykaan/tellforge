@@ -21,12 +21,12 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-physics -p rr-thin -p rr-webgl
+      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-anim -p rr-physics -p rr-thin -p rr-webgl
       - run: cargo clippy --release -p rr-factory --all-targets -- -D warnings
       - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown -- -D warnings
       - run: cargo clippy --release -p rr-webgl --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo test --release -p rr-factory -p rr-format -p rr-physics
-      - run: cargo clippy --release -p rr-format -p rr-physics --all-targets -- -D warnings
+      - run: cargo test --release -p rr-factory -p rr-format -p rr-anim -p rr-physics
+      - run: cargo clippy --release -p rr-format -p rr-anim -p rr-physics --all-targets -- -D warnings
       - run: cargo clippy --release -p rr-webgl --target wasm32-unknown-unknown --features physics -- -D warnings
       - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown --features physics -- -D warnings
   game:
@@ -63,7 +63,7 @@ jobs:
       - name: Build both example games
         run: |
           export PATH="$PWD/tools/fl0wers/target/release:$PWD/tools/kimilti/target/release:$PWD/tools/sculta-tr/target/release:$PATH"
-          for g in mahalle kis-harabe; do
+          for g in mahalle kis-harabe nobetciler; do
             target/release/rr build games/$g/recipe.toml -o out/$g
             for f in index.html rr.js rr_bg.wasm game.js; do test -s out/$g/$f; done
             grep -q '"walker.rra.gz"' out/$g/game.js

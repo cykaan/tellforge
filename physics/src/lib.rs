@@ -74,6 +74,17 @@ impl Obstacles {
         Ok(Obstacles { mesh })
     }
 
+    /// True when nothing stands between two points.
+    pub fn sees(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        use rapier3d::parry::query::{Ray, RayCast};
+        let way: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+        let ray = Ray::new(
+            Vector::new(from[0], from[1], from[2]),
+            Vector::new(way[0], way[1], way[2]),
+        );
+        !self.mesh.intersects_local_ray(&ray, 1.0)
+    }
+
     /// True when an upright person (a capsule `radius` wide and `height` tall, its feet 0.25 m
     /// above `at`'s height so the ground itself does not count) can follow `path`, moved to `at`,
     /// without touching anything and with open sky above (so not inside a building, nor under a
