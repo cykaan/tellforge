@@ -46,7 +46,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   // game.js comes from the factory: the recipe's settings plus the model files.
   const $ = id => document.getElementById(id), samples = [];
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
-  const set = (nn, nr) => { location.hash = 'n' + nn + (nr ? '-near' : ''); location.reload(); };
+  const flat = h.includes('flat');
+  const set = (nn, nr, fl = flat) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : ''); location.reload(); };
   const hint = matchMedia('(pointer:fine)').matches
     ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
     : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
@@ -114,6 +115,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     const c = { ...g.config };
     if (m) c.walkers = +m[1];
     if (h) c.near = h.includes('near');
+    if (flat) c.shadows = false;
     window.RR_CONFIG = c;
     if (g.config.name) document.title = g.config.name;
     if (c.player) controls(c.actions || []);
@@ -125,6 +127,9 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     const v = document.createElement('button');
     v.textContent = c.near ? 'Uzak görünüm' : 'Yakın görünüm';
     v.onclick = () => set(c.walkers, !c.near); $('btns').append(v);
+    const sh = document.createElement('button');
+    sh.textContent = c.shadows === false ? 'Gölge: kapalı' : 'Gölge: açık';
+    sh.onclick = () => set(c.walkers, c.near, c.shadows !== false); $('btns').append(sh);
     // A test page may carry the other player in a "wgpu" folder: one button switches between them.
     if (g.config.compare) {
       const inWgpu = location.pathname.includes('/wgpu/');

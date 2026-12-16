@@ -28,6 +28,9 @@ view = "far"
 
 [physics]                    # optional: Rapier, only in games that ask for it
 boxes = 300
+
+[light]                      # optional
+shadows = false              # sun shadows are on unless turned off
 ```
 
 ```sh
@@ -77,6 +80,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - `anim`: plays a model's clips and eases from one into the next; shared by the players
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
   uses it to find the ground walkers can use
+- `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
 - `nav`: the ground as a grid, the way from here to there, and a crowd that keeps going places
 - `players/common`: what both players share (walkers on their own ways, the character someone
   plays, the cameras)
@@ -92,6 +96,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 6: walkers find their own way, also on hills](docs/measurements/2026-12-16-own-way.md)
 - [Measurement 7: many moves per model](docs/measurements/2026-12-16-clips.md)
 - [Measurement 8: someone to play as](docs/measurements/2026-12-16-player.md)
+- [Measurement 9: sun shadows, sky and haze](docs/measurements/2026-12-16-light.md)
 
 ## License
 

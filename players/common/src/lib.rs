@@ -8,6 +8,7 @@
 use glam::{Mat4, Quat, Vec3};
 
 mod hero;
+pub mod light;
 pub use hero::{Hero, Input, ground_speed};
 
 use rr_anim::Rig;
