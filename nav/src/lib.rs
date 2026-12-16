@@ -177,18 +177,17 @@ pub fn layout(positions: &[[f32; 3]], cell: f32) -> ([f32; 2], usize, usize) {
     ([lo[0] + cell / 2.0, lo[1] + cell / 2.0], w, h)
 }
 
-/// For every cell centre, the height of the first thing met looking straight down from above
-/// (the highest triangle over that point): ground, road, roof or tree top. NaN where there is
-/// nothing. The factory and the player both use this, so they always agree on the heights.
-pub fn heights_from_above(
+/// Every surface over every cell centre: (cell, height) for each triangle that lies over it
+/// (walls, seen edge-on from above, do not count), sorted by cell and then from low to high.
+fn surfaces(
     positions: &[[f32; 3]],
     indices: &[u32],
     origin: [f32; 2],
     cell: f32,
     w: usize,
     h: usize,
-) -> Vec<f32> {
-    let mut out = vec![f32::NAN; w * h];
+) -> Vec<(u32, f32)> {
+    let mut hits: Vec<(u32, f32)> = Vec::new();
     for t in indices.as_chunks::<3>().0 {
         let [a, b, c] = t.map(|i| positions.get(i as usize).copied().unwrap_or([f32::NAN; 3]));
         let det = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
@@ -212,16 +211,65 @@ pub fn heights_from_above(
                 let v = ((b[0] - a[0]) * (pz - a[2]) - (px - a[0]) * (b[2] - a[2])) / det;
                 const E: f32 = -1e-5;
                 if u >= E && v >= E && u + v <= 1.0 - E {
-                    let y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]);
-                    let o = &mut out[k * w + i];
-                    if o.is_nan() || y > *o {
-                        *o = y;
-                    }
+                    hits.push((
+                        (k * w + i) as u32,
+                        a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]),
+                    ));
                 }
             }
         }
     }
-    out
+    hits.sort_unstable_by(|p, q| p.0.cmp(&q.0).then(p.1.total_cmp(&q.1)));
+    hits
+}
+
+/// Where someone can stand in every cell: the lowest surface (with the kerbs and roads laid on
+/// it: surfaces less than 0.6 m apart count as one, the top one) that has `room` metres free over
+/// it, so also under a tree; NaN where there is no such floor. The second list says which cells
+/// have nothing at all over that floor (open sky). Inside buildings there is such a floor too; the
+/// factory's other checks leave those out.
+///
+/// The factory and the player both work the heights out with this, from the same packed map, so
+/// they always agree: that is why the ground file needs no heights.
+pub fn floors(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    origin: [f32; 2],
+    cell: f32,
+    w: usize,
+    h: usize,
+    room: f32,
+) -> (Vec<f32>, Vec<bool>) {
+    let (mut out, mut open) = (vec![f32::NAN; w * h], vec![false; w * h]);
+    let hits = surfaces(positions, indices, origin, cell, w, h);
+    let mut s = 0;
+    while s < hits.len() {
+        let c = hits[s].0 as usize;
+        let mut e = s;
+        while e < hits.len() && hits[e].0 as usize == c {
+            e += 1;
+        }
+        // From the lowest surface up, as a ray going up from below would meet them.
+        let mut floor = hits[s].1;
+        let mut found = None;
+        for &(_, y) in &hits[s + 1..e] {
+            if y < floor + 0.005 {
+                continue; // the same surface, or laid right on it
+            }
+            if y - floor < 0.6 {
+                floor = y;
+            } else {
+                found = Some((y - floor >= room).then_some((floor, false)));
+                break;
+            }
+        }
+        if let Some((y, sky)) = found.unwrap_or(Some((floor, true))) {
+            out[c] = y;
+            open[c] = sky;
+        }
+        s = e;
+    }
+    (out, open)
 }
 
 fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
@@ -279,9 +327,12 @@ impl Buckets {
 
 const MAGIC: &[u8; 4] = b"RRN2";
 
+/// Head room a walker needs over its floor, metres.
+pub const ROOM: f32 = 1.9;
+
 /// `.rrn` layout (little-endian): `RRN2`, f32 origin x, origin z, cell, max step, u32 w, h, then
 /// one bit per cell: can someone walk there. Heights are not stored: the player works them out
-/// from the map with [`heights_from_above`], exactly as the factory did, so the file is tiny.
+/// from the map with [`floors`], exactly as the factory did, so the file is tiny.
 pub fn encode(g: &NavGrid) -> Vec<u8> {
     let mut o = MAGIC.to_vec();
     for f in [g.origin[0], g.origin[1], g.cell, g.max_step] {
@@ -324,7 +375,7 @@ pub fn decode(b: &[u8], positions: &[[f32; 3]], indices: &[u32]) -> Result<NavGr
         return Err("ground file has a bad cell size".into());
     }
     let bits = b.get(28..28 + n.div_ceil(8)).ok_or_else(cut)?;
-    let mut heights = heights_from_above(positions, indices, origin, cell, w, h);
+    let mut heights = floors(positions, indices, origin, cell, w, h, ROOM).0;
     for (i, hgt) in heights.iter_mut().enumerate() {
         if bits[i / 8] & (1 << (i % 8)) == 0 {
             *hgt = f32::NAN;
@@ -824,41 +875,49 @@ mod tests {
     }
 
     #[test]
-    fn heights_are_what_you_meet_looking_down() {
+    fn floors_are_where_you_can_stand() {
         let (pos, idx) = hill_with_block();
         let (origin, w, h) = layout(&pos, 1.0);
-        let hs = heights_from_above(&pos, &idx, origin, 1.0, w, h);
+        let (fl, open) = floors(&pos, &idx, origin, 1.0, w, h, ROOM);
         let at = |x: f32, z: f32| {
-            let i = ((x - origin[0]) / 1.0).round() as usize
-                + ((z - origin[1]) / 1.0).round() as usize * w;
-            hs[i]
+            ((x - origin[0]).round() as usize) + ((z - origin[1]).round() as usize) * w
         };
         assert!(
-            (at(5.5, 5.5) - 0.55).abs() < 1e-4,
-            "slope: {}",
-            at(5.5, 5.5)
+            (fl[at(5.5, 5.5)] - 0.55).abs() < 1e-4 && open[at(5.5, 5.5)],
+            "open slope: {}",
+            fl[at(5.5, 5.5)]
         );
+        // Under the roof (3.9 m over the slope there): room to stand, no open sky.
+        let u = at(12.5, 12.5);
         assert!(
-            (at(12.5, 12.5) - 5.25).abs() < 1e-4,
-            "roof: {}",
-            at(12.5, 12.5)
+            (fl[u] - 1.25).abs() < 1e-4 && !open[u],
+            "under the roof: {}",
+            fl[u]
         );
-        // Cell centres run from 0.5 to 30.5 m; the last row and column lie just off the slope.
-        let over =
-            |i: usize| origin[0] + (i % w) as f32 <= 30.0 && origin[1] + (i / w) as f32 <= 30.0;
-        assert!(
-            (0..w * h).filter(|i| over(*i)).all(|i| !hs[i].is_nan()),
-            "the slope covers every cell over it"
-        );
+        // Not enough head room for a 4.5 m tall walker.
+        assert!(floors(&pos, &idx, origin, 1.0, w, h, 4.5).0[u].is_nan());
+        // A kerb 0.15 m over the ground counts as the floor.
+        let mut kerb = pos.clone();
+        let base = kerb.len() as u32;
+        kerb.extend([
+            [1.0, 0.25, 1.0],
+            [4.0, 0.55, 1.0],
+            [4.0, 0.55, 4.0],
+            [1.0, 0.25, 4.0],
+        ]);
+        let mut ki = idx.clone();
+        ki.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+        let k = floors(&kerb, &ki, origin, 1.0, w, h, ROOM).0[at(2.5, 2.5)];
+        assert!((k - 0.4).abs() < 1e-4, "kerb: {k}");
     }
 
     #[test]
     fn ground_file_is_only_the_walkable_cells_and_gives_back_the_same_heights() {
         let (pos, idx) = hill_with_block();
         let (origin, w, h) = layout(&pos, 1.0);
-        let mut heights = heights_from_above(&pos, &idx, origin, 1.0, w, h);
+        let mut heights = floors(&pos, &idx, origin, 1.0, w, h, ROOM).0;
         for (i, v) in heights.iter_mut().enumerate() {
-            if *v > 4.0 || i % 7 == 0 {
+            if i % 7 == 0 {
                 *v = f32::NAN;
             }
         }

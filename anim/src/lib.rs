@@ -1,6 +1,9 @@
 //! Rustreal animation, the same for every player: plays a model's clips in the order its show
 //! gives, easing from each into the next. The pose depends only on the time, so a game that skips
 //! frames ends up in the same place.
+//!
+//! A character moved by someone has no show: [`Rig::play`] gives the pose of any clip at any time,
+//! eased from whatever pose it was in when [`Rig::hold`] was called.
 
 use glam::{Mat4, Quat, Vec3};
 use rr_format::{Model, Path};
@@ -138,13 +141,42 @@ impl Rig {
                 let last = &self.steps[(i + n - 1) % n];
                 self.before.clone_from(&self.rest);
                 self.clips[last.clip].at(last.seconds + into, &mut self.before);
-                let x = into / blend;
-                let x = x * x * (3.0 - 2.0 * x);
-                for (a, b) in self.now.iter_mut().zip(&self.before) {
-                    *a = (b.0.lerp(a.0, x), b.1.slerp(a.1, x), b.2.lerp(a.2, x));
-                }
+                self.ease(into / blend);
             }
         }
+        self.world(out);
+    }
+
+    /// Length of a clip, and whether it goes round and round.
+    pub fn clip(&self, clip: usize) -> (f32, bool) {
+        (self.clips[clip].seconds, self.clips[clip].looped)
+    }
+
+    /// Remembers the pose it is in now, for [`Rig::play`] to ease from.
+    pub fn hold(&mut self) {
+        self.before.clone_from(&self.now);
+    }
+
+    /// World matrices `t` seconds into a clip. `ease` goes from 0 (still in the held pose) to 1.
+    pub fn play(&mut self, clip: usize, t: f32, ease: f32, out: &mut Vec<Mat4>) {
+        self.now.clone_from(&self.rest);
+        self.clips[clip].at(t, &mut self.now);
+        if ease < 1.0 {
+            self.ease(ease);
+        }
+        self.world(out);
+    }
+
+    /// Takes the pose part of the way from the one before.
+    fn ease(&mut self, x: f32) {
+        let x = x.clamp(0.0, 1.0);
+        let x = x * x * (3.0 - 2.0 * x);
+        for (a, b) in self.now.iter_mut().zip(&self.before) {
+            *a = (b.0.lerp(a.0, x), b.1.slerp(a.1, x), b.2.lerp(a.2, x));
+        }
+    }
+
+    fn world(&self, out: &mut Vec<Mat4>) {
         out.clear();
         out.resize(self.now.len(), Mat4::IDENTITY);
         for &i in &self.order {
@@ -296,6 +328,22 @@ mod tests {
         // The very first clip has nothing to ease from.
         near(at(&mut r, 0.0), 0.0, 0.0);
         near(at(&mut r, 0.1), 0.0, 0.1);
+    }
+
+    #[test]
+    fn any_clip_eased_from_the_held_pose() {
+        let mut r = rig(&[], true, 0.0);
+        let mut out = Vec::new();
+        let mut at = |r: &mut Rig, clip, t, ease| {
+            r.play(clip, t, ease, &mut out);
+            out[1].w_axis.truncate()
+        };
+        near(at(&mut r, 1, 0.5, 1.0), 0.5, 0.0);
+        r.hold();
+        near(at(&mut r, 0, 0.4, 0.0), 0.5, 0.0);
+        near(at(&mut r, 0, 0.4, 0.5), 0.25, 0.2);
+        near(at(&mut r, 0, 0.4, 1.0), 0.0, 0.4);
+        assert_eq!(r.clip(1), (1.0, false));
     }
 
     #[test]

@@ -1,0 +1,21 @@
+# A character to play as, in a town full of people going their own ways.
+# Build it with:  rr build games/kahraman/recipe.toml -o out/kahraman
+# Keys: W A S D or arrows, Shift to run, 1 2 3 4 (or Space) for the actions; on a phone a stick and buttons.
+
+name = "Kahraman"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "autumn"
+
+[player]
+model = "kahraman.kimilti"
+stand = "bekle"             # clips of the model; these three names are the usual ones
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]   # "takla 2.5": goes 2.5 metres ahead meanwhile
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 60
+spacing = 12

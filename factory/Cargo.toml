@@ -12,12 +12,10 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+rr-play = { path = "../players/common" }
 rr-format = { path = "../format" }
 gltf = { version = "1.4.1", default-features = false, features = ["utils", "names"] }
 glam = "0.33"
 flate2 = "1"
 rr-nav = { path = "../nav" }
 rr-physics = { path = "../physics" }
-
-[dev-dependencies]
-rr-play = { path = "../players/common" }

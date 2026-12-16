@@ -48,6 +48,9 @@ struct Config {
     near: bool,
     /// Where the camera stands and what it looks at, when the recipe asks to see the crowd.
     eye: Option<[Vec3; 2]>,
+    /// The player's character: walking speed (x, z), running speed, where it starts, then how far
+    /// each action carries it.
+    player: Vec<f32>,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
     /// Where walkers start (x, z), chosen by the factory on open ground; empty: a grid.
@@ -72,6 +75,10 @@ fn game_config() -> Config {
                 let v = js_sys::Array::from(&v);
                 let n = |i| v.get(i).as_f64().unwrap_or(0.0) as f32;
                 [Vec3::new(n(0), n(1), n(2)), Vec3::new(n(3), n(4), n(5))]
+            }),
+            player: get(&c, "player").map_or(Vec::new(), |v| {
+                let v = js_sys::Array::from(&v);
+                v.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect()
             }),
             boxes: get(&c, "physics").map(|p| {
                 let num = |k: &str, d: f64| get(&p, k).and_then(|v| v.as_f64()).unwrap_or(d);
@@ -120,6 +127,7 @@ fn game_config() -> Config {
         spacing: 16.0,
         near: s.contains("near"),
         eye: None,
+        player: Vec::new(),
         boxes: None,
         spots: Vec::new(),
         speed: None,
@@ -160,6 +168,9 @@ struct Boxes {
     poses: Vec<rr_physics::Pose>,
 }
 
+/// Meshes with the matrices each is drawn with.
+type Meshes = Vec<(Part, wgpu::Buffer)>;
+
 struct App {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -173,6 +184,8 @@ struct App {
     identity: wgpu::Buffer,
     parts: Vec<Part>,
     walkers: rr_play::Walkers,
+    hero: Option<(rr_play::Hero, rr_nav::NavGrid, Meshes)>,
+    others: Vec<[f32; 2]>,
     map_lo: Vec3,
     map_hi: Vec3,
     inst: Vec<wgpu::Buffer>,
@@ -264,7 +277,7 @@ impl App {
         surface.configure(&device, &config);
 
         // The map: already merged by the factory (.rrm); one buffer, one draw.
-        let (map_rrm, walker_rra) = (fetch("map.rrm").await?, fetch("walker.rra").await?);
+        let map_rrm = fetch("map.rrm").await?;
         let map = rr_format::decode(&map_rrm).map_err(|e| JsValue::from_str(&e))?;
         let normals = rr_format::normals(&map);
         let mut colors = vec![[0.8f32; 3]; map.positions.len()];
@@ -287,8 +300,14 @@ impl App {
         });
 
         // The walker and where each one goes.
-        let walker = rr_format::decode_model(&walker_rra).map_err(|e| JsValue::from_str(&e))?;
         let cfg = game_config();
+        // A game can have a player and nobody else.
+        let walker = if cfg.walkers > 0 {
+            let file = fetch("walker.rra").await?;
+            rr_format::decode_model(&file).map_err(|e| JsValue::from_str(&e))?
+        } else {
+            rr_format::Model::default()
+        };
         let n = cfg.walkers;
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
@@ -328,6 +347,20 @@ impl App {
             }
         };
         let n = walkers.count();
+        let hero = match cfg.player[..] {
+            [wx, wz, rx, rz, x, z, ref carry @ ..] => {
+                let err = |e: String| JsValue::from_str(&e);
+                let ground =
+                    rr_nav::decode(&fetch("ground.rrn").await?, &map.positions, &map.indices)
+                        .map_err(err)?;
+                let m = rr_format::decode_model(&fetch("hero.rra").await?).map_err(err)?;
+                let speeds = [[wx, wz], [rx, rz]];
+                let sky = fetch("sky.bits").await?;
+                let h = rr_play::Hero::new(&m, speeds, carry, [x, z], &ground, sky).map_err(err)?;
+                Some((h, ground, m))
+            }
+            _ => None,
+        };
         // The map's extent, for the camera.
         let (mut map_lo, mut map_hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in &map.positions {
@@ -336,30 +369,29 @@ impl App {
         }
 
         // The walker: one buffer per mesh, in the node's own space.
-        let parts = walker
-            .parts
-            .iter()
-            .map(|p| Part {
-                node: p.node as usize,
-                count: p.vertices.len() as u32,
-                vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("part"),
-                    contents: bytemuck::cast_slice(&p.vertices),
-                    usage: wgpu::BufferUsages::VERTEX,
-                }),
+        let part = |p: &rr_format::Part| Part {
+            node: p.node as usize,
+            count: p.vertices.len() as u32,
+            vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("part"),
+                contents: bytemuck::cast_slice(&p.vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+        };
+        let room_for = |n: usize| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("instances"),
+                size: (n.max(1) * 64) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
             })
-            .collect::<Vec<_>>();
-        let inst = parts
-            .iter()
-            .map(|_| {
-                device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("instances"),
-                    size: (n.max(1) * 64) as u64,
-                    usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                })
-            })
-            .collect();
+        };
+        let parts = walker.parts.iter().map(part).collect::<Vec<_>>();
+        let inst = parts.iter().map(|_| room_for(n)).collect();
+        let hero = hero.map(|(h, ground, m)| {
+            let parts = m.parts.iter().map(|p| (part(p), room_for(1)));
+            (h, ground, parts.collect())
+        });
         let identity = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("identity"),
             contents: bytemuck::cast_slice(&Mat4::IDENTITY.to_cols_array()),
@@ -496,6 +528,8 @@ impl App {
             identity,
             parts,
             walkers,
+            hero,
+            others: Vec::new(),
             map_lo,
             map_hi,
             inst,
@@ -517,6 +551,16 @@ impl App {
         self.last = now_ms;
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        if let Some((hero, ground, _)) = &mut self.hero {
+            self.walkers.places(&mut self.others);
+            hero.update(dt, &rr_play::Input::read(), ground, &self.others);
+        }
+        if let Some((hero, _, parts)) = &self.hero {
+            for (part, buf) in parts {
+                let m = hero.node(part.node).to_cols_array();
+                self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&m));
+            }
+        }
         let mut mats = Vec::new();
         for (part, buf) in self.parts.iter().zip(&self.inst) {
             mats.clear();
@@ -547,8 +591,9 @@ impl App {
         let aspect = self.config.width as f32 / self.config.height as f32;
         #[allow(deprecated)]
         let vp = Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0) * {
-            let (eye, at) = match self.eye {
-                Some([eye, at]) if !self.near => (eye, at),
+            let (eye, at) = match (self.eye, &self.hero) {
+                (_, Some((hero, ..))) => hero.camera(),
+                (Some([eye, at]), _) if !self.near => (eye, at),
                 _ => rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
             };
             Mat4::look_at_rh(eye, at, Vec3::Y)
@@ -602,6 +647,11 @@ impl App {
                 pass.set_vertex_buffer(0, part.vbuf.slice(..));
                 pass.set_vertex_buffer(1, buf.slice(..));
                 pass.draw(0..part.count, 0..n);
+            }
+            for (part, buf) in self.hero.iter().flat_map(|h| &h.2) {
+                pass.set_vertex_buffer(0, part.vbuf.slice(..));
+                pass.set_vertex_buffer(1, buf.slice(..));
+                pass.draw(0..part.count, 0..1);
             }
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
