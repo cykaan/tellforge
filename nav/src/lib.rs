@@ -2,7 +2,8 @@
 //!
 //! - [`NavGrid`]: the ground as a grid of 1 m cells (by default): the height to stand at in each
 //!   cell, or nothing where no one can walk (inside or on top of buildings, under trees, too
-//!   steep). The factory makes it from the map; the player gets it as a small `.rrn` file.
+//!   steep). The factory makes it from the map; the player gets it as a tiny `.rrn` file (which
+//!   cells are walkable) and works the heights out from the map itself.
 //! - [`Finder`]: the shortest way between two cells (A*), straightened where the way is clear.
 //! - [`Crowd`]: walkers that keep choosing somewhere new to go and walk there, following the
 //!   ground's height and keeping a little apart.
@@ -109,6 +110,19 @@ impl NavGrid {
         }
     }
 
+    /// True when a walker at `from` can take a small step to `to`: onto a walkable cell, and not up
+    /// or down a step too high. From a cell no one should be on (a bad start), any walkable cell.
+    pub fn can_step(&self, from: [f32; 2], to: [f32; 2]) -> bool {
+        match (self.cell_of(from), self.cell_of(to)) {
+            (Some(a), Some(b)) => {
+                self.walkable(b)
+                    && (!self.walkable(a)
+                        || (self.heights[a] - self.heights[b]).abs() <= self.max_step)
+            }
+            _ => false,
+        }
+    }
+
     /// True when a walker can go straight from `a` to `b`: every cell on the way is walkable and
     /// no step between them is too high.
     pub fn line_clear(&self, a: [f32; 2], b: [f32; 2]) -> bool {
@@ -146,31 +160,135 @@ impl NavGrid {
     }
 }
 
-const MAGIC: &[u8; 4] = b"RRN1";
+/// The grid that covers a set of points with cells of `cell` metres: (origin, w, h).
+pub fn layout(positions: &[[f32; 3]], cell: f32) -> ([f32; 2], usize, usize) {
+    if positions.is_empty() {
+        return ([0.0; 2], 0, 0);
+    }
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in positions {
+        lo = [lo[0].min(p[0]), lo[1].min(p[2])];
+        hi = [hi[0].max(p[0]), hi[1].max(p[2])];
+    }
+    let (w, h) = (
+        ((hi[0] - lo[0]) / cell) as usize + 1,
+        ((hi[1] - lo[1]) / cell) as usize + 1,
+    );
+    ([lo[0] + cell / 2.0, lo[1] + cell / 2.0], w, h)
+}
 
-/// `.rrn` layout (little-endian): `RRN1`, f32 origin x, origin z, cell, max step, u32 w, h,
-/// f32 lowest height, height step; then one bit per cell (walkable), then per cell the height in
-/// steps above the lowest as an i16 difference from the cell before (row by row; a cell no one can
-/// walk repeats the one before). Ground changes slowly, so the differences are mostly 0 and ±1
-/// and the file shrinks a lot under gzip.
+/// For every cell centre, the height of the first thing met looking straight down from above
+/// (the highest triangle over that point): ground, road, roof or tree top. NaN where there is
+/// nothing. The factory and the player both use this, so they always agree on the heights.
+pub fn heights_from_above(
+    positions: &[[f32; 3]],
+    indices: &[u32],
+    origin: [f32; 2],
+    cell: f32,
+    w: usize,
+    h: usize,
+) -> Vec<f32> {
+    let mut out = vec![f32::NAN; w * h];
+    for t in indices.as_chunks::<3>().0 {
+        let [a, b, c] = t.map(|i| positions.get(i as usize).copied().unwrap_or([f32::NAN; 3]));
+        let det = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+        if det.abs() < 1e-9 || det.is_nan() {
+            continue; // seen edge-on from above (a wall) or broken
+        }
+        let to_cell = |v: f32, o: f32| (v - o) / cell;
+        let (x0, x1) = (a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]));
+        let (z0, z1) = (a[2].min(b[2]).min(c[2]), a[2].max(b[2]).max(c[2]));
+        let i0 = to_cell(x0, origin[0]).ceil().max(0.0) as usize;
+        let k0 = to_cell(z0, origin[1]).ceil().max(0.0) as usize;
+        let i1 = (to_cell(x1, origin[0]).floor() as i64).min(w as i64 - 1);
+        let k1 = (to_cell(z1, origin[1]).floor() as i64).min(h as i64 - 1);
+        if i1 < 0 || k1 < 0 {
+            continue;
+        }
+        for k in k0..=k1 as usize {
+            for i in i0..=i1 as usize {
+                let (px, pz) = (origin[0] + i as f32 * cell, origin[1] + k as f32 * cell);
+                let u = ((px - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (pz - a[2])) / det;
+                let v = ((b[0] - a[0]) * (pz - a[2]) - (px - a[0]) * (b[2] - a[2])) / det;
+                const E: f32 = -1e-5;
+                if u >= E && v >= E && u + v <= 1.0 - E {
+                    let y = a[1] + u * (b[1] - a[1]) + v * (c[1] - a[1]);
+                    let o = &mut out[k * w + i];
+                    if o.is_nan() || y > *o {
+                        *o = y;
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+}
+
+/// Seconds until two discs `body` apart at the centres touch, each keeping its velocity; 0 if
+/// they already overlap and are getting closer, `f32::MAX` if they never touch.
+fn time_to_touch(p: [f32; 2], v: [f32; 2], q: [f32; 2], u: [f32; 2], body: f32) -> f32 {
+    let (dx, dz) = (q[0] - p[0], q[1] - p[1]);
+    let (wx, wz) = (v[0] - u[0], v[1] - u[1]);
+    let closing = dx * wx + dz * wz; // > 0: getting closer
+    let c = dx * dx + dz * dz - body * body;
+    if c < 0.0 {
+        return if closing > 0.0 { 0.0 } else { f32::MAX };
+    }
+    let a = wx * wx + wz * wz;
+    let disc = closing * closing - a * c;
+    if closing <= 0.0 || disc < 0.0 || a < 1e-9 {
+        return f32::MAX;
+    }
+    (closing - disc.sqrt()) / a
+}
+
+/// Walkers sorted into 3 m squares, to find who is near whom quickly.
+struct Buckets(HashMap<(i32, i32), Vec<usize>>);
+
+impl Buckets {
+    const SIZE: f32 = 3.0;
+
+    fn new(walkers: &[Walker]) -> Buckets {
+        let mut m: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (i, w) in walkers.iter().enumerate() {
+            m.entry(Self::key(w.pos)).or_default().push(i);
+        }
+        Buckets(m)
+    }
+
+    fn key(p: [f32; 2]) -> (i32, i32) {
+        (
+            (p[0] / Self::SIZE).floor() as i32,
+            (p[1] / Self::SIZE).floor() as i32,
+        )
+    }
+
+    /// Everyone in the 3 x 3 squares around `p` (so everyone within 3 m, and some further).
+    fn around(&self, p: [f32; 2]) -> impl Iterator<Item = usize> + '_ {
+        let (x, z) = Self::key(p);
+        (-1..=1)
+            .flat_map(move |dz| (-1..=1).filter_map(move |dx| self.0.get(&(x + dx, z + dz))))
+            .flatten()
+            .copied()
+    }
+}
+
+const MAGIC: &[u8; 4] = b"RRN2";
+
+/// `.rrn` layout (little-endian): `RRN2`, f32 origin x, origin z, cell, max step, u32 w, h, then
+/// one bit per cell: can someone walk there. Heights are not stored: the player works them out
+/// from the map with [`heights_from_above`], exactly as the factory did, so the file is tiny.
 pub fn encode(g: &NavGrid) -> Vec<u8> {
-    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    for h in g.heights.iter().filter(|h| !h.is_nan()) {
-        lo = lo.min(*h);
-        hi = hi.max(*h);
-    }
-    if lo > hi {
-        (lo, hi) = (0.0, 0.0);
-    }
-    let step = ((hi - lo) / 60_000.0).max(0.02);
     let mut o = MAGIC.to_vec();
     for f in [g.origin[0], g.origin[1], g.cell, g.max_step] {
         o.extend_from_slice(&f.to_le_bytes());
     }
     o.extend_from_slice(&(g.w as u32).to_le_bytes());
     o.extend_from_slice(&(g.h as u32).to_le_bytes());
-    o.extend_from_slice(&lo.to_le_bytes());
-    o.extend_from_slice(&step.to_le_bytes());
     let mut bits = vec![0u8; g.heights.len().div_ceil(8)];
     for (i, h) in g.heights.iter().enumerate() {
         if !h.is_nan() {
@@ -178,20 +296,12 @@ pub fn encode(g: &NavGrid) -> Vec<u8> {
         }
     }
     o.extend_from_slice(&bits);
-    let mut prev = 0i32;
-    for h in &g.heights {
-        let q = if h.is_nan() {
-            prev
-        } else {
-            ((h - lo) / step).round() as i32
-        };
-        o.extend_from_slice(&((q - prev) as i16).to_le_bytes());
-        prev = q;
-    }
     o
 }
 
-pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
+/// Reads a `.rrn` file; the heights come from the map it was made for (its positions and
+/// triangles, as the player has them).
+pub fn decode(b: &[u8], positions: &[[f32; 3]], indices: &[u32]) -> Result<NavGrid, String> {
     let cut = || "ground file (.rrn) is cut short".to_string();
     if b.get(..4) != Some(MAGIC) {
         return Err("not a Rustreal ground file (.rrn)".into());
@@ -206,7 +316,6 @@ pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
     };
     let (origin, cell, max_step) = ([f(4)?, f(8)?], f(12)?, f(16)?);
     let (w, h) = (u(20)?, u(24)?);
-    let (lo, step) = (f(28)?, f(32)?);
     let n = w
         .checked_mul(h)
         .filter(|n| *n <= 1 << 28)
@@ -214,18 +323,12 @@ pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
     if cell.is_nan() || cell <= 0.0 {
         return Err("ground file has a bad cell size".into());
     }
-    let bits = b.get(36..36 + n.div_ceil(8)).ok_or_else(cut)?;
-    let at = 36 + n.div_ceil(8);
-    let deltas = b.get(at..at + n * 2).ok_or_else(cut)?;
-    let mut heights = Vec::with_capacity(n);
-    let mut q = 0i32;
-    for (i, d) in deltas.as_chunks::<2>().0.iter().enumerate() {
-        q += i16::from_le_bytes(*d) as i32;
-        heights.push(if bits[i / 8] & (1 << (i % 8)) != 0 {
-            lo + q as f32 * step
-        } else {
-            f32::NAN
-        });
+    let bits = b.get(28..28 + n.div_ceil(8)).ok_or_else(cut)?;
+    let mut heights = heights_from_above(positions, indices, origin, cell, w, h);
+    for (i, hgt) in heights.iter_mut().enumerate() {
+        if bits[i / 8] & (1 << (i % 8)) == 0 {
+            *hgt = f32::NAN;
+        }
     }
     Ok(NavGrid {
         origin,
@@ -361,6 +464,8 @@ pub struct Walker {
     pub phase: f32,
     way: Vec<[f32; 2]>,
     next: usize,
+    /// How it moved in the last step, metres per second (x, z): what the others expect it to do.
+    vel: [f32; 2],
 }
 
 pub struct Crowd {
@@ -369,6 +474,9 @@ pub struct Crowd {
     pub speed: f32,
     /// How far away a new place to go is picked, metres.
     pub range: f32,
+    /// Look ahead and steer round each other (on by default); off, walkers only step aside once
+    /// they touch.
+    pub avoid: bool,
     finder: Finder,
     seed: u64,
     turn: usize,
@@ -381,6 +489,7 @@ impl Crowd {
             walkers: Vec::new(),
             speed,
             range: 50.0,
+            avoid: true,
             finder: Finder::default(),
             seed: seed | 1,
             turn: 0,
@@ -395,6 +504,7 @@ impl Crowd {
                 phase,
                 way: Vec::new(),
                 next: 0,
+                vel: [0.0; 2],
             });
         }
         c
@@ -449,47 +559,47 @@ impl Crowd {
         }
         self.turn = (self.turn + 24) % n.max(1);
 
-        for w in &mut self.walkers {
-            let mut left = self.speed * dt;
-            let mut heading = None;
-            while left > 0.0 && w.next < w.way.len() {
-                let t = w.way[w.next];
-                let (dx, dz) = (t[0] - w.pos[0], t[1] - w.pos[1]);
-                let d = (dx * dx + dz * dz).sqrt();
-                if d > 1e-4 {
-                    heading = Some(dx.atan2(dz));
-                }
-                let (to, done) = if d <= left {
-                    (t, true)
-                } else {
-                    ([w.pos[0] + dx / d * left, w.pos[1] + dz / d * left], false)
-                };
-                // Never onto a cell no one can walk on or up a step too high (being pushed aside
-                // can leave a walker off its line): stop and find a new way instead.
-                let (from_c, to_c) = (g.cell_of(w.pos), g.cell_of(to));
-                let fine = match (from_c, to_c) {
-                    // From a cell no one should be on (a bad start), any walkable cell will do.
-                    (Some(a), Some(b)) => {
-                        g.walkable(b)
-                            && (!g.walkable(a) || (g.heights[a] - g.heights[b]).abs() <= g.max_step)
-                    }
-                    _ => false,
-                };
-                if !fine {
-                    w.way.clear();
-                    w.next = 0;
-                    break;
-                }
-                w.pos = to;
-                if done {
-                    left -= d;
-                    w.next += 1;
-                } else {
-                    left = 0.0;
-                }
+        // Who is near whom (where everyone was at the start of this step).
+        let near = Buckets::new(&self.walkers);
+        let mut moves = Vec::with_capacity(n);
+        for i in 0..n {
+            let w = &mut self.walkers[i];
+            // Way points reached (or as good as) are passed.
+            while w.next < w.way.len() && dist(w.pos, w.way[w.next]) < 0.3 {
+                w.next += 1;
             }
-            if let Some(want) = heading {
+            let wish = match w.way.get(w.next) {
+                Some(t) => {
+                    let (dx, dz) = (t[0] - w.pos[0], t[1] - w.pos[1]);
+                    let d = (dx * dx + dz * dz).sqrt().max(1e-6);
+                    let v = self.speed.min(d / dt.max(1e-4));
+                    [dx / d * v, dz / d * v]
+                }
+                None => [0.0, 0.0],
+            };
+            let v = if self.avoid {
+                self.steer(g, i, wish, &near)
+            } else {
+                wish
+            };
+            moves.push(v);
+        }
+        for (w, v) in self.walkers.iter_mut().zip(moves) {
+            let to = [w.pos[0] + v[0] * dt, w.pos[1] + v[1] * dt];
+            // Never onto a cell no one can walk on or up a step too high (steering round others
+            // can take a walker off its line): stop and find a new way instead.
+            if !g.can_step(w.pos, to) {
+                w.way.clear();
+                w.next = 0;
+                w.vel = [0.0; 2];
+                continue;
+            }
+            w.pos = to;
+            w.vel = v;
+            let fast = v[0] * v[0] + v[1] * v[1] > (0.2 * self.speed).powi(2);
+            if fast {
                 // Turn smoothly, the short way round.
+                let want = v[0].atan2(v[1]);
                 let mut diff = (want - w.yaw).rem_euclid(std::f32::consts::TAU);
                 if diff > std::f32::consts::PI {
                     diff -= std::f32::consts::TAU;
@@ -503,6 +613,72 @@ impl Crowd {
             if let Some(y) = g.height_at(w.pos) {
                 w.y = y;
             }
+        }
+    }
+
+    /// The velocity walker `i` takes: of a few directions (up to 90° either side of where it
+    /// wants to go) and speeds, the one that best balances keeping to its wish against bumping
+    /// into someone soon. Others are expected to keep going as they did in the last step. Only
+    /// velocities that keep it on walkable ground for the next half second count.
+    fn steer(&self, g: &NavGrid, i: usize, wish: [f32; 2], near: &Buckets) -> [f32; 2] {
+        const BODY: f32 = 0.75; // two walkers' half-widths together, metres
+        const AHEAD: f32 = 3.0; // seconds looked ahead
+        let w = &self.walkers[i];
+        let wish_speed = (wish[0] * wish[0] + wish[1] * wish[1]).sqrt();
+        if wish_speed < 1e-4 {
+            return [0.0; 2];
+        }
+        let others: Vec<usize> = near
+            .around(w.pos)
+            .filter(|&j| j != i && dist(self.walkers[j].pos, w.pos) < 8.0)
+            .collect();
+        if others.is_empty() {
+            return wish;
+        }
+        let base = wish[0].atan2(wish[1]);
+        let mut best = ([0.0f32; 2], f32::MAX);
+        for turn in [0.0f32, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.57, -1.57] {
+            for pace in [1.0f32, 0.6, 0.3] {
+                let (a, sp) = (base + turn, wish_speed * pace);
+                let v = [a.sin() * sp, a.cos() * sp];
+                if !g.can_step(w.pos, [w.pos[0] + v[0] * 0.5, w.pos[1] + v[1] * 0.5]) {
+                    continue;
+                }
+                let mut soonest = f32::MAX;
+                for &j in &others {
+                    let o = &self.walkers[j];
+                    soonest = soonest.min(time_to_touch(w.pos, v, o.pos, o.vel, BODY));
+                }
+                let off = ((v[0] - wish[0]).powi(2) + (v[1] - wish[1]).powi(2)).sqrt() / wish_speed;
+                // Passing on the right is a little cheaper, so two walkers face to face agree.
+                let side = if turn > 0.0 { 0.05 } else { 0.0 };
+                let danger = if soonest < AHEAD {
+                    1.5 / soonest.max(0.05) - 1.5 / AHEAD
+                } else {
+                    0.0
+                };
+                let cost = off + side + danger;
+                if cost < best.1 {
+                    best = (v, cost);
+                }
+            }
+        }
+        // Standing still is the last resort.
+        let mut still = f32::MAX;
+        for &j in &others {
+            let o = &self.walkers[j];
+            still = still.min(time_to_touch(w.pos, [0.0; 2], o.pos, o.vel, BODY));
+        }
+        let still_cost = 1.0
+            + if still < AHEAD {
+                1.5 / still.max(0.05) - 1.5 / AHEAD
+            } else {
+                0.0
+            };
+        if still_cost < best.1 {
+            [0.0; 2]
+        } else {
+            best.0
         }
     }
 
@@ -624,31 +800,99 @@ mod tests {
         }
     }
 
+    /// A 30 x 30 m slope (rising 0.1 m per metre east) with a 4 m tall block standing on it.
+    fn hill_with_block() -> (Vec<[f32; 3]>, Vec<u32>) {
+        let mut pos = vec![
+            [0.0, 0.0, 0.0],
+            [30.0, 3.0, 0.0],
+            [30.0, 3.0, 30.0],
+            [0.0, 0.0, 30.0],
+        ];
+        let mut idx = vec![0, 1, 2, 0, 2, 3];
+        let roof = [
+            [10.0, 5.0, 10.0],
+            [14.0, 5.4, 10.0],
+            [14.0, 5.4, 14.0],
+            [10.0, 5.0, 14.0],
+        ];
+        pos.extend(roof);
+        idx.extend([4, 5, 6, 4, 6, 7]);
+        // A wall, seen edge-on from above: ignored.
+        pos.extend([[10.0, 0.0, 10.0], [10.0, 5.0, 10.0], [10.0, 5.0, 14.0]]);
+        idx.extend([8, 9, 10]);
+        (pos, idx)
+    }
+
     #[test]
-    fn ground_file_round_trips() {
-        let g = yard();
-        let d = decode(&encode(&g)).unwrap();
+    fn heights_are_what_you_meet_looking_down() {
+        let (pos, idx) = hill_with_block();
+        let (origin, w, h) = layout(&pos, 1.0);
+        let hs = heights_from_above(&pos, &idx, origin, 1.0, w, h);
+        let at = |x: f32, z: f32| {
+            let i = ((x - origin[0]) / 1.0).round() as usize
+                + ((z - origin[1]) / 1.0).round() as usize * w;
+            hs[i]
+        };
+        assert!(
+            (at(5.5, 5.5) - 0.55).abs() < 1e-4,
+            "slope: {}",
+            at(5.5, 5.5)
+        );
+        assert!(
+            (at(12.5, 12.5) - 5.25).abs() < 1e-4,
+            "roof: {}",
+            at(12.5, 12.5)
+        );
+        // Cell centres run from 0.5 to 30.5 m; the last row and column lie just off the slope.
+        let over =
+            |i: usize| origin[0] + (i % w) as f32 <= 30.0 && origin[1] + (i / w) as f32 <= 30.0;
+        assert!(
+            (0..w * h).filter(|i| over(*i)).all(|i| !hs[i].is_nan()),
+            "the slope covers every cell over it"
+        );
+    }
+
+    #[test]
+    fn ground_file_is_only_the_walkable_cells_and_gives_back_the_same_heights() {
+        let (pos, idx) = hill_with_block();
+        let (origin, w, h) = layout(&pos, 1.0);
+        let mut heights = heights_from_above(&pos, &idx, origin, 1.0, w, h);
+        for (i, v) in heights.iter_mut().enumerate() {
+            if *v > 4.0 || i % 7 == 0 {
+                *v = f32::NAN;
+            }
+        }
+        let g = NavGrid {
+            origin,
+            cell: 1.0,
+            w,
+            h,
+            max_step: 0.4,
+            heights,
+        };
+        let e = encode(&g);
+        assert_eq!(e.len(), 28 + (w * h).div_ceil(8));
+        let d = decode(&e, &pos, &idx).unwrap();
         assert_eq!(
             (d.w, d.h, d.cell, d.origin, d.max_step),
             (g.w, g.h, g.cell, g.origin, g.max_step)
         );
         for (a, b) in d.heights.iter().zip(&g.heights) {
-            assert_eq!(a.is_nan(), b.is_nan());
-            if !a.is_nan() {
-                assert!((a - b).abs() < 0.011, "{a} vs {b}");
-            }
+            assert!(a.is_nan() && b.is_nan() || a == b, "{a} vs {b}");
         }
     }
 
     #[test]
     fn broken_ground_files_are_refused() {
+        let (pos, idx) = hill_with_block();
         let e = encode(&yard());
-        for cut in [0, 3, 20, 40, e.len() - 1] {
-            assert!(decode(&e[..cut]).is_err(), "cut at {cut}");
+        for cut in [0, 3, 20, 27, e.len() - 1] {
+            assert!(decode(&e[..cut], &pos, &idx).is_err(), "cut at {cut}");
         }
         let mut huge = e.clone();
         huge[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
-        assert!(decode(&huge).is_err());
+        assert!(decode(&huge, &pos, &idx).is_err());
+        assert!(decode(b"RRN1", &pos, &idx).is_err());
     }
 
     #[test]
@@ -720,6 +964,87 @@ mod tests {
             .count();
         assert!(moved > 25, "only {moved} of 30 went somewhere");
         assert!(crossed, "someone found the way past the wall");
+    }
+
+    /// Two groups of eight walk at each other down a corridor 8 m wide. Counts, frame by frame,
+    /// the pairs whose bodies touch (centres under 0.8 m apart), and who gets through.
+    fn corridor(avoid: bool) -> (usize, usize) {
+        let (w, h) = (60, 12);
+        let heights = (0..w * h)
+            .map(|i| {
+                if i / w == 0 || i / w == h - 1 {
+                    f32::NAN
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w,
+            h,
+            max_step: 0.4,
+            heights,
+        };
+        let mut starts = Vec::new();
+        for k in 0..8 {
+            starts.push([4.0 + (k % 2) as f32, 2.0 + k as f32]);
+        }
+        for k in 0..8 {
+            starts.push([55.0 + (k % 2) as f32, 2.0 + k as f32]);
+        }
+        let mut c = Crowd::new(&g, &starts, 1.4, 3);
+        c.avoid = avoid;
+        let goals: Vec<[f32; 2]> = c
+            .walkers
+            .iter()
+            .map(|w| [if w.pos[0] < 30.0 { 56.0 } else { 4.0 }, w.pos[1]])
+            .collect();
+        for (w, goal) in c.walkers.iter_mut().zip(&goals) {
+            w.way = vec![*goal];
+            w.next = 0;
+        }
+        let (mut overlaps, mut through) = (0, vec![false; 16]);
+        for _ in 0..60 * 50 {
+            c.step(&g, 1.0 / 60.0);
+            for a in 0..16 {
+                through[a] |= dist(c.walkers[a].pos, goals[a]) < 1.0;
+                // Once through, a walker would go somewhere new; keep it at its goal.
+                if through[a] {
+                    c.walkers[a].way = vec![goals[a]];
+                    c.walkers[a].next = 0;
+                }
+                for b in a + 1..16 {
+                    if dist(c.walkers[a].pos, c.walkers[b].pos) < 0.8 {
+                        overlaps += 1;
+                    }
+                }
+            }
+        }
+        (overlaps, through.iter().filter(|t| **t).count())
+    }
+
+    #[test]
+    fn walkers_steer_round_each_other() {
+        let (with, through_with) = corridor(true);
+        let (without, through_without) = corridor(false);
+        eprintln!(
+            "looking ahead: {through_with} of 16 through, {with} touching pair-frames; \
+             only stepping aside: {through_without} through, {without} touching"
+        );
+        assert!(
+            through_with >= 15,
+            "looking ahead, only {through_with} of 16 got through"
+        );
+        assert!(
+            through_with > through_without,
+            "looking ahead is what gets them past each other"
+        );
+        assert!(
+            with < 60,
+            "looking ahead, walkers touched for {with} pair-frames"
+        );
     }
 
     #[test]

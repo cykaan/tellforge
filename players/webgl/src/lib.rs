@@ -272,8 +272,9 @@ impl App {
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
             Some(speed) if !cfg.spots.is_empty() => {
-                let ground = rr_nav::decode(&fetch("ground.rrn").await?)
-                    .map_err(|e| JsValue::from_str(&e))?;
+                let ground =
+                    rr_nav::decode(&fetch("ground.rrn").await?, &map.positions, &map.indices)
+                        .map_err(|e| JsValue::from_str(&e))?;
                 let starts = &cfg.spots[..n.min(cfg.spots.len())];
                 rr_play::Walkers::own_way(&walker, ground, starts, speed)
             }
