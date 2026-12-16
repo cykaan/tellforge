@@ -40,10 +40,12 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 - `factory`: `rr`, reads a recipe and builds the game
 - `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
 - `players/thin`: the player (wgpu, browser first)
+- `players/webgl`: trial player drawing with WebGL2 directly (measurement 3)
 - `players/bevy`: the Bevy player used for comparison
 - `bench/measure.py`: size, load time and frame-rate measurement in headless Chrome
 - [Measurement 1: Bevy vs the thin player](docs/measurements/2026-12-16-bevy-vs-thin.md)
 - [Measurement 2: smaller models](docs/measurements/2026-12-16-small-models.md)
+- [Measurement 3: WebGL2 directly vs wgpu](docs/measurements/2026-12-16-webgl-vs-wgpu.md)
 
 ## License
 

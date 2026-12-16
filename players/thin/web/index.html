@@ -58,6 +58,14 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     const v = document.createElement('button');
     v.textContent = c.near ? 'Uzak görünüm' : 'Yakın görünüm';
     v.onclick = () => set(c.walkers, !c.near); $('btns').append(v);
+    // A test page may carry the other player in a "wgpu" folder: one button switches between them.
+    if (g.config.compare) {
+      const inWgpu = location.pathname.includes('/wgpu/');
+      const sw = document.createElement('button');
+      sw.textContent = inWgpu ? 'Oynatıcı: wgpu → WebGL' : 'Oynatıcı: WebGL → wgpu';
+      sw.onclick = () => { location.href = (inWgpu ? '../' : 'wgpu/') + 'index.html' + location.hash; };
+      $('btns').append(sw);
+    }
     // The player fetches its models by name; hand them over from game.js.
     // Files ending in .gz are unpacked here by the browser itself.
     const unzip = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());

@@ -21,9 +21,10 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-thin
+      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-thin -p rr-webgl
       - run: cargo clippy --release -p rr-factory --all-targets -- -D warnings
       - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --release -p rr-webgl --target wasm32-unknown-unknown -- -D warnings
       - run: cargo test --release -p rr-factory -p rr-format
       - run: cargo clippy --release -p rr-format --all-targets -- -D warnings
   game:
@@ -55,7 +56,7 @@ jobs:
           cargo build --release -p fl0wers-cli --manifest-path tools/fl0wers/Cargo.toml
           cargo build --release --manifest-path tools/kimilti/Cargo.toml --bin kimilti
           cargo build --release -p sculta-cli --manifest-path tools/sculta-tr/Cargo.toml
-      - run: scripts/build-player.sh
+      - run: scripts/build-player.sh && scripts/build-player.sh webgl
       - run: cargo build --release -p rr-factory
       - name: Build both example games
         run: |
