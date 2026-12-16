@@ -36,6 +36,33 @@ struct Recipe {
     physics: Option<Physics>,
     #[serde(default)]
     light: Light,
+    #[serde(default)]
+    sound: Sound,
+}
+
+/// What the game sounds like (made on the spot in the browser; no sound files).
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Sound {
+    /// false: no sound at all.
+    #[serde(default = "yes")]
+    on: bool,
+    /// The sound of the place: "city" (a far hum, the default), "wind" or "none".
+    #[serde(default = "city")]
+    ambient: String,
+}
+
+impl Default for Sound {
+    fn default() -> Sound {
+        Sound {
+            on: true,
+            ambient: city(),
+        }
+    }
+}
+
+fn city() -> String {
+    "city".into()
 }
 
 /// How the game is lit.
@@ -235,6 +262,13 @@ fn load(path: &Path) -> Result<Recipe, String> {
     if r.camera.view == View::Crowd && r.crowd.is_empty() {
         return Err("camera: view = \"crowd\" needs a [[crowd]]".into());
     }
+    let ambients = ["city", "wind", "none", "şehir", "rüzgâr", "rüzgar", "yok"];
+    if !ambients.contains(&r.sound.ambient.as_str()) {
+        return Err(format!(
+            "sound: ambient must be city, wind or none, not {:?}",
+            r.sound.ambient
+        ));
+    }
     if let Some(p) = &r.physics {
         if p.boxes > 5_000 {
             return Err("physics: boxes must be 5000 or fewer".into());
@@ -308,6 +342,11 @@ fn summary(r: &Recipe) -> String {
     }
     if !r.light.shadows {
         s += "Light: no shadows\n";
+    }
+    if !r.sound.on {
+        s += "Sound: none\n";
+    } else if r.sound.ambient != "city" {
+        s += &format!("Sound: {}\n", r.sound.ambient);
     }
     s += &format!(
         "Camera: {}\n",
@@ -985,6 +1024,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     } else {
         ",\"shadows\":false"
     };
+    let sound = if r.sound.on {
+        format!(",\"sound\":{}", json_str(&r.sound.ambient))
+    } else {
+        ",\"sound\":false".to_string()
+    };
     let physics = r.physics.as_ref().map_or(String::new(), |p| {
         format!(
             ",\"physics\":{{\"boxes\":{},\"box_size\":{},\"spread\":{}}}",
@@ -1009,7 +1053,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{sound}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -1163,6 +1207,17 @@ mod tests {
     }
 
     #[test]
+    fn sound_settings_are_read_and_checked() {
+        let r: Recipe =
+            toml::from_str("name='x'\n[map]\nosm='a'\n[sound]\nambient='wind'").unwrap();
+        assert!(r.sound.on && r.sound.ambient == "wind" && summary(&r).contains("Sound: wind"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[sound]\non=false").unwrap();
+        assert!(!r.sound.on);
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
+        assert!(r.sound.on && r.sound.ambient == "city");
+    }
+
+    #[test]
     fn shadows_can_be_turned_off() {
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\nshadows=false").unwrap();
         assert!(!r.light.shadows && summary(&r).contains("no shadows"));
@@ -1303,6 +1358,50 @@ mod tests {
         assert!(packed.len() < 5_000);
         let v = walk_speed(&model);
         assert!((1.0..4.0).contains(&v), "walking speed {v}");
+    }
+
+    /// Footsteps of the test walker on the test town: about two a second each, on the ground.
+    #[test]
+    fn footsteps_of_walkers() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
+        let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
+        let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        direct(&mut model, &crowd("")).unwrap();
+        let (g, _) = ground_grid(&map).unwrap();
+        let starts = start_places(&g, 16.0, 50);
+        let check = g.clone();
+        let mut ws = rr_play::Walkers::own_way(&model, g, &starts, walk_speed(&model));
+        let (mut steps, mut all) = (Vec::new(), Vec::new());
+        for f in 0..600 {
+            ws.update(f as f32 / 60.0, 1.0 / 60.0);
+            steps.clear();
+            ws.footsteps(&mut steps);
+            if f > 60 {
+                all.extend(steps.iter().copied());
+            }
+        }
+        let per_second = all.len() as f32 / 50.0 / 9.0;
+        let off = all
+            .iter()
+            .filter(|p| {
+                check
+                    .height_at([p.x, p.z])
+                    .is_some_and(|y| (p.y - y).abs() > 0.2)
+            })
+            .count();
+        eprintln!(
+            "{per_second:.2} steps a second per walker, {off} of {} off the ground",
+            all.len()
+        );
+        assert!(
+            (1.0..5.0).contains(&per_second),
+            "{per_second} steps a second"
+        );
+        assert!(
+            off * 20 < all.len(),
+            "{off} of {} footsteps not on the ground",
+            all.len()
+        );
     }
 
     /// What walkers finding their own way cost per frame, on the test town (native, release).

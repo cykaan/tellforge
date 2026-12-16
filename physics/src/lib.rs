@@ -38,6 +38,8 @@ pub struct World {
     boxes: Vec<RigidBodyHandle>,
     /// Time not yet simulated, seconds (the world moves in fixed 1/60 s steps).
     pending: f32,
+    /// Each box's velocity when last asked about bumps.
+    was: Vec<[f32; 3]>,
 }
 
 /// The same small sequence of "random" numbers every time, so a game looks the same on every run.
@@ -170,10 +172,12 @@ impl World {
                 .friction(0.7);
             boxes.push(world.insert(body, shape).0);
         }
+        let was = vec![[0.0; 3]; boxes.len()];
         Ok(World {
             world,
             boxes,
             pending: 0.0,
+            was,
         })
     }
 
@@ -199,6 +203,21 @@ impl World {
             let b = &self.world.bodies[*h];
             let (t, r) = (b.translation(), b.rotation());
             out.push(([t.x, t.y, t.z], [r.x, r.y, r.z, r.w]));
+        }
+    }
+
+    /// Boxes that hit something since the last call: where, and how hard (the sudden change in
+    /// speed, metres per second; only changes over 2 m/s count, a box sliding to a stop is quiet).
+    pub fn bumps(&mut self, out: &mut Vec<([f32; 3], f32)>) {
+        for (h, was) in self.boxes.iter().zip(&mut self.was) {
+            let b = &self.world.bodies[*h];
+            let (v, t) = (b.linvel(), b.translation());
+            let change =
+                ((v.x - was[0]).powi(2) + (v.y - was[1]).powi(2) + (v.z - was[2]).powi(2)).sqrt();
+            if change > 2.0 {
+                out.push(([t.x, t.y, t.z], change));
+            }
+            *was = [v.x, v.y, v.z];
         }
     }
 
@@ -290,6 +309,37 @@ mod tests {
             w.awake() < drop.count / 4,
             "most boxes have stopped ({} still moving)",
             w.awake()
+        );
+    }
+
+    #[test]
+    fn boxes_bump_when_they_land_and_then_go_quiet() {
+        let mut w = World::new(
+            &town(),
+            &Drop {
+                count: 20,
+                size: 1.0,
+                spread: 30.0,
+                height: (5.0, 20.0),
+            },
+        )
+        .unwrap();
+        let (mut first, mut late) = (Vec::new(), Vec::new());
+        for f in 0..20 * 60 {
+            w.advance(1.0 / 60.0);
+            let out = if f < 8 * 60 { &mut first } else { &mut late };
+            w.bumps(out);
+        }
+        assert!(
+            first.len() >= 20,
+            "every box lands with a bump ({})",
+            first.len()
+        );
+        assert!(first.iter().all(|b| b.1 > 2.0 && b.0[1] > -0.5));
+        assert!(
+            late.len() < 5,
+            "quiet once they have stopped ({})",
+            late.len()
         );
     }
 

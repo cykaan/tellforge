@@ -21,11 +21,12 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-anim -p rr-nav -p rr-physics -p rr-play -p rr-thin -p rr-webgl
+      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-anim -p rr-nav -p rr-physics -p rr-play -p rr-audio -p rr-thin -p rr-webgl
       - run: cargo clippy --release -p rr-factory --all-targets -- -D warnings
       - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown -- -D warnings
+      - run: cargo clippy --release -p rr-audio --target wasm32-unknown-unknown -- -D warnings
       - run: cargo clippy --release -p rr-webgl --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo test --release -p rr-factory -p rr-format -p rr-anim -p rr-nav -p rr-physics -p rr-play
+      - run: cargo test --release -p rr-factory -p rr-format -p rr-anim -p rr-nav -p rr-physics -p rr-play -p rr-audio
       - run: cargo clippy --release -p rr-format -p rr-anim -p rr-nav -p rr-physics -p rr-play --all-targets -- -D warnings
       - run: cargo clippy --release -p rr-webgl --target wasm32-unknown-unknown --features physics -- -D warnings
       - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown --features physics -- -D warnings

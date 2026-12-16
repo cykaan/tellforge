@@ -4563,6 +4563,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rr-audio"
+version = "0.0.1"
+dependencies = [
+ "js-sys",
+ "wasm-bindgen",
+ "web-sys",
+]
+
+[[package]]
 name = "rr-bevy"
 version = "0.0.1"
 dependencies = [
@@ -4620,6 +4629,7 @@ dependencies = [
  "bytemuck",
  "glam 0.33.12",
  "js-sys",
+ "rr-audio",
  "rr-format",
  "rr-nav",
  "rr-physics",
@@ -4636,6 +4646,7 @@ version = "0.0.1"
 dependencies = [
  "glam 0.33.12",
  "js-sys",
+ "rr-audio",
  "rr-format",
  "rr-nav",
  "rr-physics",

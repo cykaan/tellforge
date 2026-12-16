@@ -28,6 +28,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #acts button{min-width:96px;min-height:52px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #acts button:active,#acts button.on{background:#ff6a1a;border-color:#ff6a1a}
 #acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
+#snd{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
+#snd[hidden]{display:none}
 @media (pointer:fine){.play #pad{display:none}}
 @media (pointer:coarse){#acts kbd{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -41,6 +43,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 </div>
 <div id="pad" aria-hidden="true"><i></i></div>
 <div id="acts"></div>
+<button id="snd" hidden>Ses: kapalı</button>
 <script type="module">
 {
   // game.js comes from the factory: the recipe's settings plus the model files.
@@ -111,7 +114,29 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     }
   };
   console.error = (...a) => { err(...a); $('msg').textContent = 'Hata: ' + a.join(' '); };
+  // Sound: browsers allow it only after a tap or a key, so the audio context is made then; the
+  // player program picks it up from window.RR_AUDIO. The button turns it off and on again.
+  const sound = on => {
+    const A = window.AudioContext || window.webkitAudioContext;
+    if (!A) return;
+    if (on && !window.RR_AUDIO) window.RR_AUDIO = new A();
+    const a = window.RR_AUDIO;
+    if (a) on ? a.resume() : a.suspend();
+    $('snd').textContent = on ? 'Ses: açık' : 'Ses: kapalı';
+    $('snd').setAttribute('aria-pressed', on);
+  };
+  let heard = false;
+  const first = e => {
+    if (heard || e.target === $('snd')) return;
+    heard = true; sound(true);
+  };
+  $('snd').onclick = () => { heard = true; sound(!(window.RR_AUDIO && window.RR_AUDIO.state === 'running')); };
   import('./game.js').then(g => {
+    if (g.config.sound !== false) {
+      $('snd').hidden = false;
+      addEventListener('pointerdown', first, true);
+      addEventListener('keydown', first, true);
+    }
     const c = { ...g.config };
     if (m) c.walkers = +m[1];
     if (h) c.near = h.includes('near');

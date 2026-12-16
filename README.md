@@ -31,6 +31,9 @@ boxes = 300
 
 [light]                      # optional
 shadows = false              # sun shadows are on unless turned off
+
+[sound]                      # optional; made on the spot, no sound files
+ambient = "wind"             # "city" (the default), "wind" or "none"; on = false: no sound
 ```
 
 ```sh
@@ -81,6 +84,8 @@ from the clips themselves, so its feet do not slide. Full example:
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
   uses it to find the ground walkers can use
 - `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
+- `players/audio`: sound made on the spot in the browser (footsteps, bumps, the sound of the
+  place); `players/common/src/sound.rs` finds when feet touch the ground
 - `nav`: the ground as a grid, the way from here to there, and a crowd that keeps going places
 - `players/common`: what both players share (walkers on their own ways, the character someone
   plays, the cameras)
@@ -97,6 +102,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 7: many moves per model](docs/measurements/2026-12-16-clips.md)
 - [Measurement 8: someone to play as](docs/measurements/2026-12-16-player.md)
 - [Measurement 9: sun shadows, sky and haze](docs/measurements/2026-12-16-light.md)
+- [Measurement 10: sound](docs/measurements/2026-12-17-sound.md)
 
 ## License
 

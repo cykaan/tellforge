@@ -12,6 +12,7 @@ wgpu = { version = "30.0.2", default-features = false, features = ["webgl", "wgs
 rr-format = { path = "../../format" }
 rr-nav = { path = "../../nav" }
 rr-play = { path = "../common" }
+rr-audio = { path = "../audio" }
 glam = { version = "0.33", features = ["bytemuck"] }
 bytemuck = { version = "1.25", features = ["derive"] }
 wasm-bindgen = "0.2"
