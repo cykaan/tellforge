@@ -1,0 +1,8 @@
+[package]
+name = "rr-format"
+description = "Rustreal's small map format, shared by the factory (writes) and the player (reads)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]

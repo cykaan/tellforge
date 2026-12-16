@@ -105,73 +105,59 @@ fn game_config() -> Config {
     }
 }
 
-fn color_of(p: &gltf::Primitive) -> [f32; 3] {
-    let c = p.material().pbr_metallic_roughness().base_color_factor();
-    [c[0], c[1], c[2]]
-}
-
-/// Vertices of one primitive (non-indexed), moved by `m`.
-fn vertices(p: &gltf::Primitive, blob: &[u8], m: Mat4, out: &mut Vec<Vertex>) {
-    let r = p.reader(|_| Some(blob));
-    let pos: Vec<[f32; 3]> = r.read_positions().map(|i| i.collect()).unwrap_or_default();
-    let nor: Vec<[f32; 3]> = r
-        .read_normals()
-        .map(|i| i.collect())
-        .unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos.len()]);
-    let color = color_of(p);
-    let nm = m.inverse().transpose();
-    let mut push = |i: usize| {
-        let p = m.transform_point3(Vec3::from(pos[i]));
-        let n = nm.transform_vector3(Vec3::from(nor[i])).normalize_or_zero();
-        out.push(Vertex {
-            pos: p.into(),
-            normal: n.into(),
-            color,
-        });
-    };
-    match r.read_indices() {
-        Some(idx) => idx.into_u32().for_each(|i| push(i as usize)),
-        None => (0..pos.len()).for_each(&mut push),
-    }
-}
-
-fn load_rig(doc: &gltf::Document, blob: &[u8]) -> Rig {
-    let n = doc.nodes().count();
-    let mut parents = vec![None; n];
-    for node in doc.nodes() {
-        for c in node.children() {
-            parents[c.index()] = Some(node.index());
-        }
-    }
-    let rest = doc
-        .nodes()
-        .map(|node| {
-            let (t, r, s) = node.transform().decomposed();
-            (Vec3::from(t), Quat::from_array(r), Vec3::from(s))
+/// The walker's rig from the factory's `.rra` model.
+fn load_rig(m: &rr_format::Model) -> Rig {
+    use rr_format::Path;
+    let parents = m
+        .nodes
+        .iter()
+        .map(|n| n.parent.map(|p| p as usize))
+        .collect();
+    let rest = m
+        .nodes
+        .iter()
+        .map(|n| {
+            (
+                Vec3::from(n.translation),
+                Quat::from_array(n.rotation),
+                Vec3::from(n.scale),
+            )
         })
         .collect();
-    let mut channels = Vec::new();
     let mut duration = 0.0f32;
-    if let Some(anim) = doc.animations().next() {
-        for ch in anim.channels() {
-            let r = ch.reader(|_| Some(blob));
-            let times: Vec<f32> = r.read_inputs().map(|i| i.collect()).unwrap_or_default();
-            duration = duration.max(times.last().copied().unwrap_or(0.0));
-            use gltf::animation::util::ReadOutputs as O;
-            let track = match r.read_outputs() {
-                Some(O::Translations(v)) => Track::T(times, v.map(Vec3::from).collect()),
-                Some(O::Rotations(v)) => {
-                    Track::R(times, v.into_f32().map(Quat::from_array).collect())
-                }
-                Some(O::Scales(v)) => Track::S(times, v.map(Vec3::from).collect()),
-                _ => continue,
+    let channels = m
+        .channels
+        .iter()
+        .map(|c| {
+            duration = duration.max(c.times.last().copied().unwrap_or(0.0));
+            let t = c.times.clone();
+            let v3 = || {
+                c.values
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
+                    .map(|v| Vec3::from(*v))
+                    .collect()
             };
-            channels.push(Channel {
-                node: ch.target().node().index(),
+            let track = match c.path {
+                Path::Translation => Track::T(t, v3()),
+                Path::Rotation => Track::R(
+                    t,
+                    c.values
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|v| Quat::from_array(*v))
+                        .collect(),
+                ),
+                Path::Scale => Track::S(t, v3()),
+            };
+            Channel {
+                node: c.node as usize,
                 track,
-            });
-        }
-    }
+            }
+        })
+        .collect();
     Rig {
         parents,
         rest,
@@ -362,26 +348,23 @@ impl App {
         };
         surface.configure(&device, &config);
 
-        // The map: every mesh moved to its place and merged into one buffer, one draw.
-        let (map_glb, walker_glb) = (fetch("map.glb").await?, fetch("walker.glb").await?);
-        let parse =
-            |b: &[u8]| gltf::Gltf::from_slice(b).map_err(|e| JsValue::from_str(&e.to_string()));
-        let map = parse(&map_glb)?;
-        let blob = map.blob.as_deref().unwrap_or(&[]);
-        let mut verts = Vec::new();
-        for scene in map.scenes() {
-            let mut stack: Vec<(gltf::Node, Mat4)> =
-                scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
-            while let Some((node, parent)) = stack.pop() {
-                let m = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
-                if let Some(mesh) = node.mesh() {
-                    for p in mesh.primitives() {
-                        vertices(&p, blob, m, &mut verts);
-                    }
-                }
-                stack.extend(node.children().map(|c| (c, m)));
-            }
+        // The map: already merged by the factory (.rrm); one buffer, one draw.
+        let (map_rrm, walker_rra) = (fetch("map.rrm").await?, fetch("walker.rra").await?);
+        let map = rr_format::decode(&map_rrm).map_err(|e| JsValue::from_str(&e))?;
+        let normals = rr_format::normals(&map);
+        let mut colors = vec![[0.8f32; 3]; map.positions.len()];
+        for g in &map.groups {
+            colors[g.first as usize..(g.first + g.count) as usize].fill(g.color);
         }
+        let verts: Vec<Vertex> = map
+            .indices
+            .iter()
+            .map(|&i| Vertex {
+                pos: map.positions[i as usize],
+                normal: normals[i as usize],
+                color: colors[i as usize],
+            })
+            .collect();
         let map_buf = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("map"),
             contents: bytemuck::cast_slice(&verts),
@@ -389,27 +372,21 @@ impl App {
         });
 
         // The walker: one buffer per mesh, in the node's own space.
-        let walker = parse(&walker_glb)?;
-        let wblob = walker.blob.as_deref().unwrap_or(&[]);
-        let rig = load_rig(&walker.document, wblob);
-        let mut parts = Vec::new();
-        for node in walker.nodes() {
-            if let Some(mesh) = node.mesh() {
-                let mut v = Vec::new();
-                for p in mesh.primitives() {
-                    vertices(&p, wblob, Mat4::IDENTITY, &mut v);
-                }
-                parts.push(Part {
-                    node: node.index(),
-                    count: v.len() as u32,
-                    vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                        label: Some("part"),
-                        contents: bytemuck::cast_slice(&v),
-                        usage: wgpu::BufferUsages::VERTEX,
-                    }),
-                });
-            }
-        }
+        let walker = rr_format::decode_model(&walker_rra).map_err(|e| JsValue::from_str(&e))?;
+        let rig = load_rig(&walker);
+        let parts = walker
+            .parts
+            .iter()
+            .map(|p| Part {
+                node: p.node as usize,
+                count: p.vertices.len() as u32,
+                vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("part"),
+                    contents: bytemuck::cast_slice(&p.vertices),
+                    usage: wgpu::BufferUsages::VERTEX,
+                }),
+            })
+            .collect::<Vec<_>>();
         let cfg = game_config();
         let n = cfg.walkers;
         let side = (n as f32).sqrt().ceil() as usize;

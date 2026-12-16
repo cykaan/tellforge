@@ -4,7 +4,7 @@ A tiny, very fast Rust game engine that builds games from [Sculta-TR](https://gi
 [Fl0wers](https://github.com/cykaan/fl0wers) and [kımıltı](https://github.com/cykaan/kimilti) files.
 
 Early work. Plan: you describe a game in plain words, AI turns it into a recipe you approve, and the
-factory runs the three tools, compresses their `.glb` files and builds a player with only the parts
+factory runs the three tools, packs their `.glb` files into small formats of its own and builds a player with only the parts
 the recipe asks for: as fast and as small as that game can be.
 
 ## Make a game
@@ -38,10 +38,12 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 ## Parts
 
 - `factory`: `rr`, reads a recipe and builds the game
+- `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
 - `players/thin`: the player (wgpu, browser first)
 - `players/bevy`: the Bevy player used for comparison
 - `bench/measure.py`: size, load time and frame-rate measurement in headless Chrome
 - [Measurement 1: Bevy vs the thin player](docs/measurements/2026-12-16-bevy-vs-thin.md)
+- [Measurement 2: smaller models](docs/measurements/2026-12-16-small-models.md)
 
 ## License
 

@@ -21,10 +21,11 @@ jobs:
           components: clippy, rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - run: cargo fmt --check -p rr-factory -p rr-thin
+      - run: cargo fmt --check -p rr-factory -p rr-format -p rr-thin
       - run: cargo clippy --release -p rr-factory --all-targets -- -D warnings
       - run: cargo clippy --release -p rr-thin --target wasm32-unknown-unknown -- -D warnings
-      - run: cargo test --release -p rr-factory
+      - run: cargo test --release -p rr-factory -p rr-format
+      - run: cargo clippy --release -p rr-format --all-targets -- -D warnings
   game:
     # The whole road: the three tools, the player, then both example recipes.
     runs-on: ubuntu-latest
@@ -62,5 +63,5 @@ jobs:
           for g in mahalle kis-harabe; do
             target/release/rr build games/$g/recipe.toml -o out/$g
             for f in index.html rr.js rr_bg.wasm game.js; do test -s out/$g/$f; done
-            grep -q '"walker.glb"' out/$g/game.js
+            grep -q '"walker.rra.gz"' out/$g/game.js
           done

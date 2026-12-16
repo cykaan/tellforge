@@ -12,3 +12,7 @@ path = "src/main.rs"
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 toml = "1"
+rr-format = { path = "../format" }
+gltf = { version = "1.4.1", default-features = false, features = ["utils"] }
+glam = "0.33"
+flate2 = "1"

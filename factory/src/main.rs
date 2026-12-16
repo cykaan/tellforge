@@ -204,6 +204,116 @@ fn base64(data: &[u8]) -> String {
     s
 }
 
+/// The level as one `.rrm` mesh: every mesh moved to its place, one colour group per primitive.
+fn map_from_glb(glb: &[u8]) -> Result<rr_format::MapMesh, String> {
+    use glam::{Mat4, Vec3};
+    let g = gltf::Gltf::from_slice(glb).map_err(|e| format!("map .glb: {e}"))?;
+    let blob = g.blob.as_deref().unwrap_or(&[]);
+    let mut m = rr_format::MapMesh::default();
+    for scene in g.scenes() {
+        let mut stack: Vec<(gltf::Node, Mat4)> =
+            scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
+        while let Some((node, parent)) = stack.pop() {
+            let t = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+            for p in node.mesh().iter().flat_map(|mesh| mesh.primitives()) {
+                let r = p.reader(|_| Some(blob));
+                let Some(pos) = r.read_positions() else {
+                    continue;
+                };
+                let first = m.positions.len() as u32;
+                m.positions
+                    .extend(pos.map(|v| t.transform_point3(Vec3::from(v)).to_array()));
+                let count = m.positions.len() as u32 - first;
+                match r.read_indices() {
+                    Some(i) => m.indices.extend(i.into_u32().map(|i| i + first)),
+                    None => m.indices.extend(first..first + count),
+                }
+                let c = p.material().pbr_metallic_roughness().base_color_factor();
+                m.groups.push(rr_format::Group {
+                    first,
+                    count,
+                    color: [c[0], c[1], c[2]],
+                });
+            }
+            stack.extend(node.children().map(|c| (c, t)));
+        }
+    }
+    Ok(m)
+}
+
+/// A moving model as `.rra`: node tree, each node's triangles, and the first animation.
+fn model_from_glb(glb: &[u8]) -> Result<rr_format::Model, String> {
+    use gltf::animation::util::ReadOutputs as O;
+    use rr_format::{Channel, Node, Part, Path};
+    let g = gltf::Gltf::from_slice(glb).map_err(|e| format!("model .glb: {e}"))?;
+    let blob = g.blob.as_deref().unwrap_or(&[]);
+    let mut m = rr_format::Model::default();
+    let mut parents = vec![None; g.nodes().count()];
+    for node in g.nodes() {
+        for c in node.children() {
+            parents[c.index()] = Some(node.index() as u32);
+        }
+    }
+    for node in g.nodes() {
+        let (t, r, s) = node.transform().decomposed();
+        m.nodes.push(Node {
+            parent: parents[node.index()],
+            translation: t,
+            rotation: r,
+            scale: s,
+        });
+        let Some(mesh) = node.mesh() else { continue };
+        let mut vertices = Vec::new();
+        for p in mesh.primitives() {
+            let r = p.reader(|_| Some(blob));
+            let pos: Vec<[f32; 3]> = r.read_positions().map(|i| i.collect()).unwrap_or_default();
+            let nor: Vec<[f32; 3]> = r
+                .read_normals()
+                .map(|i| i.collect())
+                .unwrap_or_else(|| vec![[0.0, 1.0, 0.0]; pos.len()]);
+            let c = p.material().pbr_metallic_roughness().base_color_factor();
+            let idx: Vec<u32> = match r.read_indices() {
+                Some(i) => i.into_u32().collect(),
+                None => (0..pos.len() as u32).collect(),
+            };
+            for i in idx {
+                let (p, n) = (pos[i as usize], nor[i as usize]);
+                vertices.push([p[0], p[1], p[2], n[0], n[1], n[2], c[0], c[1], c[2]]);
+            }
+        }
+        m.parts.push(Part {
+            node: node.index() as u32,
+            vertices,
+        });
+    }
+    if let Some(anim) = g.animations().next() {
+        for ch in anim.channels() {
+            let r = ch.reader(|_| Some(blob));
+            let times: Vec<f32> = r.read_inputs().map(|i| i.collect()).unwrap_or_default();
+            let (path, values): (Path, Vec<f32>) = match r.read_outputs() {
+                Some(O::Translations(v)) => (Path::Translation, v.flatten().collect()),
+                Some(O::Rotations(v)) => (Path::Rotation, v.into_f32().flatten().collect()),
+                Some(O::Scales(v)) => (Path::Scale, v.flatten().collect()),
+                _ => continue,
+            };
+            m.channels.push(Channel {
+                node: ch.target().node().index() as u32,
+                path,
+                times,
+                values,
+            });
+        }
+    }
+    Ok(m)
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    use std::io::Write;
+    let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    e.write_all(data).expect("writing to memory");
+    e.finish().expect("writing to memory")
+}
+
 fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for ch in s.chars() {
@@ -262,8 +372,10 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     c.args(&r.map.extra);
     run("map (Fl0wers)", c)?;
 
+    let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
+    let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map_from_glb(&glb)?)))];
+
     // 2. The crowd.
-    let mut files = vec![("map.glb", map_glb)];
     if let Some(cr) = r.crowd.first() {
         let walker = work.join("walker.glb");
         let mut c = Command::new(&o.kimilti);
@@ -276,7 +388,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             c.args(["--sculta", s]);
         }
         run("crowd (kımıltı + Sculta-TR)", c)?;
-        files.push(("walker.glb", walker));
+        let glb = fs::read(&walker).map_err(|e| format!("{}: {e}", walker.display()))?;
+        files.push((
+            "walker.rra.gz",
+            gzip(&rr_format::encode_model(&model_from_glb(&glb)?)),
+        ));
     }
 
     // 3. The player, and game.js with the settings and the models.
@@ -294,9 +410,8 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         json_str(&r.name),
         r.camera.view == View::Near
     );
-    for (name, path) in &files {
-        let data = fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
-        js += &format!("{}:\"{}\",\n", json_str(name), base64(&data));
+    for (name, data) in &files {
+        js += &format!("{}:\"{}\",\n", json_str(name), base64(data));
     }
     js += "};\n";
     fs::write(o.out.join("game.js"), js).map_err(|e| e.to_string())?;
@@ -434,6 +549,43 @@ mod tests {
     fn unknown_keys_are_refused() {
         let e = toml::from_str::<Recipe>("name='x'\n[map]\nosm='a'\nseasn='winter'").unwrap_err();
         assert!(e.to_string().contains("seasn"));
+    }
+
+    #[test]
+    fn test_map_shrinks_and_reads_back() {
+        let glb = fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/test/map.glb"
+        ))
+        .unwrap();
+        let m = map_from_glb(&glb).unwrap();
+        assert_eq!(m.indices.len(), 110_568);
+        let packed = gzip(&rr_format::encode(&m));
+        assert!(packed.len() * 10 < glb.len(), "{} bytes", packed.len());
+        assert_eq!(
+            rr_format::decode(&rr_format::encode(&m)).unwrap().indices,
+            m.indices
+        );
+    }
+
+    #[test]
+    fn test_walker_converts_with_its_animation() {
+        let glb = fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/test/walker.glb"
+        ))
+        .unwrap();
+        let m = model_from_glb(&glb).unwrap();
+        assert_eq!(m.nodes.len(), 12);
+        assert_eq!(
+            m.parts.iter().map(|p| p.vertices.len()).sum::<usize>(),
+            3204
+        );
+        assert!(!m.channels.is_empty());
+        assert_eq!(
+            rr_format::decode_model(&rr_format::encode_model(&m)).unwrap(),
+            m
+        );
     }
 
     #[test]

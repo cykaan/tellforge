@@ -59,10 +59,16 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     v.textContent = c.near ? 'Uzak görünüm' : 'Yakın görünüm';
     v.onclick = () => set(c.walkers, !c.near); $('btns').append(v);
     // The player fetches its models by name; hand them over from game.js.
-    const files = Object.fromEntries(Object.entries(g.files).map(([k, v]) => [k, bytes(v)]));
+    // Files ending in .gz are unpacked here by the browser itself.
+    const unzip = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    const files = {};
+    return Promise.all(Object.entries(g.files).map(async ([k, v]) => {
+      files[k.replace(/\.gz$/, '')] = k.endsWith('.gz') ? await unzip(bytes(v)) : bytes(v);
+    })).then(() => {
     const realFetch = window.fetch.bind(window);
     window.fetch = (u, o) => { const k = String(u).split('/').pop(); return files[k] ? Promise.resolve(new Response(files[k])) : realFetch(u, o); };
     return import('./rr.js');
+    });
   }).then(r => r.default()).catch(e => { $('msg').textContent = 'Hata: ' + e; });
 }
 </script>
