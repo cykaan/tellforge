@@ -7,6 +7,9 @@
 
 use glam::{Mat4, Quat, Vec3};
 
+mod hero;
+pub use hero::{Hero, Input, ground_speed};
+
 use rr_anim::Rig;
 
 /// A camera's view (for `Mat4::look_at_rh`): from far, the whole map seen from the south and above;
@@ -145,6 +148,15 @@ impl Walkers {
                     self.mats.extend(self.scratch.iter().map(|m| to_place * *m));
                 }
             }
+        }
+    }
+
+    /// Where every walker stands (x, z).
+    pub fn places(&self, out: &mut Vec<[f32; 2]>) {
+        out.clear();
+        match &self.mode {
+            Mode::Fixed(p) => out.extend(p.iter().map(|p| [p.x, p.z])),
+            Mode::OwnWay(o) => out.extend(o.crowd.walkers.iter().map(|w| w.pos)),
         }
     }
 

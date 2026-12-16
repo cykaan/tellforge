@@ -33,6 +33,9 @@ struct Config {
     near: bool,
     /// Where the camera stands and what it looks at, when the recipe asks to see the crowd.
     eye: Option<[Vec3; 2]>,
+    /// The player's character: walking speed (x, z), running speed, where it starts, then how far
+    /// each action carries it.
+    player: Vec<f32>,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
     /// Where walkers start (x, z), chosen by the factory on open ground; empty: a grid.
@@ -57,6 +60,10 @@ fn game_config() -> Config {
                 let v = js_sys::Array::from(&v);
                 let n = |i| v.get(i).as_f64().unwrap_or(0.0) as f32;
                 [Vec3::new(n(0), n(1), n(2)), Vec3::new(n(3), n(4), n(5))]
+            }),
+            player: get(&c, "player").map_or(Vec::new(), |v| {
+                let v = js_sys::Array::from(&v);
+                v.iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect()
             }),
             boxes: get(&c, "physics").map(|p| {
                 let num = |k: &str, d: f64| get(&p, k).and_then(|v| v.as_f64()).unwrap_or(d);
@@ -105,6 +112,7 @@ fn game_config() -> Config {
         spacing: 16.0,
         near: s.contains("near"),
         eye: None,
+        player: Vec::new(),
         boxes: None,
         spots: Vec::new(),
         speed: None,
@@ -159,6 +167,8 @@ struct App {
     map: (WebGlBuffer, i32),
     parts: Vec<Part>,
     walkers: rr_play::Walkers,
+    hero: Option<(rr_play::Hero, rr_nav::NavGrid, Vec<Part>)>,
+    others: Vec<[f32; 2]>,
     map_lo: Vec3,
     map_hi: Vec3,
     #[cfg(feature = "physics")]
@@ -259,7 +269,7 @@ impl App {
             .ok_or("WebGL2 is not available")?
             .dyn_into()?;
 
-        let (map_rrm, walker_rra) = (fetch("map.rrm").await?, fetch("walker.rra").await?);
+        let map_rrm = fetch("map.rrm").await?;
         let map = rr_format::decode(&map_rrm).map_err(|e| JsValue::from_str(&e))?;
         let normals = rr_format::normals(&map);
         let mut colors = vec![[0.8f32; 3]; map.positions.len()];
@@ -275,8 +285,14 @@ impl App {
         }
         let map_buf = upload(&gl, GL::ARRAY_BUFFER, &verts, GL::STATIC_DRAW)?;
 
-        let walker = rr_format::decode_model(&walker_rra).map_err(|e| JsValue::from_str(&e))?;
         let cfg = game_config();
+        // A game can have a player and nobody else.
+        let walker = if cfg.walkers > 0 {
+            let file = fetch("walker.rra").await?;
+            rr_format::decode_model(&file).map_err(|e| JsValue::from_str(&e))?
+        } else {
+            rr_format::Model::default()
+        };
         let n = cfg.walkers;
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
@@ -314,6 +330,18 @@ impl App {
             }
         };
         let n = walkers.count();
+        let hero = match cfg.player[..] {
+            [wx, wz, rx, rz, x, z, ref carry @ ..] => {
+                let err = |e: String| JsValue::from_str(&e);
+                let ground = rr_nav::decode(&fetch("ground.rrn").await?).map_err(err)?;
+                let m = rr_format::decode_model(&fetch("hero.rra").await?).map_err(err)?;
+                let speeds = [[wx, wz], [rx, rz]];
+                let sky = fetch("sky.bits").await?;
+                let h = rr_play::Hero::new(&m, speeds, carry, [x, z], &ground, sky).map_err(err)?;
+                Some((h, ground, m))
+            }
+            _ => None,
+        };
         // The map's extent, for the camera.
         let (mut map_lo, mut map_hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in &map.positions {
@@ -321,25 +349,33 @@ impl App {
             map_hi = map_hi.max(Vec3::from(*p));
         }
 
-        let mut parts = Vec::new();
-        for p in &walker.parts {
-            parts.push(Part {
-                node: p.node as usize,
-                count: p.vertices.len() as i32,
-                vbuf: upload(
-                    &gl,
-                    GL::ARRAY_BUFFER,
-                    p.vertices.as_flattened(),
-                    GL::STATIC_DRAW,
-                )?,
-                inst: upload(
-                    &gl,
-                    GL::ARRAY_BUFFER,
-                    &vec![0.0; n.max(1) * 16],
-                    GL::DYNAMIC_DRAW,
-                )?,
-            });
-        }
+        // One buffer per mesh, with room for the matrices of `n` copies.
+        let parts_of = |model: &rr_format::Model, n: usize| -> Result<Vec<Part>, JsValue> {
+            let part = |p: &rr_format::Part| {
+                Ok(Part {
+                    node: p.node as usize,
+                    count: p.vertices.len() as i32,
+                    vbuf: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        p.vertices.as_flattened(),
+                        GL::STATIC_DRAW,
+                    )?,
+                    inst: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        &vec![0.0; n.max(1) * 16],
+                        GL::DYNAMIC_DRAW,
+                    )?,
+                })
+            };
+            model.parts.iter().map(part).collect()
+        };
+        let parts = parts_of(&walker, n)?;
+        let hero = match hero {
+            Some((h, ground, m)) => Some((h, ground, parts_of(&m, 1)?)),
+            None => None,
+        };
 
         #[cfg(feature = "physics")]
         let boxes = match cfg.boxes {
@@ -414,6 +450,8 @@ impl App {
             map: (map_buf, (verts.len() / 9) as i32),
             parts,
             walkers,
+            hero,
+            others: Vec::new(),
             map_lo,
             map_hi,
             #[cfg(feature = "physics")]
@@ -436,11 +474,16 @@ impl App {
         self.last = now_ms;
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        if let Some((hero, ground, _)) = &mut self.hero {
+            self.walkers.places(&mut self.others);
+            hero.update(dt, &rr_play::Input::read(), ground, &self.others);
+        }
         let aspect = self.width as f32 / self.height as f32;
         #[allow(deprecated)]
         let vp = Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * {
-            let (eye, at) = match self.eye {
-                Some([eye, at]) if !self.near => (eye, at),
+            let (eye, at) = match (self.eye, &self.hero) {
+                (_, Some((hero, ..))) => hero.camera(),
+                (Some([eye, at]), _) if !self.near => (eye, at),
                 _ => rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
             };
             Mat4::look_at_rh(eye, at, Vec3::Y)
@@ -462,6 +505,19 @@ impl App {
             );
             bind(gl, &part.vbuf, Some(&part.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
+        }
+        if let Some((hero, _, parts)) = &self.hero {
+            for part in parts {
+                let m = hero.node(part.node).to_cols_array();
+                gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
+                gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                    GL::ARRAY_BUFFER,
+                    0,
+                    &js_sys::Float32Array::from(&m[..]),
+                );
+                bind(gl, &part.vbuf, Some(&part.inst));
+                gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
+            }
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {

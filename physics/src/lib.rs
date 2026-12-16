@@ -85,6 +85,28 @@ impl Obstacles {
         !self.mesh.intersects_local_ray(&ray, 1.0)
     }
 
+    /// Where someone can stand at (x, z), and whether nothing at all is above them there: the
+    /// lowest surface (with the kerbs and roads laid on it) that has `room` metres free over it,
+    /// so also under a tree. Inside buildings there is such a floor too.
+    pub fn floor(&self, x: f32, z: f32, room: f32) -> Option<(f32, bool)> {
+        use rapier3d::parry::query::{Ray, RayCast};
+        let bottom = self.mesh.local_aabb().mins.y - 10.0;
+        let next = |y: f32| {
+            let up = Ray::new(Vector::new(x, y, z), Vector::new(0.0, 1.0, 0.0));
+            self.mesh.cast_local_ray(&up, f32::MAX, true).map(|t| y + t)
+        };
+        let mut floor = next(bottom)?;
+        // Surfaces laid close over each other count as one; a little above, to leave the last.
+        for _ in 0..32 {
+            match next(floor + 0.005) {
+                Some(y) if y - floor < 0.6 => floor = y.max(floor + 0.005),
+                Some(y) => return (y - floor >= room).then_some((floor, false)),
+                None => return Some((floor, true)),
+            }
+        }
+        None
+    }
+
     /// Height of the first thing straight down from high above (x, z): the ground, or a roof,
     /// a tree top or anything else in the way. `None` off the map.
     pub fn first_below(&self, x: f32, z: f32) -> Option<f32> {
@@ -330,6 +352,11 @@ mod tests {
         assert_eq!(o.first_below(30.0, 30.0), Some(0.0));
         assert_eq!(o.first_below(0.0, 0.0), Some(10.0));
         assert_eq!(o.first_below(80.0, 0.0), None);
+        assert_eq!(o.floor(30.0, 30.0, 1.9), Some((0.0, true)));
+        assert_eq!(o.floor(80.0, 0.0, 1.9), None);
+        // The block stands on the floor: in it there is room, under its roof.
+        assert!(matches!(o.floor(0.0, 0.0, 1.9), Some((y, false)) if y < 0.1));
+        assert_eq!(o.floor(0.0, 0.0, 11.0), None);
     }
 
     #[test]

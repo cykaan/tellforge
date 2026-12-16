@@ -30,8 +30,27 @@ struct Recipe {
     crowd: Vec<Crowd>,
     #[serde(default)]
     camera: Camera,
+    /// Someone to play as.
+    player: Option<Player>,
     /// Only games with this part get the player built with physics.
     physics: Option<Physics>,
+}
+
+/// The character whoever plays the game moves about.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Player {
+    model: PathBuf,
+    /// Its clips for standing, walking and running.
+    #[serde(default = "stand")]
+    stand: String,
+    #[serde(default = "walk")]
+    walk: String,
+    #[serde(default = "run_clip")]
+    run: String,
+    /// Clips for the keys 1, 2, 3...: "savur", or "takla 2" to go 2 metres ahead meanwhile.
+    #[serde(default)]
+    actions: Vec<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -104,6 +123,15 @@ fn one() -> usize {
 fn sixteen() -> f32 {
     16.0
 }
+fn stand() -> String {
+    "bekle".into()
+}
+fn walk() -> String {
+    "yürü".into()
+}
+fn run_clip() -> String {
+    "koş".into()
+}
 fn yes() -> bool {
     true
 }
@@ -115,6 +143,19 @@ fn box_size() -> f32 {
 }
 fn spread() -> f32 {
     60.0
+}
+
+fn is_kimilti(dir: &Path, who: &str, model: &Path) -> Result<(), String> {
+    let file = dir.join(model);
+    if !file.is_file() {
+        return Err(format!("{who}: model {} not found", file.display()));
+    }
+    if model.extension().and_then(|e| e.to_str()) != Some("kimilti") {
+        return Err(format!(
+            "{who}: model must be a .kimilti file (shape and motion together)"
+        ));
+    }
+    Ok(())
 }
 
 /// Reads a recipe and checks what the current player can do with it.
@@ -152,15 +193,7 @@ fn load(path: &Path) -> Result<Recipe, String> {
         return Err("crowd: the player can show one kind of crowd for now".into());
     }
     for c in &r.crowd {
-        if !dir.join(&c.model).is_file() {
-            return Err(format!(
-                "crowd: model {} not found",
-                dir.join(&c.model).display()
-            ));
-        }
-        if c.model.extension().and_then(|e| e.to_str()) != Some("kimilti") {
-            return Err("crowd: model must be a .kimilti file (shape and motion together)".into());
-        }
+        is_kimilti(dir, "crowd", &c.model)?;
         if !(1..=10_000).contains(&c.count) {
             return Err("crowd: count must be between 1 and 10000".into());
         }
@@ -174,6 +207,12 @@ fn load(path: &Path) -> Result<Recipe, String> {
             return Err(format!(
                 "crowd: play has an empty clip name ({p:?}); write for example play = [\"koş 4\", \"vur\"]"
             ));
+        }
+    }
+    if let Some(p) = &r.player {
+        is_kimilti(dir, "player", &p.model)?;
+        if p.actions.len() > 9 {
+            return Err("player: up to 9 actions, one for each number key".into());
         }
     }
     if r.camera.view == View::Crowd && r.crowd.is_empty() {
@@ -231,6 +270,19 @@ fn summary(r: &Recipe) -> String {
             s += &format!("  does: {}, {end}\n", c.play.join(", "));
         }
     }
+    if let Some(p) = &r.player {
+        s += &format!(
+            "Player: {} (stands: {}, walks: {}, runs: {}",
+            p.model.display(),
+            p.stand,
+            p.walk,
+            p.run
+        );
+        for (i, a) in p.actions.iter().enumerate() {
+            s += &format!(", {}: {a}", i + 1);
+        }
+        s += ")\n";
+    }
     if let Some(p) = &r.physics {
         s += &format!(
             "Physics: {} boxes of {} m dropped within {} m of the centre (Rapier)\n",
@@ -240,6 +292,7 @@ fn summary(r: &Recipe) -> String {
     s += &format!(
         "Camera: {}\n",
         match r.camera.view {
+            _ if r.player.is_some() => "behind the player",
             View::Near => "near (street level)",
             View::Crowd => "crowd (in front of the crowd)",
             View::Far => "far (whole map)",
@@ -435,27 +488,63 @@ fn still(c: &mut rr_format::Channel, rest: &rr_format::Node) -> bool {
     false
 }
 
+/// The clip a recipe names, and the number after its name if there is one: "takla 2".
+fn find_clip(m: &rr_format::Model, what: &str) -> Result<(usize, Option<f32>), String> {
+    let what = what.trim();
+    let find = |n: &str| m.clips.iter().position(|c| c.name == n);
+    // A clip's own name may end in a number too, so the whole is tried first.
+    if let Some(i) = find(what) {
+        return Ok((i, None));
+    }
+    let (name, number) = match what.rsplit_once(char::is_whitespace) {
+        Some((name, s)) if s.parse::<f32>().is_ok() => (name.trim_end(), s.parse().ok()),
+        _ => (what, None),
+    };
+    find(name).map(|i| (i, number)).ok_or_else(|| {
+        let names: Vec<&str> = m.clips.iter().map(|c| c.name.as_str()).collect();
+        format!(
+            "the model has no clip {name:?}; it has: {}",
+            names.join(", ")
+        )
+    })
+}
+
+/// Puts the player's clips in the order its code expects (standing, walking, running, actions);
+/// returns how fast the walk and the run go and how far each action carries it.
+fn cast(m: &mut rr_format::Model, p: &Player) -> Result<([[f32; 2]; 2], Vec<f32>), String> {
+    let mut clips = Vec::new();
+    for name in [&p.stand, &p.walk, &p.run] {
+        let mut c = m.clips[find_clip(m, name).map_err(|e| format!("player: {e}"))?.0].clone();
+        c.looped = true;
+        clips.push(c);
+    }
+    let mut carry = Vec::new();
+    for a in &p.actions {
+        let (clip, far) = find_clip(m, a).map_err(|e| format!("player: {e}"))?;
+        let far = far.unwrap_or(0.0);
+        if !(0.0..=20.0).contains(&far) {
+            return Err(format!("player: {a:?} should go between 0 and 20 metres"));
+        }
+        clips.push(m.clips[clip].clone());
+        carry.push(far);
+    }
+    (m.clips, m.show) = (clips, rr_format::Show::default());
+    let speeds = [1, 2].map(|c| rr_play::ground_speed(m, c));
+    for (name, v) in [(&p.walk, speeds[0]), (&p.run, speeds[1])] {
+        if !(0.2..=20.0).contains(&v[0].hypot(v[1])) {
+            return Err(format!(
+                "player: clip {name:?} should walk on the spot (in kımıltı: yürü or koş with no distance)"
+            ));
+        }
+    }
+    Ok((speeds, carry))
+}
+
 /// Gives the model its show from the recipe and drops the clips it does not use.
 fn direct(m: &mut rr_format::Model, cr: &Crowd) -> Result<(), String> {
     let mut steps: Vec<(usize, f32)> = Vec::new();
     for p in &cr.play {
-        let p = p.trim();
-        let find = |n: &str| m.clips.iter().position(|c| c.name == n);
-        // A clip's own name may end in a number too, so the whole is tried first.
-        let (name, seconds) = match (find(p), p.rsplit_once(char::is_whitespace)) {
-            (None, Some((name, s))) if s.parse::<f32>().is_ok() => {
-                (name.trim_end(), s.parse::<f32>().ok())
-            }
-            _ => (p, None),
-        };
-        let Some(clip) = find(name) else {
-            let names: Vec<&str> = m.clips.iter().map(|c| c.name.as_str()).collect();
-            return Err(format!(
-                "crowd: {} has no clip {name:?}; it has: {}",
-                cr.model.display(),
-                names.join(", ")
-            ));
-        };
+        let (clip, seconds) = find_clip(m, p).map_err(|e| format!("crowd: {e}"))?;
         let seconds = seconds.unwrap_or(m.clips[clip].seconds);
         if !(0.05..=3600.0).contains(&seconds) {
             return Err(format!(
@@ -550,20 +639,22 @@ fn walk_speed(m: &rr_format::Model) -> f32 {
 const CELL: f32 = 1.0;
 const STEP: f32 = 0.4;
 
-/// The ground walkers can use: for each 1 m cell the first thing straight below (ground, road,
-/// roof or tree top), kept only where all eight neighbours are within a step of it (so a metre
-/// clear of walls, kerbs too high and edges) and only in the largest connected piece (roofs,
-/// closed yards and tree tops drop out). Works on hills: nothing assumes the ground is flat.
-fn ground_grid(map: &rr_format::MapMesh) -> Result<rr_nav::NavGrid, String> {
+/// The ground walkers can use: for each 1 m cell the floor with room to stand on it (also under a
+/// tree), kept only where all eight neighbours are within a step of it with no wall, trunk or
+/// anything else between (so a metre clear of those, kerbs too high and edges) and only in the
+/// largest connected piece (insides of buildings and closed yards drop out). Works on hills:
+/// nothing assumes the ground is flat. Also says which cells have open sky, one bit each.
+fn ground_grid(map: &rr_format::MapMesh) -> Result<(rr_nav::NavGrid, Vec<u8>), String> {
     if map.positions.is_empty() {
-        return Ok(rr_nav::NavGrid {
+        let nothing = rr_nav::NavGrid {
             origin: [0.0; 2],
             cell: CELL,
             w: 0,
             h: 0,
             max_step: STEP,
             heights: Vec::new(),
-        });
+        };
+        return Ok((nothing, Vec::new()));
     }
     let obstacles = rr_physics::Obstacles::new(map)?;
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -576,15 +667,34 @@ fn ground_grid(map: &rr_format::MapMesh) -> Result<rr_nav::NavGrid, String> {
         ((hi[1] - lo[1]) / CELL) as usize + 1,
     );
     let origin = [lo[0] + CELL / 2.0, lo[1] + CELL / 2.0];
+    let mut over = vec![true; w * h];
+    let at = |i: usize| {
+        [
+            origin[0] + (i % w) as f32 * CELL,
+            origin[1] + (i / w) as f32 * CELL,
+        ]
+    };
     let first: Vec<f32> = (0..w * h)
         .map(|i| {
-            let (x, z) = (
-                origin[0] + (i % w) as f32 * CELL,
-                origin[1] + (i / w) as f32 * CELL,
-            );
-            obstacles.first_below(x, z).unwrap_or(f32::NAN)
+            let [x, z] = at(i);
+            match obstacles.floor(x, z, 1.9) {
+                Some((y, open)) => {
+                    over[i] = !open;
+                    y
+                }
+                None => f32::NAN,
+            }
         })
         .collect();
+    // A camera needs a metre of open sky around it too, not to brush through leaves.
+    let mut sky = vec![0u8; (w * h).div_ceil(8)];
+    for i in 0..w * h {
+        let (x, z) = (i % w, i / w);
+        let near = (z.max(1) - 1..=(z + 1).min(h - 1))
+            .flat_map(|b| (x.max(1) - 1..=(x + 1).min(w - 1)).map(move |a| b * w + a));
+        let open = near.into_iter().all(|j| !over[j]);
+        sky[i / 8] |= u8::from(open) << (i % 8);
+    }
     // A metre clear of every edge: all eight neighbours there and within a step.
     let mut heights: Vec<f32> = (0..w * h)
         .map(|i| {
@@ -594,8 +704,14 @@ fn ground_grid(map: &rr_format::MapMesh) -> Result<rr_nav::NavGrid, String> {
                 (-1..=1).all(|dx| {
                     let (a, b) = (x + dx, z + dz);
                     a >= 0 && b >= 0 && (a as usize) < w && (b as usize) < h && {
-                        let n = first[b as usize * w + a as usize];
-                        !n.is_nan() && (n - here).abs() <= STEP
+                        let j = b as usize * w + a as usize;
+                        let n = first[j];
+                        // Nothing between the two at knee and chest height.
+                        let (p, q) = (at(i), at(j));
+                        let free = |up| {
+                            j == i || obstacles.sees([p[0], here + up, p[1]], [q[0], n + up, q[1]])
+                        };
+                        !n.is_nan() && (n - here).abs() <= STEP && free(0.5) && free(1.3)
                     }
                 })
             });
@@ -640,14 +756,15 @@ fn ground_grid(map: &rr_format::MapMesh) -> Result<rr_nav::NavGrid, String> {
             *hgt = f32::NAN;
         }
     }
-    Ok(rr_nav::NavGrid {
+    let grid = rr_nav::NavGrid {
         origin,
         cell: CELL,
         w,
         h,
         max_step: STEP,
         heights,
-    })
+    };
+    Ok((grid, sky))
 }
 
 /// Starting places, `spacing` apart, nearest the map's centre first, on ground walkers can use.
@@ -741,41 +858,79 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let mut speed = 0.0f32;
     let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map)))];
 
-    // 2. The crowd.
-    if let Some(cr) = r.crowd.first() {
-        let walker = work.join("walker.glb");
+    // 2. The ground people can walk on; they find their own ways over it in the game.
+    let ground = if r.crowd.is_empty() && r.player.is_none() {
+        None
+    } else {
+        let t = std::time::Instant::now();
+        let (ground, sky) = ground_grid(&map)?;
+        let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
+        eprintln!(
+            "  ground: {walkable} of {} m² walkable, found in {:.1} s",
+            ground.w * ground.h,
+            t.elapsed().as_secs_f32()
+        );
+        files.push(("ground.rrn.gz", gzip(&rr_nav::encode(&ground))));
+        if r.player.is_some() {
+            // Where its camera can be.
+            files.push(("sky.bits.gz", gzip(&sky)));
+        }
+        Some(ground)
+    };
+    let model = |who: &str, file: &Path| -> Result<rr_format::Model, String> {
+        let glb = work.join("model.glb");
         let mut c = Command::new(&o.kimilti);
-        c.arg("build")
-            .arg(dir.join(&cr.model))
-            .arg("-o")
-            .arg(&walker)
-            .arg("--quiet");
+        c.arg("build").arg(dir.join(file)).arg("-o").arg(&glb);
+        c.arg("--quiet");
         if let Some(s) = &o.sculta {
             c.args(["--sculta", s]);
         }
-        run("crowd (kımıltı + Sculta-TR)", c)?;
-        let glb = fs::read(&walker).map_err(|e| format!("{}: {e}", walker.display()))?;
-        let mut model = model_from_glb(&glb)?;
+        run(&format!("{who} (kımıltı + Sculta-TR)"), c)?;
+        model_from_glb(&fs::read(&glb).map_err(|e| format!("{}: {e}", glb.display()))?)
+    };
+
+    // 3. The player, at the open place nearest the middle of the map.
+    let mut hero = String::new();
+    if let (Some(p), Some(ground)) = (&r.player, &ground) {
+        let mut m = model("player", &p.model)?;
+        let ([w, n], carry) = cast(&mut m, p)?;
+        files.push(("hero.rra.gz", gzip(&rr_format::encode_model(&m))));
+        let Some([x, z]) = start_places(ground, 1.0, 1).first().copied() else {
+            return Err("player: this map has no open ground to stand on".into());
+        };
+        eprintln!(
+            "  player walks {:.2} m/s, runs {:.2} m/s",
+            w[0].hypot(w[1]),
+            n[0].hypot(n[1])
+        );
+        let numbers: Vec<String> = [w[0], w[1], n[0], n[1], x, z]
+            .iter()
+            .chain(&carry)
+            .map(|v| format!("{v:.3}"))
+            .collect();
+        let names: Vec<String> = m.clips[3..].iter().map(|c| json_str(&c.name)).collect();
+        hero = format!(
+            ",\"player\":[{}],\"actions\":[{}]",
+            numbers.join(","),
+            names.join(",")
+        );
+    }
+
+    // 4. The crowd.
+    if let (Some(cr), Some(ground)) = (r.crowd.first(), &ground) {
+        let mut model = model("crowd", &cr.model)?;
         direct(&mut model, cr)?;
         files.push(("walker.rra.gz", gzip(&rr_format::encode_model(&model))));
-
-        // The ground they can walk on; they find their own ways over it in the game.
-        let t = std::time::Instant::now();
-        let ground = ground_grid(&map)?;
-        let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
-        files.push(("ground.rrn.gz", gzip(&rr_nav::encode(&ground))));
         // Without moves of their own they walk about; with them they stay and play those.
         if cr.play.is_empty() {
             speed = walk_speed(&model);
         }
         // Room for more than asked, for the page's robot-count buttons.
-        spots = start_places(&ground, cr.spacing, cr.count.max(1000));
+        spots = start_places(ground, cr.spacing, cr.count.max(1000));
         let placed = spots.len().min(cr.count);
-        eprintln!(
-            "  ground: {walkable} of {} m² walkable, found in {:.1} s; walking speed {speed:.2} m/s",
-            ground.w * ground.h,
-            t.elapsed().as_secs_f32()
-        );
+        if speed > 0.0 {
+            eprintln!("  crowd walks {speed:.2} m/s");
+        }
         if r.camera.view == View::Crowd {
             let at: Vec<_> = spots[..placed]
                 .iter()
@@ -791,7 +946,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         }
     }
 
-    // 3. The player, and game.js with the settings and the models.
+    // 5. The player program, and game.js with the settings and the models.
     // Only a game that asks for physics gets the (much larger) player built with it.
     let player = match &r.physics {
         Some(_) => {
@@ -838,7 +993,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}{walk}{eye}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -1082,7 +1237,7 @@ mod tests {
         let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
         direct(&mut model, &crowd("")).unwrap();
         let t = std::time::Instant::now();
-        let g = ground_grid(&map).unwrap();
+        let (g, sky) = ground_grid(&map).unwrap();
         let walkable = g.heights.iter().filter(|h| !h.is_nan()).count();
         eprintln!(
             "{} x {} cells, {walkable} walkable, in {:?}",
@@ -1095,12 +1250,28 @@ mod tests {
             g.heights.iter().all(|h| h.is_nan() || h.abs() < 1.0),
             "nothing walkable up high (roofs)"
         );
-        let o = rr_physics::Obstacles::new(&map).unwrap();
-        let roof = (0..g.w * g.h).find(|&i| {
-            let c = g.centre(i);
-            o.first_below(c[0], c[1]).is_some_and(|y| y > 5.0)
-        });
-        assert!(roof.is_some_and(|i| !g.walkable(i)));
+        // Under the trees too, but never inside a building: whoever is under cover can get out
+        // from under it within a few steps.
+        let open = |i: usize| sky[i / 8] >> (i % 8) & 1 == 1;
+        let covered: Vec<usize> = (0..g.w * g.h)
+            .filter(|&i| g.walkable(i) && !open(i))
+            .collect();
+        eprintln!("{} cells under or beside trees", covered.len());
+        assert!(covered.len() > 300);
+        for &i in &covered {
+            let way_out = (1..=8usize).any(|d| {
+                [
+                    i.checked_sub(d),
+                    Some(i + d),
+                    i.checked_sub(d * g.w),
+                    Some(i + d * g.w),
+                ]
+                .into_iter()
+                .flatten()
+                .any(|j| g.walkable(j) && open(j))
+            });
+            assert!(way_out, "cell {i} looks like the inside of a building");
+        }
         let starts = start_places(&g, 16.0, 1000);
         assert!(starts.len() >= 400, "{} starts", starts.len());
         let packed = gzip(&rr_nav::encode(&g));
@@ -1117,7 +1288,7 @@ mod tests {
         let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
         let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
         direct(&mut model, &crowd("")).unwrap();
-        let g = ground_grid(&map).unwrap();
+        let (g, _) = ground_grid(&map).unwrap();
         let starts = start_places(&g, 16.0, 400);
         let mut ws = rr_play::Walkers::own_way(&model, g, &starts, walk_speed(&model));
         let t = std::time::Instant::now();
@@ -1180,6 +1351,26 @@ mod tests {
             let e = direct(&mut actor(), &crowd(play)).unwrap_err();
             assert!(e.contains(want), "{play}: {e}");
         }
+    }
+
+    #[test]
+    fn player_gets_its_clips_in_order() {
+        let player = |more: &str| -> Player {
+            toml::from_str(&format!("model='a.kimilti'\n{more}")).unwrap()
+        };
+        let e = cast(&mut actor(), &player("")).unwrap_err();
+        assert!(e.contains("no clip \"yürü\"; it has: bekle, vur"), "{e}");
+        // These clips do not move at all.
+        let e = cast(&mut actor(), &player("walk='bekle'\nrun='koş 2'")).unwrap_err();
+        assert!(e.contains("on the spot"), "{e}");
+        let e = cast(
+            &mut actor(),
+            &player("walk='bekle'\nrun='koş 2'\nactions=['vur 50']"),
+        )
+        .unwrap_err();
+        assert!(e.contains("20 metres"), "{e}");
+        assert_eq!(find_clip(&actor(), "vur 1.5"), Ok((1, Some(1.5))));
+        assert_eq!(find_clip(&actor(), "koş 2"), Ok((2, None)));
     }
 
     #[test]

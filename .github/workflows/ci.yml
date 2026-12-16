@@ -63,7 +63,7 @@ jobs:
       - name: Build both example games
         run: |
           export PATH="$PWD/tools/fl0wers/target/release:$PWD/tools/kimilti/target/release:$PWD/tools/sculta-tr/target/release:$PATH"
-          for g in mahalle kis-harabe tepe nobetciler; do
+          for g in mahalle kis-harabe tepe nobetciler kahraman; do
             target/release/rr build games/$g/recipe.toml -o out/$g
             for f in index.html rr.js rr_bg.wasm game.js; do test -s out/$g/$f; done
             grep -q '"walker.rra.gz"' out/$g/game.js
