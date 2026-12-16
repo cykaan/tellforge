@@ -1,0 +1,16 @@
+govde = box(0.32, 0.5, 0.7) | mat("turuncu", color=(0.95, 0.5, 0.1)) | move(-3, 0, 1.2)
+kafa = sphere(0.2) | mat("gri", color=(0.6, 0.62, 0.66)) | move(-3, 0, 1.78)
+sol_uyluk = box(0.18, 0.18, 0.45) | mat("koyu", color=(0.2, 0.22, 0.26)) | move(-3, 0.14, 0.625)
+sag_uyluk = box(0.18, 0.18, 0.45) | mat("koyu", color=(0.2, 0.22, 0.26)) | move(-3, -0.14, 0.625)
+sol_baldir = box(0.16, 0.16, 0.4) | mat("gri", color=(0.6, 0.62, 0.66)) | move(-3, 0.14, 0.2)
+sag_baldir = box(0.16, 0.16, 0.4) | mat("gri", color=(0.6, 0.62, 0.66)) | move(-3, -0.14, 0.2)
+sol_kol = box(0.13, 0.13, 0.35) | mat("turuncu", color=(0.95, 0.5, 0.1)) | move(-3, 0.33, 1.375)
+sag_kol = box(0.13, 0.13, 0.35) | mat("turuncu", color=(0.95, 0.5, 0.1)) | move(-3, -0.33, 1.375)
+sol_on_kol = box(0.11, 0.11, 0.32) | mat("gri", color=(0.6, 0.62, 0.66)) | move(-3, 0.33, 1.04)
+sag_on_kol = box(0.11, 0.11, 0.32) | mat("gri", color=(0.6, 0.62, 0.66)) | move(-3, -0.33, 1.04)
+
+--- hareket ---
+
+bağla kafa -> govde
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, kollar=sol_kol sag_kol, dirsekler=sol_on_kol sag_on_kol

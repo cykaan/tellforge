@@ -1,0 +1,14 @@
+[package]
+name = "rr-bevy"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[dependencies]
+bevy = { version = "0.20.1", default-features = false, features = [
+  "std", "async_executor", "bevy_asset", "bevy_log", "bevy_window", "bevy_winit",
+  "bevy_render", "bevy_core_pipeline", "bevy_pbr", "bevy_light", "bevy_camera", "bevy_mesh",
+  "bevy_image", "bevy_shader", "bevy_material", "bevy_color", "bevy_gltf", "gltf_animation",
+  "bevy_animation", "scene", "reflect_auto_register", "webgl2", "web",
+] }
+web-sys = { version = "0.3", features = ["Window", "Location"] }

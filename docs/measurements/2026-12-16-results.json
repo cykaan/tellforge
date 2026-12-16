@@ -1,0 +1,32 @@
+{
+ "thin n=1": {
+  "ready_s": 0.3,
+  "fps": 20.6,
+  "shot": "/tmp/rr-thin-n1.png"
+ },
+ "thin n=100": {
+  "ready_s": 0.29,
+  "fps": 16.2,
+  "shot": "/tmp/rr-thin-n100.png"
+ },
+ "thin n=400": {
+  "ready_s": 0.28,
+  "fps": 12.3,
+  "shot": "/tmp/rr-thin-n400.png"
+ },
+ "bevy n=1": {
+  "ready_s": 2.05,
+  "fps": 4.0,
+  "shot": "/tmp/rr-bevy-n1.png"
+ },
+ "bevy n=100": {
+  "ready_s": 2.21,
+  "fps": 4.0,
+  "shot": "/tmp/rr-bevy-n100.png"
+ },
+ "bevy n=400": {
+  "ready_s": 2.39,
+  "fps": 4.0,
+  "shot": "/tmp/rr-bevy-n400.png"
+ }
+}
