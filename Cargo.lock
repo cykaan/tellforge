@@ -4570,13 +4570,19 @@ dependencies = [
  "glam 0.33.12",
  "gltf",
  "rr-format",
+ "rr-nav",
  "rr-physics",
+ "rr-play",
  "serde",
  "toml",
 ]
 
 [[package]]
 name = "rr-format"
+version = "0.0.1"
+
+[[package]]
+name = "rr-nav"
 version = "0.0.1"
 
 [[package]]
@@ -4588,6 +4594,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rr-play"
+version = "0.0.1"
+dependencies = [
+ "glam 0.33.12",
+ "rr-format",
+ "rr-nav",
+]
+
+[[package]]
 name = "rr-thin"
 version = "0.0.1"
 dependencies = [
@@ -4595,7 +4610,9 @@ dependencies = [
  "glam 0.33.12",
  "js-sys",
  "rr-format",
+ "rr-nav",
  "rr-physics",
+ "rr-play",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -4609,7 +4626,9 @@ dependencies = [
  "glam 0.33.12",
  "js-sys",
  "rr-format",
+ "rr-nav",
  "rr-physics",
+ "rr-play",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

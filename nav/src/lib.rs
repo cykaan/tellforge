@@ -1,0 +1,740 @@
+//! Rustreal walking.
+//!
+//! - [`NavGrid`]: the ground as a grid of 1 m cells (by default): the height to stand at in each
+//!   cell, or nothing where no one can walk (inside or on top of buildings, under trees, too
+//!   steep). The factory makes it from the map; the player gets it as a small `.rrn` file.
+//! - [`Finder`]: the shortest way between two cells (A*), straightened where the way is clear.
+//! - [`Crowd`]: walkers that keep choosing somewhere new to go and walk there, following the
+//!   ground's height and keeping a little apart.
+//!
+//! No dependencies, plain arrays, so both players and the factory can use it.
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+/// The ground, cell by cell. Cell `(i, k)` has its centre at
+/// `origin + (i, k) * cell` (x, z); `heights[k * w + i]` is NaN where no one can walk.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NavGrid {
+    pub origin: [f32; 2],
+    pub cell: f32,
+    pub w: usize,
+    pub h: usize,
+    /// Highest step between two neighbouring cells that a walker takes, metres.
+    pub max_step: f32,
+    pub heights: Vec<f32>,
+}
+
+impl NavGrid {
+    pub fn walkable(&self, i: usize) -> bool {
+        self.heights.get(i).is_some_and(|h| !h.is_nan())
+    }
+
+    /// The cell a point is in, if it is on the grid.
+    pub fn cell_of(&self, p: [f32; 2]) -> Option<usize> {
+        let i = ((p[0] - self.origin[0]) / self.cell).round();
+        let k = ((p[1] - self.origin[1]) / self.cell).round();
+        (i >= 0.0 && k >= 0.0 && (i as usize) < self.w && (k as usize) < self.h)
+            .then(|| k as usize * self.w + i as usize)
+    }
+
+    pub fn centre(&self, i: usize) -> [f32; 2] {
+        [
+            self.origin[0] + (i % self.w) as f32 * self.cell,
+            self.origin[1] + (i / self.w) as f32 * self.cell,
+        ]
+    }
+
+    /// Ground height at a point, blended from the walkable cells around it that are on the same
+    /// level as the cell the point is in (so a roof's edge does not lift the street beside it).
+    pub fn height_at(&self, p: [f32; 2]) -> Option<f32> {
+        let own = self
+            .cell_of(p)
+            .map(|i| self.heights[i])
+            .filter(|h| !h.is_nan());
+        let fx = (p[0] - self.origin[0]) / self.cell;
+        let fz = (p[1] - self.origin[1]) / self.cell;
+        let (i0, k0) = (fx.floor(), fz.floor());
+        let (tx, tz) = (fx - i0, fz - k0);
+        let (mut sum, mut weight) = (0.0f32, 0.0f32);
+        for (di, dk, wgt) in [
+            (0, 0, (1.0 - tx) * (1.0 - tz)),
+            (1, 0, tx * (1.0 - tz)),
+            (0, 1, (1.0 - tx) * tz),
+            (1, 1, tx * tz),
+        ] {
+            let (i, k) = (i0 as i64 + di, k0 as i64 + dk);
+            if i < 0 || k < 0 || i as usize >= self.w || k as usize >= self.h {
+                continue;
+            }
+            let h = self.heights[k as usize * self.w + i as usize];
+            let level = own.is_none_or(|o| (h - o).abs() <= self.max_step);
+            if !h.is_nan() && wgt > 0.0 && level {
+                sum += h * wgt;
+                weight += wgt;
+            }
+        }
+        if weight > 0.0 {
+            return Some(sum / weight);
+        }
+        self.cell_of(p)
+            .map(|i| self.heights[i])
+            .filter(|h| !h.is_nan())
+    }
+
+    /// The walkable neighbours of a cell a walker can step to (no cutting corners, no steps
+    /// higher than `max_step`), with the distance to each in cells.
+    fn neighbours(&self, i: usize, out: &mut Vec<(usize, f32)>) {
+        out.clear();
+        let (x, z) = ((i % self.w) as i64, (i / self.w) as i64);
+        let h = self.heights[i];
+        let ok = |x: i64, z: i64| -> Option<usize> {
+            if x < 0 || z < 0 || x as usize >= self.w || z as usize >= self.h {
+                return None;
+            }
+            let j = z as usize * self.w + x as usize;
+            let hj = self.heights[j];
+            (!hj.is_nan() && (hj - h).abs() <= self.max_step).then_some(j)
+        };
+        for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            if let Some(j) = ok(x + dx, z + dz) {
+                out.push((j, 1.0));
+            }
+        }
+        for (dx, dz) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
+            if let (Some(j), Some(_), Some(_)) = (ok(x + dx, z + dz), ok(x + dx, z), ok(x, z + dz))
+            {
+                out.push((j, std::f32::consts::SQRT_2));
+            }
+        }
+    }
+
+    /// True when a walker can go straight from `a` to `b`: every cell on the way is walkable and
+    /// no step between them is too high.
+    pub fn line_clear(&self, a: [f32; 2], b: [f32; 2]) -> bool {
+        let d = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        let n = (d / (self.cell * 0.25)).ceil().max(1.0) as usize;
+        let mut prev: Option<usize> = None;
+        for s in 0..=n {
+            let t = s as f32 / n as f32;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            // Half a walker's width either side, so straightened ways do not scrape walls.
+            let side = [
+                -(b[1] - a[1]) / d.max(1e-6) * 0.4,
+                (b[0] - a[0]) / d.max(1e-6) * 0.4,
+            ];
+            for q in [
+                p,
+                [p[0] + side[0], p[1] + side[1]],
+                [p[0] - side[0], p[1] - side[1]],
+            ] {
+                match self.cell_of(q) {
+                    Some(c) if self.walkable(c) => {}
+                    _ => return false,
+                }
+            }
+            let c = self.cell_of(p).unwrap();
+            if let Some(pc) = prev
+                && pc != c
+                && (self.heights[pc] - self.heights[c]).abs() > self.max_step
+            {
+                return false;
+            }
+            prev = Some(c);
+        }
+        true
+    }
+}
+
+const MAGIC: &[u8; 4] = b"RRN1";
+
+/// `.rrn` layout (little-endian): `RRN1`, f32 origin x, origin z, cell, max step, u32 w, h,
+/// f32 lowest height, height step; then one bit per cell (walkable), then per cell the height in
+/// steps above the lowest as an i16 difference from the cell before (row by row; a cell no one can
+/// walk repeats the one before). Ground changes slowly, so the differences are mostly 0 and ±1
+/// and the file shrinks a lot under gzip.
+pub fn encode(g: &NavGrid) -> Vec<u8> {
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    for h in g.heights.iter().filter(|h| !h.is_nan()) {
+        lo = lo.min(*h);
+        hi = hi.max(*h);
+    }
+    if lo > hi {
+        (lo, hi) = (0.0, 0.0);
+    }
+    let step = ((hi - lo) / 60_000.0).max(0.02);
+    let mut o = MAGIC.to_vec();
+    for f in [g.origin[0], g.origin[1], g.cell, g.max_step] {
+        o.extend_from_slice(&f.to_le_bytes());
+    }
+    o.extend_from_slice(&(g.w as u32).to_le_bytes());
+    o.extend_from_slice(&(g.h as u32).to_le_bytes());
+    o.extend_from_slice(&lo.to_le_bytes());
+    o.extend_from_slice(&step.to_le_bytes());
+    let mut bits = vec![0u8; g.heights.len().div_ceil(8)];
+    for (i, h) in g.heights.iter().enumerate() {
+        if !h.is_nan() {
+            bits[i / 8] |= 1 << (i % 8);
+        }
+    }
+    o.extend_from_slice(&bits);
+    let mut prev = 0i32;
+    for h in &g.heights {
+        let q = if h.is_nan() {
+            prev
+        } else {
+            ((h - lo) / step).round() as i32
+        };
+        o.extend_from_slice(&((q - prev) as i16).to_le_bytes());
+        prev = q;
+    }
+    o
+}
+
+pub fn decode(b: &[u8]) -> Result<NavGrid, String> {
+    let cut = || "ground file (.rrn) is cut short".to_string();
+    if b.get(..4) != Some(MAGIC) {
+        return Err("not a Rustreal ground file (.rrn)".into());
+    }
+    let f = |i: usize| -> Result<f32, String> {
+        Ok(f32::from_le_bytes(
+            b.get(i..i + 4).ok_or_else(cut)?.try_into().unwrap(),
+        ))
+    };
+    let u = |i: usize| -> Result<usize, String> {
+        Ok(u32::from_le_bytes(b.get(i..i + 4).ok_or_else(cut)?.try_into().unwrap()) as usize)
+    };
+    let (origin, cell, max_step) = ([f(4)?, f(8)?], f(12)?, f(16)?);
+    let (w, h) = (u(20)?, u(24)?);
+    let (lo, step) = (f(28)?, f(32)?);
+    let n = w
+        .checked_mul(h)
+        .filter(|n| *n <= 1 << 28)
+        .ok_or("ground file is too large")?;
+    if cell.is_nan() || cell <= 0.0 {
+        return Err("ground file has a bad cell size".into());
+    }
+    let bits = b.get(36..36 + n.div_ceil(8)).ok_or_else(cut)?;
+    let at = 36 + n.div_ceil(8);
+    let deltas = b.get(at..at + n * 2).ok_or_else(cut)?;
+    let mut heights = Vec::with_capacity(n);
+    let mut q = 0i32;
+    for (i, d) in deltas.as_chunks::<2>().0.iter().enumerate() {
+        q += i16::from_le_bytes(*d) as i32;
+        heights.push(if bits[i / 8] & (1 << (i % 8)) != 0 {
+            lo + q as f32 * step
+        } else {
+            f32::NAN
+        });
+    }
+    Ok(NavGrid {
+        origin,
+        cell,
+        w,
+        h,
+        max_step,
+        heights,
+    })
+}
+
+/// Finds ways across a grid (A*). Keeps its working memory between searches.
+#[derive(Default)]
+pub struct Finder {
+    cost: Vec<f32>,
+    from: Vec<u32>,
+    seen: Vec<u32>,
+    round: u32,
+    open: BinaryHeap<(Reverse<u32>, u32)>,
+    near: Vec<(usize, f32)>,
+}
+
+impl Finder {
+    /// The cells from `start` to `goal`, both included, or `None` when there is no way within
+    /// `limit` looked-at cells.
+    pub fn path(
+        &mut self,
+        g: &NavGrid,
+        start: usize,
+        goal: usize,
+        limit: usize,
+    ) -> Option<Vec<usize>> {
+        if !g.walkable(start) || !g.walkable(goal) {
+            return None;
+        }
+        let n = g.heights.len();
+        if self.cost.len() != n {
+            self.cost = vec![0.0; n];
+            self.from = vec![0; n];
+            self.seen = vec![0; n];
+            self.round = 0;
+        }
+        self.round = self.round.wrapping_add(1);
+        if self.round == 0 {
+            self.seen.fill(0);
+            self.round = 1;
+        }
+        let (gx, gz) = ((goal % g.w) as f32, (goal / g.w) as f32);
+        let guess = |i: usize| {
+            let (dx, dz) = (((i % g.w) as f32 - gx).abs(), ((i / g.w) as f32 - gz).abs());
+            dx.max(dz) + (std::f32::consts::SQRT_2 - 1.0) * dx.min(dz)
+        };
+        self.open.clear();
+        self.cost[start] = 0.0;
+        self.from[start] = start as u32;
+        self.seen[start] = self.round;
+        // Non-negative f32s sort the same as their bits.
+        self.open
+            .push((Reverse(guess(start).to_bits()), start as u32));
+        let mut looked = 0;
+        while let Some((_, i)) = self.open.pop() {
+            let i = i as usize;
+            if i == goal {
+                let mut way = vec![goal];
+                let mut c = goal;
+                while c != start {
+                    c = self.from[c] as usize;
+                    way.push(c);
+                }
+                way.reverse();
+                return Some(way);
+            }
+            looked += 1;
+            if looked > limit {
+                return None;
+            }
+            let mut near = std::mem::take(&mut self.near);
+            g.neighbours(i, &mut near);
+            for &(j, d) in &near {
+                let c = self.cost[i] + d;
+                if self.seen[j] != self.round || c < self.cost[j] {
+                    self.seen[j] = self.round;
+                    self.cost[j] = c;
+                    self.from[j] = i as u32;
+                    self.open
+                        .push((Reverse((c + guess(j)).to_bits()), j as u32));
+                }
+            }
+            self.near = near;
+        }
+        None
+    }
+}
+
+/// Turns a way of cells into a few straight legs: from each corner, goes as far as the way stays
+/// clear.
+pub fn straighten(g: &NavGrid, cells: &[usize]) -> Vec<[f32; 2]> {
+    let pts: Vec<[f32; 2]> = cells.iter().map(|&c| g.centre(c)).collect();
+    if pts.len() <= 2 {
+        return pts;
+    }
+    let mut out = vec![pts[0]];
+    let mut a = 0;
+    while a < pts.len() - 1 {
+        let mut b = a + 1;
+        // Furthest point still in straight sight (checked from far to near, in jumps).
+        let mut far = pts.len() - 1;
+        while far > b {
+            if g.line_clear(pts[a], pts[far]) {
+                b = far;
+                break;
+            }
+            far = b + (far - b) / 2;
+        }
+        while b + 1 < pts.len() && g.line_clear(pts[a], pts[b + 1]) {
+            b += 1;
+        }
+        out.push(pts[b]);
+        a = b;
+    }
+    out
+}
+
+/// One walker of a [`Crowd`].
+#[derive(Debug, Clone)]
+pub struct Walker {
+    /// Where it is (x, z) and the ground height there.
+    pub pos: [f32; 2],
+    pub y: f32,
+    /// Which way it faces: the angle from +z towards +x, radians.
+    pub yaw: f32,
+    /// Where in its step cycle it is, 0 to 1, so walkers do not all step together.
+    pub phase: f32,
+    way: Vec<[f32; 2]>,
+    next: usize,
+}
+
+pub struct Crowd {
+    pub walkers: Vec<Walker>,
+    /// Walking speed, metres per second (match the walk animation so feet do not slide).
+    pub speed: f32,
+    /// How far away a new place to go is picked, metres.
+    pub range: f32,
+    finder: Finder,
+    seed: u64,
+    turn: usize,
+}
+
+impl Crowd {
+    /// Walkers at the given places (each moved to the nearest cell it can stand on).
+    pub fn new(g: &NavGrid, starts: &[[f32; 2]], speed: f32, seed: u64) -> Crowd {
+        let mut c = Crowd {
+            walkers: Vec::new(),
+            speed,
+            range: 50.0,
+            finder: Finder::default(),
+            seed: seed | 1,
+            turn: 0,
+        };
+        for &s in starts {
+            let p = c.snap(g, s).unwrap_or(s);
+            let (phase, yaw) = (c.rand(), c.rand() * std::f32::consts::TAU);
+            c.walkers.push(Walker {
+                pos: p,
+                y: g.height_at(p).unwrap_or(0.0),
+                yaw,
+                phase,
+                way: Vec::new(),
+                next: 0,
+            });
+        }
+        c
+    }
+
+    fn rand(&mut self) -> f32 {
+        self.seed = self
+            .seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (self.seed >> 40) as f32 / (1u64 << 24) as f32
+    }
+
+    /// The nearest cell centre someone can stand on, looking up to 5 cells around.
+    fn snap(&self, g: &NavGrid, p: [f32; 2]) -> Option<[f32; 2]> {
+        let c = g.cell_of(p)?;
+        if g.walkable(c) {
+            return Some(p);
+        }
+        let (x, z) = ((c % g.w) as i64, (c / g.w) as i64);
+        let mut best: Option<(i64, usize)> = None;
+        for dz in -5..=5 {
+            for dx in -5..=5 {
+                let (i, k) = (x + dx, z + dz);
+                if i >= 0 && k >= 0 && (i as usize) < g.w && (k as usize) < g.h {
+                    let j = k as usize * g.w + i as usize;
+                    let d = dx * dx + dz * dz;
+                    if g.walkable(j) && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, j));
+                    }
+                }
+            }
+        }
+        best.map(|b| g.centre(b.1))
+    }
+
+    /// Moves every walker `dt` seconds on. Walkers with nowhere to go pick a new place (a few
+    /// searches per call, so a big crowd does not stall a frame).
+    pub fn step(&mut self, g: &NavGrid, dt: f32) {
+        let dt = dt.clamp(0.0, 0.25);
+        let n = self.walkers.len();
+        let mut budget = 24;
+        for k in 0..n {
+            let i = (self.turn + k) % n;
+            if budget == 0 {
+                break;
+            }
+            if self.walkers[i].next >= self.walkers[i].way.len() {
+                budget -= 1;
+                self.plan(g, i);
+            }
+        }
+        self.turn = (self.turn + 24) % n.max(1);
+
+        for w in &mut self.walkers {
+            let mut left = self.speed * dt;
+            let mut heading = None;
+            while left > 0.0 && w.next < w.way.len() {
+                let t = w.way[w.next];
+                let (dx, dz) = (t[0] - w.pos[0], t[1] - w.pos[1]);
+                let d = (dx * dx + dz * dz).sqrt();
+                if d > 1e-4 {
+                    heading = Some(dx.atan2(dz));
+                }
+                let (to, done) = if d <= left {
+                    (t, true)
+                } else {
+                    ([w.pos[0] + dx / d * left, w.pos[1] + dz / d * left], false)
+                };
+                // Never onto a cell no one can walk on or up a step too high (being pushed aside
+                // can leave a walker off its line): stop and find a new way instead.
+                let (from_c, to_c) = (g.cell_of(w.pos), g.cell_of(to));
+                let fine = match (from_c, to_c) {
+                    // From a cell no one should be on (a bad start), any walkable cell will do.
+                    (Some(a), Some(b)) => {
+                        g.walkable(b)
+                            && (!g.walkable(a) || (g.heights[a] - g.heights[b]).abs() <= g.max_step)
+                    }
+                    _ => false,
+                };
+                if !fine {
+                    w.way.clear();
+                    w.next = 0;
+                    break;
+                }
+                w.pos = to;
+                if done {
+                    left -= d;
+                    w.next += 1;
+                } else {
+                    left = 0.0;
+                }
+            }
+            if let Some(want) = heading {
+                // Turn smoothly, the short way round.
+                let mut diff = (want - w.yaw).rem_euclid(std::f32::consts::TAU);
+                if diff > std::f32::consts::PI {
+                    diff -= std::f32::consts::TAU;
+                }
+                let most = 5.0 * dt;
+                w.yaw += diff.clamp(-most, most);
+            }
+        }
+        self.keep_apart(g);
+        for w in &mut self.walkers {
+            if let Some(y) = g.height_at(w.pos) {
+                w.y = y;
+            }
+        }
+    }
+
+    /// A new place within `range` and the way there.
+    fn plan(&mut self, g: &NavGrid, i: usize) {
+        let here = self.walkers[i].pos;
+        let Some(start) = g.cell_of(here).filter(|c| g.walkable(*c)) else {
+            if let Some(p) = self.snap(g, here) {
+                self.walkers[i].way = vec![p];
+                self.walkers[i].next = 0;
+            }
+            return;
+        };
+        for _ in 0..8 {
+            let (a, r) = (
+                self.rand() * std::f32::consts::TAU,
+                self.range * (0.3 + 0.7 * self.rand()),
+            );
+            let goal = [here[0] + a.sin() * r, here[1] + a.cos() * r];
+            let Some(gc) = g.cell_of(goal).filter(|c| g.walkable(*c)) else {
+                continue;
+            };
+            let limit = ((self.range / g.cell) as usize).pow(2) * 6;
+            if let Some(cells) = self.finder.path(g, start, gc, limit) {
+                // Starts at its own cell's centre: the way is only known to be clear from there.
+                self.walkers[i].way = straighten(g, &cells);
+                self.walkers[i].next = 0;
+                return;
+            }
+        }
+    }
+
+    /// Walkers closer than a body's width step aside from each other (never onto a cell no one
+    /// can walk on, nor up or down a step too high).
+    fn keep_apart(&mut self, g: &NavGrid) {
+        const GAP: f32 = 0.9;
+        let mut buckets: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        for (i, w) in self.walkers.iter().enumerate() {
+            buckets
+                .entry((
+                    (w.pos[0] / GAP).floor() as i32,
+                    (w.pos[1] / GAP).floor() as i32,
+                ))
+                .or_default()
+                .push(i);
+        }
+        let mut push = vec![[0.0f32; 2]; self.walkers.len()];
+        for (&(bx, bz), list) in &buckets {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let Some(other) = buckets.get(&(bx + dx, bz + dz)) else {
+                        continue;
+                    };
+                    for &a in list {
+                        for &b in other {
+                            if a >= b {
+                                continue;
+                            }
+                            let (pa, pb) = (self.walkers[a].pos, self.walkers[b].pos);
+                            let (ddx, ddz) = (pb[0] - pa[0], pb[1] - pa[1]);
+                            let d = (ddx * ddx + ddz * ddz).sqrt();
+                            if d < GAP {
+                                let (ux, uz) = if d > 1e-4 {
+                                    (ddx / d, ddz / d)
+                                } else {
+                                    (1.0, 0.0)
+                                };
+                                let s = (GAP - d) * 0.5;
+                                push[a] = [push[a][0] - ux * s, push[a][1] - uz * s];
+                                push[b] = [push[b][0] + ux * s, push[b][1] + uz * s];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (w, p) in self.walkers.iter_mut().zip(push) {
+            let to = [w.pos[0] + p[0], w.pos[1] + p[1]];
+            let here = g.cell_of(w.pos).map(|c| g.heights[c]);
+            let ok = g.cell_of(to).is_some_and(|c| {
+                g.walkable(c) && here.is_some_and(|h| (g.heights[c] - h).abs() <= g.max_step)
+            });
+            if p != [0.0; 2] && ok {
+                w.pos = to;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 40 x 40 cells: a slope rising 0.1 m per cell to the east, a wall across the middle with a
+    /// gap at the north end, and a raised block (a roof) no one can reach.
+    fn yard() -> NavGrid {
+        let (w, h) = (40, 40);
+        let mut heights = vec![0.0; w * h];
+        for k in 0..h {
+            for i in 0..w {
+                let wall = i == 20 && k < 35;
+                let roof = (5..10).contains(&i) && (5..10).contains(&k);
+                heights[k * w + i] = if wall {
+                    f32::NAN
+                } else if roof {
+                    12.0
+                } else {
+                    i as f32 * 0.1
+                };
+            }
+        }
+        NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w,
+            h,
+            max_step: 0.4,
+            heights,
+        }
+    }
+
+    #[test]
+    fn ground_file_round_trips() {
+        let g = yard();
+        let d = decode(&encode(&g)).unwrap();
+        assert_eq!(
+            (d.w, d.h, d.cell, d.origin, d.max_step),
+            (g.w, g.h, g.cell, g.origin, g.max_step)
+        );
+        for (a, b) in d.heights.iter().zip(&g.heights) {
+            assert_eq!(a.is_nan(), b.is_nan());
+            if !a.is_nan() {
+                assert!((a - b).abs() < 0.011, "{a} vs {b}");
+            }
+        }
+    }
+
+    #[test]
+    fn broken_ground_files_are_refused() {
+        let e = encode(&yard());
+        for cut in [0, 3, 20, 40, e.len() - 1] {
+            assert!(decode(&e[..cut]).is_err(), "cut at {cut}");
+        }
+        let mut huge = e.clone();
+        huge[20..24].copy_from_slice(&u32::MAX.to_le_bytes());
+        assert!(decode(&huge).is_err());
+    }
+
+    #[test]
+    fn the_way_goes_round_the_wall_through_the_gap() {
+        let g = yard();
+        let (a, b) = (
+            g.cell_of([10.0, 2.0]).unwrap(),
+            g.cell_of([30.0, 2.0]).unwrap(),
+        );
+        let way = Finder::default().path(&g, a, b, 100_000).unwrap();
+        assert!(way.iter().all(|c| g.walkable(*c)));
+        assert!(
+            way.iter().any(|c| c / g.w >= 35),
+            "goes through the gap at the north end"
+        );
+        let legs = straighten(&g, &way);
+        assert!(
+            legs.len() < way.len() / 4,
+            "{} legs for {} cells",
+            legs.len(),
+            way.len()
+        );
+        for l in legs.windows(2) {
+            assert!(g.line_clear(l[0], l[1]));
+        }
+    }
+
+    #[test]
+    fn no_way_onto_the_roof() {
+        let g = yard();
+        let (a, roof) = (
+            g.cell_of([2.0, 2.0]).unwrap(),
+            g.cell_of([7.0, 7.0]).unwrap(),
+        );
+        assert!(Finder::default().path(&g, a, roof, 100_000).is_none());
+    }
+
+    #[test]
+    fn crowd_walks_on_the_ground_and_follows_the_slope() {
+        let g = yard();
+        let starts: Vec<[f32; 2]> = (0..30)
+            .map(|i| [2.0 + (i % 6) as f32 * 2.5, 15.0 + (i / 6) as f32 * 2.5])
+            .collect();
+        let mut c = Crowd::new(&g, &starts, 1.5, 7);
+        c.range = 25.0;
+        let first: Vec<[f32; 2]> = c.walkers.iter().map(|w| w.pos).collect();
+        let mut crossed = false;
+        for _ in 0..60 * 60 {
+            c.step(&g, 1.0 / 60.0);
+            for w in &c.walkers {
+                let cell = g.cell_of(w.pos).unwrap();
+                assert!(g.walkable(cell), "walker off the ground at {:?}", w.pos);
+                assert!(
+                    (w.y - w.pos[0] * 0.1).abs() < 0.2,
+                    "height {} at {:?}, way {:?}, next {}",
+                    w.y,
+                    w.pos,
+                    w.way,
+                    w.next
+                );
+                crossed |= w.pos[0] > 21.0;
+            }
+        }
+        let moved = c
+            .walkers
+            .iter()
+            .zip(&first)
+            .filter(|(w, f)| (w.pos[0] - f[0]).abs() + (w.pos[1] - f[1]).abs() > 3.0)
+            .count();
+        assert!(moved > 25, "only {moved} of 30 went somewhere");
+        assert!(crossed, "someone found the way past the wall");
+    }
+
+    #[test]
+    fn walkers_keep_apart() {
+        let g = yard();
+        let starts = vec![[3.0, 3.0]; 5];
+        let mut c = Crowd::new(&g, &starts, 0.0, 1);
+        for _ in 0..120 {
+            c.step(&g, 1.0 / 60.0);
+        }
+        for a in 0..5 {
+            for b in a + 1..5 {
+                let (p, q) = (c.walkers[a].pos, c.walkers[b].pos);
+                assert!(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt() > 0.5);
+            }
+        }
+    }
+}

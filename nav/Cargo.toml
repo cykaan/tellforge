@@ -1,0 +1,8 @@
+[package]
+name = "rr-nav"
+description = "Rustreal walking: where the ground is, which way to go, and a crowd that goes there"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
