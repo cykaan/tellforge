@@ -46,6 +46,8 @@ struct Config {
     walkers: usize,
     spacing: f32,
     near: bool,
+    /// Where the camera stands and what it looks at, when the recipe asks to see the crowd.
+    eye: Option<[Vec3; 2]>,
     /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
     boxes: Option<(usize, f32, f32)>,
     /// Where walkers start (x, z), chosen by the factory on open ground; empty: a grid.
@@ -66,6 +68,11 @@ fn game_config() -> Config {
             walkers: get(&c, "walkers").and_then(|v| v.as_f64()).unwrap_or(1.0) as usize,
             spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
             near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
+            eye: get(&c, "eye").map(|v| {
+                let v = js_sys::Array::from(&v);
+                let n = |i| v.get(i).as_f64().unwrap_or(0.0) as f32;
+                [Vec3::new(n(0), n(1), n(2)), Vec3::new(n(3), n(4), n(5))]
+            }),
             boxes: get(&c, "physics").map(|p| {
                 let num = |k: &str, d: f64| get(&p, k).and_then(|v| v.as_f64()).unwrap_or(d);
                 (
@@ -112,6 +119,7 @@ fn game_config() -> Config {
         walkers,
         spacing: 16.0,
         near: s.contains("near"),
+        eye: None,
         boxes: None,
         spots: Vec::new(),
         speed: None,
@@ -176,6 +184,7 @@ struct App {
     since: f64,
     ready: bool,
     near: bool,
+    eye: Option<[Vec3; 2]>,
 }
 
 fn now() -> f64 {
@@ -303,10 +312,14 @@ impl App {
                         })
                         .collect()
                 } else {
+                    // They stay where they are, on the ground there.
+                    let ground = rr_nav::decode(&fetch("ground.rrn").await?)
+                        .map_err(|e| JsValue::from_str(&e))?;
+                    let y = |s: &[f32; 2]| ground.height_at(*s).unwrap_or(0.0);
                     cfg.spots
                         .iter()
                         .take(n)
-                        .map(|s| Vec3::new(s[0], 0.0, s[1]))
+                        .map(|s| Vec3::new(s[0], y(s), s[1]))
                         .collect()
                 };
                 rr_play::Walkers::fixed(&walker, places)
@@ -492,6 +505,7 @@ impl App {
             since: now(),
             ready: false,
             near: cfg.near,
+            eye: cfg.eye,
         })
     }
 
@@ -531,8 +545,10 @@ impl App {
         let aspect = self.config.width as f32 / self.config.height as f32;
         #[allow(deprecated)]
         let vp = Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0) * {
-            let (eye, at) =
-                rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near);
+            let (eye, at) = match self.eye {
+                Some([eye, at]) if !self.near => (eye, at),
+                _ => rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
+            };
             Mat4::look_at_rh(eye, at, Vec3::Y)
         };
         let mut g = vp.to_cols_array().to_vec();

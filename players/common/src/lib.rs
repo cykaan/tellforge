@@ -1,4 +1,4 @@
-//! What both Rustreal players share: the walker's rig and animation, and [`Walkers`], which puts
+//! What both Rustreal players share: [`Walkers`], which puts
 //! one drawn copy of the walker wherever each walker is.
 //!
 //! With a ground file (`.rrn`) walkers find their own way (`rr_nav::Crowd`): the animation still
@@ -7,149 +7,7 @@
 
 use glam::{Mat4, Quat, Vec3};
 
-/// TRS keyframes for one node property.
-enum Track {
-    T(Vec<f32>, Vec<Vec3>),
-    R(Vec<f32>, Vec<Quat>),
-    S(Vec<f32>, Vec<Vec3>),
-}
-
-struct Channel {
-    node: usize,
-    track: Track,
-}
-
-pub struct Rig {
-    parents: Vec<Option<usize>>,
-    rest: Vec<(Vec3, Quat, Vec3)>,
-    channels: Vec<Channel>,
-    pub duration: f32,
-}
-
-impl Rig {
-    pub fn new(m: &rr_format::Model) -> Rig {
-        use rr_format::Path;
-        let parents = m
-            .nodes
-            .iter()
-            .map(|n| n.parent.map(|p| p as usize))
-            .collect();
-        let rest = m
-            .nodes
-            .iter()
-            .map(|n| {
-                (
-                    Vec3::from(n.translation),
-                    Quat::from_array(n.rotation),
-                    Vec3::from(n.scale),
-                )
-            })
-            .collect();
-        let mut duration = 0.0f32;
-        let channels = m
-            .channels
-            .iter()
-            .map(|c| {
-                duration = duration.max(c.times.last().copied().unwrap_or(0.0));
-                let t = c.times.clone();
-                let v3 = || {
-                    c.values
-                        .as_chunks::<3>()
-                        .0
-                        .iter()
-                        .map(|v| Vec3::from(*v))
-                        .collect()
-                };
-                let track = match c.path {
-                    Path::Translation => Track::T(t, v3()),
-                    Path::Rotation => Track::R(
-                        t,
-                        c.values
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .map(|v| Quat::from_array(*v))
-                            .collect(),
-                    ),
-                    Path::Scale => Track::S(t, v3()),
-                };
-                Channel {
-                    node: c.node as usize,
-                    track,
-                }
-            })
-            .collect();
-        Rig {
-            parents,
-            rest,
-            channels,
-            duration: duration.max(0.001),
-        }
-    }
-
-    /// World matrices of every node at time `t`.
-    pub fn pose(&self, t: f32, out: &mut Vec<Mat4>) {
-        let mut trs = self.rest.clone();
-        for ch in &self.channels {
-            let e = &mut trs[ch.node];
-            match &ch.track {
-                Track::T(ts, v) => {
-                    let (a, b, f) = key(ts, t);
-                    e.0 = v[a].lerp(v[b], f);
-                }
-                Track::R(ts, v) => {
-                    let (a, b, f) = key(ts, t);
-                    e.1 = v[a].slerp(v[b], f);
-                }
-                Track::S(ts, v) => {
-                    let (a, b, f) = key(ts, t);
-                    e.2 = v[a].lerp(v[b], f);
-                }
-            }
-        }
-        out.clear();
-        out.resize(trs.len(), Mat4::IDENTITY);
-        // Parents come before children in kımıltı/Sculta files, but resolve in any order.
-        let mut done = vec![false; trs.len()];
-        fn world(
-            i: usize,
-            rig: &Rig,
-            trs: &[(Vec3, Quat, Vec3)],
-            out: &mut [Mat4],
-            done: &mut [bool],
-        ) -> Mat4 {
-            if done[i] {
-                return out[i];
-            }
-            let (t, r, s) = trs[i];
-            let local = Mat4::from_scale_rotation_translation(s, r, t);
-            let m = match rig.parents[i] {
-                Some(p) => world(p, rig, trs, out, done) * local,
-                None => local,
-            };
-            out[i] = m;
-            done[i] = true;
-            m
-        }
-        for i in 0..trs.len() {
-            world(i, self, &trs, out, &mut done);
-        }
-    }
-
-    fn root(&self) -> usize {
-        self.parents.iter().position(Option::is_none).unwrap_or(0)
-    }
-}
-
-/// Index and blend factor of time `t` in sorted keyframe times.
-fn key(times: &[f32], t: f32) -> (usize, usize, f32) {
-    if times.len() < 2 || t <= times[0] {
-        return (0, 0, 0.0);
-    }
-    let i = times.partition_point(|&x| x <= t).min(times.len() - 1);
-    let (a, b) = (times[i - 1], times[i]);
-    (i - 1, i, ((t - a) / (b - a).max(1e-6)).clamp(0.0, 1.0))
-}
+use rr_anim::Rig;
 
 /// A camera's view (for `Mat4::look_at_rh`): from far, the whole map seen from the south and above;
 /// from near, behind and above `follow` (a place and the way it faces), looking where it goes.
@@ -226,14 +84,14 @@ impl Walkers {
         starts: &[[f32; 2]],
         speed: f32,
     ) -> Walkers {
-        let rig = Rig::new(model);
+        let mut rig = Rig::new(model);
         let nodes = model.nodes.len();
         let root = rig.root();
         // Which way the model faces, in its own terms: the way its root walks at the start of the
         // animation, seen from the root's own turn then.
         let (mut a, mut b) = (Vec::new(), Vec::new());
         rig.pose(0.0, &mut a);
-        rig.pose(rig.duration * 0.02, &mut b);
+        rig.pose(rig.seconds() * 0.02, &mut b);
         let (_, r0, t0) = a[root].to_scale_rotation_translation();
         let t1 = b[root].w_axis.truncate();
         let walk = Vec3::new(t1.x - t0.x, 0.0, t1.z - t0.z);
@@ -266,15 +124,14 @@ impl Walkers {
 
     /// Moves everything to `time` seconds (`dt` since the last call).
     pub fn update(&mut self, time: f32, dt: f32) {
-        let dur = self.rig.duration;
+        let dur = self.rig.seconds();
         match &mut self.mode {
-            Mode::Fixed(_) => self.rig.pose(time % dur, &mut self.mats),
+            Mode::Fixed(_) => self.rig.pose(time, &mut self.mats),
             Mode::OwnWay(o) => {
                 o.crowd.step(&o.ground, dt);
                 self.mats.clear();
                 for w in &o.crowd.walkers {
-                    self.rig
-                        .pose((time + w.phase * dur) % dur, &mut self.scratch);
+                    self.rig.pose(time + w.phase * dur, &mut self.scratch);
                     let anim = self.scratch[o.root];
                     let (s, r, t) = anim.to_scale_rotation_translation();
                     // Keep the animation's lean and bob, swap its heading and place for the walk's.
@@ -333,7 +190,7 @@ impl Walkers {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rr_format::{Channel, Model, Node, Part, Path};
+    use rr_format::{Channel, Clip, Model, Node, Part, Path, Show, Step};
 
     /// A body walking +x for 2 m over 1 s (facing +x), with a leg below it.
     fn walker() -> Model {
@@ -357,20 +214,33 @@ mod tests {
                 node: 1,
                 vertices: vec![],
             }],
-            channels: vec![
-                Channel {
-                    node: 0,
-                    path: Path::Translation,
-                    times: vec![0.0, 1.0],
-                    values: vec![0.0, 1.0, 0.0, 2.0, 1.0, 0.0],
-                },
-                Channel {
-                    node: 0,
-                    path: Path::Rotation,
-                    times: vec![0.0],
-                    values: quarter.to_vec(),
-                },
-            ],
+            clips: vec![Clip {
+                name: String::new(),
+                looped: true,
+                seconds: 1.0,
+                channels: vec![
+                    Channel {
+                        node: 0,
+                        path: Path::Translation,
+                        times: vec![0.0, 1.0],
+                        values: vec![0.0, 1.0, 0.0, 2.0, 1.0, 0.0],
+                    },
+                    Channel {
+                        node: 0,
+                        path: Path::Rotation,
+                        times: vec![0.0],
+                        values: quarter.to_vec(),
+                    },
+                ],
+            }],
+            show: Show {
+                steps: vec![Step {
+                    clip: 0,
+                    seconds: 1.0,
+                }],
+                again: true,
+                blend: 0.0,
+            },
         }
     }
 

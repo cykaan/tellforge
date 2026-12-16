@@ -74,6 +74,17 @@ impl Obstacles {
         Ok(Obstacles { mesh })
     }
 
+    /// True when nothing stands between two points.
+    pub fn sees(&self, from: [f32; 3], to: [f32; 3]) -> bool {
+        use rapier3d::parry::query::{Ray, RayCast};
+        let way: [f32; 3] = std::array::from_fn(|k| to[k] - from[k]);
+        let ray = Ray::new(
+            Vector::new(from[0], from[1], from[2]),
+            Vector::new(way[0], way[1], way[2]),
+        );
+        !self.mesh.intersects_local_ray(&ray, 1.0)
+    }
+
     /// Height of the first thing straight down from high above (x, z): the ground, or a roof,
     /// a tree top or anything else in the way. `None` off the map.
     pub fn first_below(&self, x: f32, z: f32) -> Option<f32> {

@@ -6,6 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rr-anim = { path = "../../anim" }
 rr-format = { path = "../../format" }
 rr-nav = { path = "../../nav" }
 glam = "0.33"

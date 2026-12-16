@@ -1,0 +1,20 @@
+# Guards training in a town square: one model, many moves, easing from each into the next.
+# Build it with:  rr build games/nobetciler/recipe.toml -o out/nobetciler
+
+name = "Nöbetçiler"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "autumn"
+
+[[crowd]]
+model = "nobetci.kimilti"
+count = 25
+spacing = 4
+# A clip's name, and how many seconds to play it (left out: once through).
+play = ["bekle 2", "yürü 3", "koş 2", "savur", "tekme", "takla", "bekle 1", "öl 3"]
+again = true                # false: stay in the last one
+blend = 0.2                 # seconds to ease from one into the next
+
+[camera]
+view = "crowd"              # in front of the crowd, wherever it ends up

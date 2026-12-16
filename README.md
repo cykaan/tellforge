@@ -39,10 +39,28 @@ cargo run --release -p rr-factory -- build games/mahalle/recipe.toml -o out/maha
 `out/mahalle` is the whole game: open its `index.html` through any web server. `fl0wers`, `kimilti`
 and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 
+A model can have many moves; the recipe says which ones it plays, in what order and for how long,
+and each eases into the next ([example](games/nobetciler/recipe.toml)):
+
+```toml
+[[crowd]]
+model = "nobetci.kimilti"    # clips: klip bekle, döngü / klip savur / klip öl ...
+play = ["bekle 2", "yürü 3", "savur", "öl 3"]   # a clip's name and seconds (none: once through)
+again = true                 # false: stay in the last one
+
+[camera]
+view = "crowd"               # in front of them, from the side with the clearest view
+```
+
+Clips written `klip ad, döngü` go round and round; the others play once and stay at their end.
+With `play` the crowd stays where it stands; without it, walkers go about their own way playing the
+first clip.
+
 ## Parts
 
 - `factory`: `rr`, reads a recipe and builds the game
 - `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
+- `anim`: plays a model's clips and eases from one into the next; shared by the players
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
   uses it to find the ground walkers can use
 - `nav`: the ground as a grid, the way from here to there, and a crowd that keeps going places
@@ -57,6 +75,7 @@ and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 - [Measurement 4: physics only where the recipe asks](docs/measurements/2026-12-16-physics.md)
 - [Measurement 5: walkers kept clear of buildings](docs/measurements/2026-12-16-walk-clear.md)
 - [Measurement 6: walkers find their own way, also on hills](docs/measurements/2026-12-16-own-way.md)
+- [Measurement 7: many moves per model](docs/measurements/2026-12-16-clips.md)
 
 ## License
 
