@@ -24,7 +24,7 @@ Headless Chrome, CPU rendering (SwiftShader), 1000x640; game `games/mahalle`.
 ## Picture
 
 Mean pixel difference over the scene: 0.07 to 0.09 out of 255, i.e. the same picture
-(`2026-12-16-webgl-vs-wgpu.png`: wgpu left, WebGL2 right; that image is from before the sRGB fix).
+(`2026-12-16-webgl-vs-wgpu.png`: wgpu left, WebGL2 right).
 
 Two things the trial had to match by hand, because wgpu does them by itself:
 
