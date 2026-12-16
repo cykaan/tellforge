@@ -63,6 +63,8 @@ struct Config {
     walkers: usize,
     spacing: f32,
     near: bool,
+    /// Falling boxes, from the recipe's `[physics]` part: (count, size, spread).
+    boxes: Option<(usize, f32, f32)>,
 }
 
 fn game_config() -> Config {
@@ -77,6 +79,14 @@ fn game_config() -> Config {
             walkers: get(&c, "walkers").and_then(|v| v.as_f64()).unwrap_or(1.0) as usize,
             spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
             near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
+            boxes: get(&c, "physics").map(|p| {
+                let num = |k: &str, d: f64| get(&p, k).and_then(|v| v.as_f64()).unwrap_or(d);
+                (
+                    num("boxes", 0.0) as usize,
+                    num("box_size", 1.5) as f32,
+                    num("spread", 60.0) as f32,
+                )
+            }),
         };
     }
     let loc = window.location();
@@ -102,6 +112,7 @@ fn game_config() -> Config {
         walkers,
         spacing: 16.0,
         near: s.contains("near"),
+        boxes: None,
     }
 }
 
@@ -249,6 +260,16 @@ struct VOut { @builtin(position) clip: vec4<f32>, @location(0) normal: vec3<f32>
 }
 "#;
 
+/// The falling boxes: the physics world and one mesh drawn for every box.
+#[cfg(feature = "physics")]
+struct Boxes {
+    world: rr_physics::World,
+    vbuf: wgpu::Buffer,
+    inst: wgpu::Buffer,
+    size: f32,
+    poses: Vec<rr_physics::Pose>,
+}
+
 struct App {
     surface: wgpu::Surface<'static>,
     device: wgpu::Device,
@@ -264,6 +285,9 @@ struct App {
     rig: Rig,
     offsets: Vec<Vec3>,
     inst: Vec<wgpu::Buffer>,
+    #[cfg(feature = "physics")]
+    boxes: Option<Boxes>,
+    last: f64,
     scratch: Vec<Mat4>,
     start: f64,
     frames: u32,
@@ -417,6 +441,43 @@ impl App {
             usage: wgpu::BufferUsages::VERTEX,
         });
 
+        #[cfg(feature = "physics")]
+        let boxes = match cfg.boxes {
+            Some((count, size, spread)) if count > 0 => {
+                let drop = rr_physics::Drop {
+                    count,
+                    size,
+                    spread,
+                    ..Default::default()
+                };
+                let world =
+                    rr_physics::World::new(&map, &drop).map_err(|e| JsValue::from_str(&e))?;
+                Some(Boxes {
+                    world,
+                    vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("box"),
+                        contents: bytemuck::cast_slice(&rr_physics::box_vertices()),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                    inst: device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("box instances"),
+                        size: (count * 64) as u64,
+                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    size,
+                    poses: Vec::new(),
+                })
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "physics"))]
+        if cfg.boxes.is_some_and(|b| b.0 > 0) {
+            log(
+                "rr-warning this player has no physics; the factory should have picked the physics player",
+            );
+        }
+
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(SHADER.into()),
@@ -512,6 +573,9 @@ impl App {
             rig,
             offsets,
             inst,
+            #[cfg(feature = "physics")]
+            boxes,
+            last: now(),
             scratch: Vec::new(),
             start: now(),
             frames: 0,
@@ -532,6 +596,30 @@ impl App {
                 .collect();
             self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&mats));
         }
+        let now_ms = now();
+        let dt = ((now_ms - self.last) / 1000.0) as f32;
+        self.last = now_ms;
+        #[cfg(feature = "physics")]
+        if let Some(b) = &mut self.boxes {
+            b.world.advance(dt);
+            b.world.box_poses(&mut b.poses);
+            let mats: Vec<[f32; 16]> = b
+                .poses
+                .iter()
+                .map(|(t, r)| {
+                    Mat4::from_scale_rotation_translation(
+                        Vec3::splat(b.size),
+                        Quat::from_array(*r),
+                        Vec3::from(*t),
+                    )
+                    .to_cols_array()
+                })
+                .collect();
+            self.queue
+                .write_buffer(&b.inst, 0, bytemuck::cast_slice(&mats));
+        }
+        #[cfg(not(feature = "physics"))]
+        let _ = dt;
         let aspect = self.config.width as f32 / self.config.height as f32;
         #[allow(deprecated)]
         let vp = Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0)
@@ -594,6 +682,12 @@ impl App {
                 pass.set_vertex_buffer(1, buf.slice(..));
                 pass.draw(0..part.count, 0..n);
             }
+            #[cfg(feature = "physics")]
+            if let Some(b) = &self.boxes {
+                pass.set_vertex_buffer(0, b.vbuf.slice(..));
+                pass.set_vertex_buffer(1, b.inst.slice(..));
+                pass.draw(0..36, 0..b.poses.len() as u32);
+            }
         }
         self.queue.submit([enc.finish()]);
         self.queue.present(out);
@@ -603,6 +697,10 @@ impl App {
             self.ready = true;
             self.since = ms;
             log(&format!("rr-ready walkers={}", self.offsets.len()));
+            #[cfg(feature = "physics")]
+            if let Some(b) = &self.boxes {
+                log(&format!("rr-physics boxes={}", b.world.box_count()));
+            }
             return;
         }
         self.frames += 1;
@@ -611,6 +709,15 @@ impl App {
                 "rr-fps {:.1}",
                 self.frames as f64 * 1000.0 / (ms - self.since)
             ));
+            #[cfg(feature = "physics")]
+            if let Some(b) = &self.boxes {
+                let ys = b.poses.iter().map(|p| p.0[1]);
+                let (lo, hi) = ys.fold((f32::MAX, f32::MIN), |(l, h), y| (l.min(y), h.max(y)));
+                log(&format!(
+                    "rr-boxes moving={} lowest={lo:.1} highest={hi:.1}",
+                    b.world.awake()
+                ));
+            }
             self.frames = 0;
             self.since = ms;
         }

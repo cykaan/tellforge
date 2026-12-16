@@ -4595,6 +4595,7 @@ dependencies = [
  "glam 0.33.12",
  "js-sys",
  "rr-format",
+ "rr-physics",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

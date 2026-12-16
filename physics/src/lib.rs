@@ -53,6 +53,38 @@ impl Seq {
     }
 }
 
+/// A box for drawing: edge 1, centred, wood-coloured; 36 vertices of position, normal and colour
+/// (9 floats each), the layout both players use. Scale it by the box size when drawing.
+pub fn box_vertices() -> Vec<f32> {
+    let mut v = Vec::with_capacity(36 * 9);
+    for axis in 0..3 {
+        for sign in [-1.0f32, 1.0] {
+            let n = std::array::from_fn::<f32, 3, _>(|k| if k == axis { sign } else { 0.0 });
+            let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
+            let corner = |a: f32, b: f32| {
+                let mut p = [0.0f32; 3];
+                p[axis] = 0.5 * sign;
+                p[u] = 0.5 * a;
+                p[w] = 0.5 * b * sign;
+                p
+            };
+            for (a, b) in [
+                (-1.0, -1.0),
+                (1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+            ] {
+                v.extend(corner(a, b));
+                v.extend(n);
+                v.extend([0.42, 0.24, 0.1]);
+            }
+        }
+    }
+    v
+}
+
 impl World {
     pub fn new(map: &rr_format::MapMesh, drop: &Drop) -> Result<World, String> {
         let mut world = PhysicsWorld::new();
@@ -246,6 +278,15 @@ mod tests {
         let t = std::time::Instant::now();
         w.advance(3600.0);
         assert!(t.elapsed().as_secs() < 5);
+    }
+
+    #[test]
+    fn box_mesh_is_a_closed_unit_cube() {
+        let v = box_vertices();
+        assert_eq!(v.len(), 36 * 9);
+        for p in v.as_chunks::<9>().0 {
+            assert!(p[..3].iter().all(|c| c.abs() == 0.5), "corner {p:?}");
+        }
     }
 
     #[test]

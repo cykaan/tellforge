@@ -261,38 +261,6 @@ struct Boxes {
     poses: Vec<rr_physics::Pose>,
 }
 
-/// A unit cube (edge 1, centred), wood-coloured: 36 vertices of position, normal, colour.
-#[cfg(feature = "physics")]
-fn cube() -> Vec<f32> {
-    let mut v = Vec::with_capacity(36 * 9);
-    for axis in 0..3 {
-        for sign in [-1.0f32, 1.0] {
-            let n = std::array::from_fn::<f32, 3, _>(|k| if k == axis { sign } else { 0.0 });
-            let (u, w) = ((axis + 1) % 3, (axis + 2) % 3);
-            let corner = |a: f32, b: f32| {
-                let mut p = [0.0f32; 3];
-                p[axis] = 0.5 * sign;
-                p[u] = 0.5 * a;
-                p[w] = 0.5 * b * sign;
-                p
-            };
-            for (a, b) in [
-                (-1.0, -1.0),
-                (1.0, -1.0),
-                (1.0, 1.0),
-                (-1.0, -1.0),
-                (1.0, 1.0),
-                (-1.0, 1.0),
-            ] {
-                v.extend(corner(a, b));
-                v.extend(n);
-                v.extend([0.42, 0.24, 0.1]);
-            }
-        }
-    }
-    v
-}
-
 struct App {
     gl: GL,
     width: u32,
@@ -465,7 +433,12 @@ impl App {
                 let mesh = Part {
                     node: 0,
                     count: 36,
-                    vbuf: upload(&gl, GL::ARRAY_BUFFER, &cube(), GL::STATIC_DRAW)?,
+                    vbuf: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        &rr_physics::box_vertices(),
+                        GL::STATIC_DRAW,
+                    )?,
                     inst: upload(
                         &gl,
                         GL::ARRAY_BUFFER,
