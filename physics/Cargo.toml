@@ -1,0 +1,10 @@
+[package]
+name = "rr-physics"
+description = "Rustreal physics: Rapier, only in games whose recipe asks for it"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+rr-format = { path = "../format" }
+rapier3d = { version = "0.36.1", default-features = false, features = ["dim3", "f32", "std"] }

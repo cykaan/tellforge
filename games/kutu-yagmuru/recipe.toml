@@ -1,0 +1,17 @@
+# Boxes rain on the neighbourhood: they hit roofs and streets and pile up (Rapier physics).
+name = "Kutu yağmuru"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 20
+
+[physics]
+boxes = 300
+box_size = 2
+spread = 70                 # metres around the map's centre
+
+[camera]
+view = "far"
