@@ -31,6 +31,8 @@ struct Config {
     walkers: usize,
     spacing: f32,
     near: bool,
+    /// Sun shadows (on unless the recipe or the page turns them off).
+    shadows: bool,
     /// Where the camera stands and what it looks at, when the recipe asks to see the crowd.
     eye: Option<[Vec3; 2]>,
     /// The player's character: walking speed (x, z), running speed, where it starts, then how far
@@ -56,6 +58,7 @@ fn game_config() -> Config {
             walkers: get(&c, "walkers").and_then(|v| v.as_f64()).unwrap_or(1.0) as usize,
             spacing: get(&c, "spacing").and_then(|v| v.as_f64()).unwrap_or(16.0) as f32,
             near: get(&c, "near").and_then(|v| v.as_bool()).unwrap_or(false),
+            shadows: get(&c, "shadows").and_then(|v| v.as_bool()).unwrap_or(true),
             eye: get(&c, "eye").map(|v| {
                 let v = js_sys::Array::from(&v);
                 let n = |i| v.get(i).as_f64().unwrap_or(0.0) as f32;
@@ -111,6 +114,7 @@ fn game_config() -> Config {
         walkers,
         spacing: 16.0,
         near: s.contains("near"),
+        shadows: !s.contains("flat"),
         eye: None,
         player: Vec::new(),
         boxes: None,
@@ -122,25 +126,106 @@ fn game_config() -> Config {
 const VS: &str = r#"#version 300 es
 layout(location=0) in vec3 pos; layout(location=1) in vec3 normal; layout(location=2) in vec3 color;
 layout(location=3) in mat4 model;
-uniform mat4 view_proj;
-out vec3 v_normal; out vec3 v_color;
+uniform mat4 view_proj, light_vp;
+out vec3 v_normal; out vec3 v_color; out vec3 v_world; out vec4 v_light;
 void main() {
-    gl_Position = view_proj * model * vec4(pos, 1.0);
+    vec4 w = model * vec4(pos, 1.0);
+    gl_Position = view_proj * w;
+    v_world = w.xyz;
+    v_light = light_vp * w;
     v_normal = normalize((model * vec4(normal, 0.0)).xyz);
     v_color = color;
 }"#;
 
 const FS: &str = r#"#version 300 es
-precision mediump float;
-uniform vec3 light;
-in vec3 v_normal; in vec3 v_color;
+precision highp float;
+precision highp sampler2DShadow;
+uniform vec3 sun, sun_colour, eye, sky_top, sky_horizon, ground;
+uniform float fog, texel, shadows;
+uniform sampler2DShadow shadow_map;
+in vec3 v_normal; in vec3 v_color; in vec3 v_world; in vec4 v_light;
 out vec4 o;
+// How much of the sun reaches this point: 0 in shadow, 1 in the light, soft at the edges.
+float sunlit() {
+    vec3 p = v_light.xyz / v_light.w * 0.5 + 0.5;
+    if (shadows < 0.5 || p.z > 1.0 || p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 1.0;
+    // Four looks half a texel apart; each one is itself blended over four texels.
+    float s = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 o = (vec2(i & 1, i >> 1) - 0.5) * texel;
+        s += texture(shadow_map, vec3(p.xy + o, p.z - 0.0008));
+    }
+    return s * 0.25;
+}
 void main() {
-    float d = max(dot(normalize(v_normal), normalize(light)), 0.0);
-    vec3 c = v_color * (0.35 + 0.65 * d);
+    vec3 n = normalize(v_normal);
+    float d = max(dot(n, sun), 0.0);
+    float lit = d > 0.0 ? sunlit() : 0.0;
+    vec3 around = mix(ground, sky_top, n.y * 0.5 + 0.5) * 0.55;
+    vec3 c = v_color * (around + 1.0 * d * lit * sun_colour);
+    float dist = length(v_world - eye) * fog;
+    c = mix(c, sky_horizon, 1.0 - exp(-dist * dist));
     // Model colours are linear; the screen wants sRGB (wgpu does this step by itself).
     o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
 }"#;
+
+/// The sun's view, for the shadow map: depth only.
+const SHADOW_VS: &str = r#"#version 300 es
+layout(location=0) in vec3 pos;
+layout(location=3) in mat4 model;
+uniform mat4 light_vp;
+void main() { gl_Position = light_vp * model * vec4(pos, 1.0); }"#;
+
+const SHADOW_FS: &str = r#"#version 300 es
+precision mediump float;
+void main() {}"#;
+
+/// The sky: one triangle over the whole screen, from the horizon colour up to the top colour, with
+/// a soft glow round the sun.
+const SKY_VS: &str = r#"#version 300 es
+uniform mat4 inv_vp;
+uniform vec3 eye;
+out vec3 v_dir;
+void main() {
+    vec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)) * 2.0 - 1.0;
+    vec4 far = inv_vp * vec4(c, 1.0, 1.0);
+    v_dir = far.xyz / far.w - eye;
+    gl_Position = vec4(c, 1.0, 1.0);
+}"#;
+
+const SKY_FS: &str = r#"#version 300 es
+precision highp float;
+uniform vec3 sun, sky_top, sky_horizon;
+in vec3 v_dir;
+out vec4 o;
+void main() {
+    vec3 d = normalize(v_dir);
+    vec3 c = mix(sky_horizon, sky_top, pow(clamp(d.y, 0.0, 1.0), 0.6));
+    c += vec3(1.0, 0.9, 0.7) * pow(max(dot(d, sun), 0.0), 300.0) * 0.8;
+    o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
+}"#;
+
+/// The scene's program and the places of its per-frame settings.
+struct Shading {
+    prog: WebGlProgram,
+    view_proj: WebGlUniformLocation,
+    light_vp: WebGlUniformLocation,
+    eye: WebGlUniformLocation,
+}
+
+/// The sun's depth picture of the scene, and the program that draws it.
+struct Shadow {
+    fbo: web_sys::WebGlFramebuffer,
+    tex: web_sys::WebGlTexture,
+    prog: WebGlProgram,
+    light_vp: WebGlUniformLocation,
+}
+
+struct Sky {
+    prog: WebGlProgram,
+    inv_vp: WebGlUniformLocation,
+    eye: WebGlUniformLocation,
+}
 
 /// One mesh of the walker, drawn for every robot with the robots' matrices.
 struct Part {
@@ -163,7 +248,9 @@ struct App {
     gl: GL,
     width: u32,
     height: u32,
-    view_proj: WebGlUniformLocation,
+    main: Shading,
+    shadow: Shadow,
+    sky: Sky,
     map: (WebGlBuffer, i32),
     parts: Vec<Part>,
     walkers: rr_play::Walkers,
@@ -180,6 +267,7 @@ struct App {
     since: f64,
     ready: bool,
     near: bool,
+    shadows: bool,
     eye: Option<[Vec3; 2]>,
 }
 
@@ -187,9 +275,9 @@ fn now() -> f64 {
     web_sys::window().unwrap().performance().unwrap().now()
 }
 
-fn program(gl: &GL) -> Result<WebGlProgram, JsValue> {
+fn program(gl: &GL, vs: &str, fs: &str) -> Result<WebGlProgram, JsValue> {
     let p = gl.create_program().ok_or("no program")?;
-    for (kind, src) in [(GL::VERTEX_SHADER, VS), (GL::FRAGMENT_SHADER, FS)] {
+    for (kind, src) in [(GL::VERTEX_SHADER, vs), (GL::FRAGMENT_SHADER, fs)] {
         let s = gl.create_shader(kind).ok_or("no shader")?;
         gl.shader_source(&s, src);
         gl.compile_shader(&s);
@@ -424,33 +512,101 @@ impl App {
             );
         }
 
-        let prog = program(&gl)?;
-        gl.use_program(Some(&prog));
-        let view_proj = gl
-            .get_uniform_location(&prog, "view_proj")
-            .ok_or("no view_proj")?;
-        gl.uniform3f(
-            gl.get_uniform_location(&prog, "light").as_ref(),
-            0.4,
-            1.0,
-            0.6,
-        );
-        gl.enable(GL::DEPTH_TEST);
-        gl.viewport(0, 0, width as i32, height as i32);
-        // The wgpu player's sky (0.62, 0.75, 0.88 linear) in sRGB.
-        let srgb = |c: f32| {
-            if c <= 0.0031308 {
-                c * 12.92
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            }
+        use rr_play::light;
+        let place = |p: &WebGlProgram, name: &str| -> Result<WebGlUniformLocation, JsValue> {
+            gl.get_uniform_location(p, name)
+                .ok_or_else(|| JsValue::from_str(&format!("no {name}")))
         };
-        gl.clear_color(srgb(0.62), srgb(0.75), srgb(0.88), 1.0);
+        let prog = program(&gl, VS, FS)?;
+        gl.use_program(Some(&prog));
+        let sun = light::sun();
+        gl.uniform3f(Some(&place(&prog, "sun")?), sun.x, sun.y, sun.z);
+        for (name, v) in [
+            ("sun_colour", light::SUN_COLOUR),
+            ("sky_top", light::SKY_TOP),
+            ("sky_horizon", light::SKY_HORIZON),
+            ("ground", light::GROUND),
+        ] {
+            gl.uniform3f(Some(&place(&prog, name)?), v[0], v[1], v[2]);
+        }
+        gl.uniform1f(
+            Some(&place(&prog, "fog")?),
+            light::fog_density(map_lo, map_hi),
+        );
+        gl.uniform1f(
+            Some(&place(&prog, "texel")?),
+            1.0 / light::SHADOW_SIZE as f32,
+        );
+        gl.uniform1i(Some(&place(&prog, "shadow_map")?), 0);
+        gl.uniform1f(
+            Some(&place(&prog, "shadows")?),
+            if cfg.shadows { 1.0 } else { 0.0 },
+        );
+        let main = Shading {
+            view_proj: place(&prog, "view_proj")?,
+            light_vp: place(&prog, "light_vp")?,
+            eye: place(&prog, "eye")?,
+            prog,
+        };
+
+        // The shadow map: a depth picture of the scene from the sun, read back with comparison
+        // (each look says "in light" or "in shadow", blended at the edges).
+        let tex = gl.create_texture().ok_or("no texture")?;
+        gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
+        let size = light::SHADOW_SIZE as i32;
+        gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::DEPTH_COMPONENT24, size, size);
+        for (k, v) in [
+            (GL::TEXTURE_MIN_FILTER, GL::LINEAR),
+            (GL::TEXTURE_MAG_FILTER, GL::LINEAR),
+            (GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE),
+            (GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE),
+            (GL::TEXTURE_COMPARE_MODE, GL::COMPARE_REF_TO_TEXTURE),
+            (GL::TEXTURE_COMPARE_FUNC, GL::LEQUAL),
+        ] {
+            gl.tex_parameteri(GL::TEXTURE_2D, k, v as i32);
+        }
+        let fbo = gl.create_framebuffer().ok_or("no framebuffer")?;
+        gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&fbo));
+        gl.framebuffer_texture_2d(
+            GL::FRAMEBUFFER,
+            GL::DEPTH_ATTACHMENT,
+            GL::TEXTURE_2D,
+            Some(&tex),
+            0,
+        );
+        gl.draw_buffers(&js_sys::Array::of1(&GL::NONE.into()));
+        gl.read_buffer(GL::NONE);
+        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        let sprog = program(&gl, SHADOW_VS, SHADOW_FS)?;
+        let shadow = Shadow {
+            light_vp: place(&sprog, "light_vp")?,
+            prog: sprog,
+            fbo,
+            tex,
+        };
+
+        let kprog = program(&gl, SKY_VS, SKY_FS)?;
+        gl.use_program(Some(&kprog));
+        gl.uniform3f(Some(&place(&kprog, "sun")?), sun.x, sun.y, sun.z);
+        for (name, v) in [
+            ("sky_top", light::SKY_TOP),
+            ("sky_horizon", light::SKY_HORIZON),
+        ] {
+            gl.uniform3f(Some(&place(&kprog, name)?), v[0], v[1], v[2]);
+        }
+        let sky = Sky {
+            inv_vp: place(&kprog, "inv_vp")?,
+            eye: place(&kprog, "eye")?,
+            prog: kprog,
+        };
+        gl.enable(GL::DEPTH_TEST);
         Ok(App {
             gl,
             width,
             height,
-            view_proj,
+            main,
+            shadow,
+            sky,
             map: (map_buf, (verts.len() / 9) as i32),
             parts,
             walkers,
@@ -467,37 +623,14 @@ impl App {
             since: now(),
             ready: false,
             near: cfg.near,
+            shadows: cfg.shadows,
             eye: cfg.eye,
         })
     }
 
-    fn frame(&mut self) {
+    /// Puts every moving thing's matrices into its buffer for this frame.
+    fn upload_instances(&mut self) {
         let gl = &self.gl;
-        let now_ms = now();
-        let dt = ((now_ms - self.last) / 1000.0) as f32;
-        self.last = now_ms;
-        self.walkers
-            .update(((now_ms - self.start) / 1000.0) as f32, dt);
-        if let Some((hero, ground, _)) = &mut self.hero {
-            self.walkers.places(&mut self.others);
-            hero.update(dt, &rr_play::Input::read(), ground, &self.others);
-        }
-        let aspect = self.width as f32 / self.height as f32;
-        #[allow(deprecated)]
-        let vp = Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * {
-            let (eye, at) = match (self.eye, &self.hero) {
-                (_, Some((hero, ..))) => hero.camera(),
-                (Some([eye, at]), _) if !self.near => (eye, at),
-                _ => rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
-            };
-            Mat4::look_at_rh(eye, at, Vec3::Y)
-        };
-        gl.uniform_matrix4fv_with_f32_array(Some(&self.view_proj), false, &vp.to_cols_array());
-        gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
-
-        bind(gl, &self.map.0, None);
-        gl.draw_arrays(GL::TRIANGLES, 0, self.map.1);
-        let n = self.walkers.count() as i32;
         for part in &self.parts {
             self.mats.clear();
             self.walkers.instances(part.node, &mut self.mats);
@@ -507,8 +640,6 @@ impl App {
                 0,
                 &js_sys::Float32Array::from(self.mats.as_slice()),
             );
-            bind(gl, &part.vbuf, Some(&part.inst));
-            gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
         }
         if let Some((hero, _, parts)) = &self.hero {
             for part in parts {
@@ -519,14 +650,10 @@ impl App {
                     0,
                     &js_sys::Float32Array::from(&m[..]),
                 );
-                bind(gl, &part.vbuf, Some(&part.inst));
-                gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
             }
         }
         #[cfg(feature = "physics")]
-        if let Some(b) = &mut self.boxes {
-            b.world.advance(dt);
-            b.world.box_poses(&mut b.poses);
+        if let Some(b) = &self.boxes {
             self.mats.clear();
             for (t, r) in &b.poses {
                 let m = Mat4::from_scale_rotation_translation(
@@ -542,9 +669,116 @@ impl App {
                 0,
                 &js_sys::Float32Array::from(self.mats.as_slice()),
             );
+        }
+    }
+
+    /// Draws everything with the program in use (the sun's depth pass or the picture itself).
+    fn draw_scene(&self) {
+        let gl = &self.gl;
+        bind(gl, &self.map.0, None);
+        gl.draw_arrays(GL::TRIANGLES, 0, self.map.1);
+        let n = self.walkers.count() as i32;
+        for part in &self.parts {
+            bind(gl, &part.vbuf, Some(&part.inst));
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
+        }
+        if let Some((_, _, parts)) = &self.hero {
+            for part in parts {
+                bind(gl, &part.vbuf, Some(&part.inst));
+                gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
+            }
+        }
+        #[cfg(feature = "physics")]
+        if let Some(b) = &self.boxes {
             bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
         }
+    }
+
+    fn frame(&mut self) {
+        use rr_play::light;
+        let now_ms = now();
+        let dt = ((now_ms - self.last) / 1000.0) as f32;
+        self.last = now_ms;
+        self.walkers
+            .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        if let Some((hero, ground, _)) = &mut self.hero {
+            self.walkers.places(&mut self.others);
+            hero.update(dt, &rr_play::Input::read(), ground, &self.others);
+        }
+        #[cfg(feature = "physics")]
+        if let Some(b) = &mut self.boxes {
+            b.world.advance(dt);
+            b.world.box_poses(&mut b.poses);
+        }
+        self.upload_instances();
+
+        let aspect = self.width as f32 / self.height as f32;
+        let ((eye, at), close) = match (self.eye, &self.hero) {
+            (_, Some((hero, ..))) => (hero.camera(), true),
+            (Some([eye, at]), _) if !self.near => ((eye, at), false),
+            _ => (
+                rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
+                self.near,
+            ),
+        };
+        #[allow(deprecated)]
+        let vp =
+            Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
+        let (centre, half) = light::shadow_area(self.map_lo, self.map_hi, close.then_some(at));
+        let light_vp =
+            light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, true);
+        let gl = &self.gl;
+
+        // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
+        if self.shadows {
+            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow.fbo));
+            let size = light::SHADOW_SIZE as i32;
+            gl.viewport(0, 0, size, size);
+            gl.clear(GL::DEPTH_BUFFER_BIT);
+            gl.use_program(Some(&self.shadow.prog));
+            gl.uniform_matrix4fv_with_f32_array(
+                Some(&self.shadow.light_vp),
+                false,
+                &light_vp.to_cols_array(),
+            );
+            gl.enable(GL::POLYGON_OFFSET_FILL);
+            gl.polygon_offset(2.0, 4.0);
+            self.draw_scene();
+            gl.disable(GL::POLYGON_OFFSET_FILL);
+        }
+
+        // 2. The picture: the scene, lit, shadowed and hazy; then the sky, only where nothing else
+        //    is (drawn last at the far end of the depth range, so covered pixels cost nothing).
+        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        gl.viewport(0, 0, self.width as i32, self.height as i32);
+        gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
+        gl.use_program(Some(&self.main.prog));
+        gl.uniform_matrix4fv_with_f32_array(Some(&self.main.view_proj), false, &vp.to_cols_array());
+        gl.uniform_matrix4fv_with_f32_array(
+            Some(&self.main.light_vp),
+            false,
+            &light_vp.to_cols_array(),
+        );
+        gl.uniform3f(Some(&self.main.eye), eye.x, eye.y, eye.z);
+        gl.active_texture(GL::TEXTURE0);
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.tex));
+        self.draw_scene();
+        gl.use_program(Some(&self.sky.prog));
+        gl.uniform_matrix4fv_with_f32_array(
+            Some(&self.sky.inv_vp),
+            false,
+            &vp.inverse().to_cols_array(),
+        );
+        gl.uniform3f(Some(&self.sky.eye), eye.x, eye.y, eye.z);
+        for loc in 0..7 {
+            gl.disable_vertex_attrib_array(loc);
+        }
+        gl.depth_func(GL::LEQUAL);
+        gl.depth_mask(false);
+        gl.draw_arrays(GL::TRIANGLES, 0, 3);
+        gl.depth_mask(true);
+        gl.depth_func(GL::LESS);
         #[cfg(not(feature = "physics"))]
         let _ = dt;
 

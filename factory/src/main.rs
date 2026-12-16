@@ -34,6 +34,23 @@ struct Recipe {
     player: Option<Player>,
     /// Only games with this part get the player built with physics.
     physics: Option<Physics>,
+    #[serde(default)]
+    light: Light,
+}
+
+/// How the game is lit.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Light {
+    /// Shadows from the sun (on by default; off makes slow devices faster).
+    #[serde(default = "yes")]
+    shadows: bool,
+}
+
+impl Default for Light {
+    fn default() -> Light {
+        Light { shadows: true }
+    }
 }
 
 /// The character whoever plays the game moves about.
@@ -288,6 +305,9 @@ fn summary(r: &Recipe) -> String {
             "Physics: {} boxes of {} m dropped within {} m of the centre (Rapier)\n",
             p.boxes, p.box_size, p.spread
         );
+    }
+    if !r.light.shadows {
+        s += "Light: no shadows\n";
     }
     s += &format!(
         "Camera: {}\n",
@@ -960,6 +980,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         })?;
     }
     let (walkers, spacing) = r.crowd.first().map_or((0, 16.0), |c| (c.count, c.spacing));
+    let light = if r.light.shadows {
+        ""
+    } else {
+        ",\"shadows\":false"
+    };
     let physics = r.physics.as_ref().map_or(String::new(), |p| {
         format!(
             ",\"physics\":{{\"boxes\":{},\"box_size\":{},\"spread\":{}}}",
@@ -984,7 +1009,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -1135,6 +1160,14 @@ mod tests {
         let bad =
             toml::from_str::<Recipe>("name='x'\n[map]\nosm='a'\n[physics]\nbox_size=0").unwrap();
         assert!(bad.physics.unwrap().box_size == 0.0); // parses; load() refuses it
+    }
+
+    #[test]
+    fn shadows_can_be_turned_off() {
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\nshadows=false").unwrap();
+        assert!(!r.light.shadows && summary(&r).contains("no shadows"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
+        assert!(r.light.shadows);
     }
 
     #[test]
