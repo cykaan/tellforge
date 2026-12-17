@@ -1153,6 +1153,38 @@ struct Opts {
     sculta: Option<String>,
 }
 
+/// Who must be credited for the data a game is made of, as the game shows it: OpenStreetMap for a
+/// map from it (by place, or an .osm file that is not one of Fl0wers' own made-up samples), and the
+/// source of a terrain file when a `<terrain>.source.txt` next to it says.
+fn credits(dir: &Path, r: &Recipe) -> Vec<String> {
+    let mut out = Vec::new();
+    let osm = match (&r.map.osm, &r.map.place) {
+        (_, Some(_)) => true,
+        (Some(f), _) => {
+            let head: String = fs::read_to_string(dir.join(f))
+                .unwrap_or_default()
+                .chars()
+                .take(2000)
+                .collect();
+            !head.contains("(synthetic)")
+        }
+        _ => false,
+    };
+    if osm {
+        out.push("Harita verisi © OpenStreetMap katkıcıları (ODbL)".to_string());
+    }
+    if let Some(t) = &r.map.terrain {
+        let note = dir.join(t).with_extension("source.txt");
+        if let Ok(text) = fs::read_to_string(note) {
+            let text = text.trim();
+            if !text.is_empty() {
+                out.push(format!("Yükseklik verisi: {text}"));
+            }
+        }
+    }
+    out
+}
+
 fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let dir = recipe.parent().unwrap_or(Path::new("."));
     let work = o.out.join(".work");
@@ -1387,16 +1419,24 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             .collect();
         format!(",\"lamps\":[{}]", list.join(","))
     };
-    let night = if r.light.night() {
-        ",\"night\":true"
+    let credits = credits(dir, r);
+    let credits = if credits.is_empty() {
+        String::new()
     } else {
-        ""
+        let list: Vec<String> = credits.iter().map(|c| json_str(c)).collect();
+        format!(",\"credits\":[{}]", list.join(","))
+    };
+    let night = match (r.light.night(), r.light.smooth) {
+        (true, true) => ",\"night\":true",
+        (true, false) => ",\"night\":true,\"smooth\":false",
+        (false, true) => "",
+        (false, false) => ",\"smooth\":false",
     };
     let eye = eye.map_or(String::new(), |[[a, b, c], [x, y, z]]| {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{night}{lamps}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{night}{credits}{lamps}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -1653,6 +1693,23 @@ mod tests {
         assert!(g.check(false).unwrap_err().contains("[player]"));
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\ncollect=0").unwrap();
         assert!(r.goal.unwrap().check(true).unwrap_err().contains("collect"));
+    }
+
+    #[test]
+    fn games_credit_the_data_they_are_made_of() {
+        let games = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../games"));
+        let read = |g: &str| -> Recipe {
+            toml::from_str(&fs::read_to_string(games.join(g).join("recipe.toml")).unwrap()).unwrap()
+        };
+        // Fl0wers' made-up sample town: nothing to credit.
+        assert!(credits(&games.join("mahalle"), &read("mahalle")).is_empty());
+        // Malatya from OpenStreetMap, hills from Copernicus.
+        let c = credits(&games.join("tepe"), &read("tepe"));
+        assert_eq!(c.len(), 2, "{c:?}");
+        assert!(c[0].contains("OpenStreetMap") && c[1].contains("Copernicus"));
+        // A map by place name comes from OpenStreetMap too.
+        let r: Recipe = toml::from_str("name='x'\n[map]\nplace='Malatya'").unwrap();
+        assert!(credits(Path::new("."), &r)[0].contains("OpenStreetMap"));
     }
 
     #[test]
