@@ -56,6 +56,8 @@ pub struct Plan {
     pub cars: usize,
     /// Walkers that chase the character once it is near (some of `walkers`).
     pub chasers: usize,
+    /// What the chasers are, for how they look ("zombi", "polis"...).
+    pub chaser_look: Option<&'static str>,
     /// Someone to play as.
     pub player: bool,
     pub goal: Option<Goal>,
@@ -97,6 +99,7 @@ impl Default for Plan {
             walkers: 60,
             cars: 0,
             chasers: 0,
+            chaser_look: None,
             player: false,
             goal: None,
             notes: Vec::new(),
@@ -743,6 +746,23 @@ pub fn describe(text: &str) -> Plan {
             used[i] = true;
         }
     }
+    // What chases, said anywhere: how the chasers look.
+    p.chaser_look = w.iter().find_map(|x| {
+        [
+            ("zombi", "zombi"),
+            ("canavar", "zombi"),
+            ("yaratık", "zombi"),
+            ("polis", "polis"),
+            ("asker", "asker"),
+            ("hayalet", "hayalet"),
+            ("haydut", "haydut"),
+            ("katil", "haydut"),
+            ("düşman", "haydut"),
+        ]
+        .iter()
+        .find(|(stem, _)| x.text.starts_with(&fold(stem)))
+        .map(|(_, look)| *look)
+    });
     let (things, rules) = story(&w, &mut used);
     let ruled = !things.is_empty();
     p.things = things;
@@ -1219,8 +1239,16 @@ impl Plan {
         out.push(format!("{} robot sokaklarda yürüyor", self.walkers));
         if self.chasers > 0 && self.player {
             out.push(format!(
-                "{} tanesi yakına gelince seni kovalıyor (koşarak kaçabilirsin)",
-                self.chasers
+                "{} tanesi{} yakına gelince seni kovalıyor (koşarak kaçabilirsin)",
+                self.chasers,
+                match self.chaser_look {
+                    Some("zombi") => " (yeşil giyimli zombiler)",
+                    Some("polis") => " (mavi giyimli polisler)",
+                    Some("asker") => " (haki giyimli askerler)",
+                    Some("hayalet") => " (soluk hayaletler)",
+                    Some("haydut") => " (kırmızı giyimli haydutlar)",
+                    _ => "",
+                }
             ));
         }
         out.push(if self.cars > 0 {
@@ -1347,6 +1375,10 @@ impl Plan {
                 );
             }
             None => s += ",\"goal\":null",
+        }
+        match self.chaser_look {
+            Some(l) => s += &format!(",\"chaser_look\":\"{l}\""),
+            None => s += ",\"chaser_look\":null",
         }
         // The story, as the players' rules read it (things placed on the map when it opens).
         if !self.rules.is_empty() {
@@ -1606,6 +1638,12 @@ mod tests {
         let g = p.goal.unwrap();
         assert!(g.reach && g.collect == 1 && g.seconds == Some(180.0) && g.lives == Some(3));
         assert_eq!(p.name(), "Kaçış");
+        assert_eq!(p.chaser_look, Some("polis"));
+        assert!(p.settings().contains("\"chaser_look\":\"polis\""));
+        assert_eq!(
+            describe("zombiler beni kovalasın").chaser_look,
+            Some("zombi")
+        );
         assert!(p.settings().contains("\"chasers\":20") && p.settings().contains("\"reach\":true"));
         // Gems with chasers: still a gem hunt, now with lives.
         let p = describe("az zombi, 5 taş topla");

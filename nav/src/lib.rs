@@ -110,6 +110,25 @@ impl NavGrid {
         }
     }
 
+    /// No one can stand anywhere in the rectangle from `lo` to `hi` (x, z) any more: something
+    /// solid was put there. Gives how many cells it took.
+    pub fn block(&mut self, lo: [f32; 2], hi: [f32; 2]) -> usize {
+        let cell = |v: f32, o: f32| ((v - o) / self.cell).floor() as i64;
+        let (x0, x1) = (cell(lo[0], self.origin[0]), cell(hi[0], self.origin[0]));
+        let (z0, z1) = (cell(lo[1], self.origin[1]), cell(hi[1], self.origin[1]));
+        let mut n = 0;
+        for z in z0.max(0)..=z1.min(self.h as i64 - 1) {
+            for x in x0.max(0)..=x1.min(self.w as i64 - 1) {
+                let i = z as usize * self.w + x as usize;
+                if !self.heights[i].is_nan() {
+                    self.heights[i] = f32::NAN;
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
     /// How far every cell is from `start` along the ground, metres (infinite where it cannot be
     /// reached).
     pub fn distances(&self, start: usize) -> Vec<f32> {
@@ -1066,6 +1085,24 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn something_solid_takes_the_ground_it_stands_on() {
+        let mut g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 10,
+            h: 10,
+            max_step: 0.5,
+            heights: vec![0.0; 100],
+        };
+        assert_eq!(g.block([2.2, 2.2], [3.8, 4.5]), 2 * 3);
+        assert!(!g.walkable(g.cell_of([3.0, 4.0]).unwrap()));
+        assert!(g.walkable(g.cell_of([4.5, 4.0]).unwrap()));
+        assert!(!g.can_step([1.5, 3.0], [2.5, 3.0]));
+        // Off the map: nothing.
+        assert_eq!(g.block([20.0, 20.0], [30.0, 30.0]), 0);
+    }
 
     #[test]
     fn a_walker_is_put_on_ground_it_can_stand_on() {

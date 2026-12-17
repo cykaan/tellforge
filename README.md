@@ -23,6 +23,7 @@ season = "summer"
 model = "walker.kimilti"
 count = 100
 # chasers = 10               # optional, needs [player]: that many come after the character
+# chaser_look = "zombi"     # optional: dress the chasers (zombi, polis, asker, hayalet, haydut)
 
 [camera]
 view = "far"
@@ -175,6 +176,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 30: rules told in plain Turkish](docs/measurements/2026-12-17-told-rules.md)
 - [Measurement 31: an editor, placing by tapping](docs/measurements/2026-12-17-editor.md)
 - [Measurement 32: things drawn as models](docs/measurements/2026-12-17-looks.md)
+- [Measurement 33: solid places and dressed chasers](docs/measurements/2026-12-17-solid.md)
 
 ## Data in the example games
 

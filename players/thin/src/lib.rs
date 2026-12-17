@@ -104,6 +104,8 @@ struct Config {
     chasers: usize,
     /// Where chasers start, when the page's editor put them (x, z each).
     chasers_at: Vec<[f32; 2]>,
+    /// What the chasers are ("zombi", "polis"...), for how they look.
+    chaser_look: Option<String>,
     /// The names of the character's actions, and whether the game has music.
     actions: Vec<String>,
     music: bool,
@@ -211,6 +213,7 @@ fn game_config() -> Config {
             }),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chasers: get(&c, "chasers").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
+            chaser_look: get(&c, "chaser_look").and_then(|v| v.as_string()),
             chasers_at: get(&c, "chasers_at")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -300,6 +303,7 @@ fn game_config() -> Config {
         cars: 0,
         chasers: 0,
         chasers_at: Vec::new(),
+        chaser_look: None,
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
@@ -575,6 +579,10 @@ struct App {
     /// Models of things by name, and which thing each draws this frame.
     looks: Vec<(String, (Effect, u32))>,
     look_draw: Vec<(usize, usize)>,
+    /// Where each model is solid (as made: lowest x z, highest x z), and which things already
+    /// took their ground.
+    solid: Vec<Vec<[f32; 4]>>,
+    blocked: Vec<bool>,
     events: rr_play::rules::Events,
 }
 
@@ -729,6 +737,9 @@ impl App {
                 };
                 w.chasers(cfg.chasers, rr_play::rules::CHASE, start);
                 w.chasers_at(&cfg.chasers_at);
+                if let Some(what) = &cfg.chaser_look {
+                    w.dress_chasers(what);
+                }
                 w
             }
             _ => {
@@ -1193,6 +1204,7 @@ impl App {
         // Models of things, by name: loaded whole, drawn where the thing is.
         let mut looks = Vec::new();
         let mut reaches = Vec::new();
+        let mut solid = Vec::new();
         for (k, name) in cfg.looks.iter().enumerate() {
             let Ok(b) = fetch(&format!("look-{k}.bin")).await else {
                 continue;
@@ -1204,6 +1216,7 @@ impl App {
                 .map(|c| f32::from_le_bytes(*c))
                 .collect();
             reaches.push((name.clone(), rr_play::reach_of(&v)));
+            solid.push(rr_play::solid_of(&v));
             looks.push((
                 name.clone(),
                 (effect_from(&device, &v, 1), (v.len() / 9) as u32),
@@ -1297,6 +1310,8 @@ impl App {
             knocked_now: 0,
             looks,
             look_draw: Vec::new(),
+            solid,
+            blocked: Vec::new(),
             hero_was: None,
             stumble: Default::default(),
             swing: None,
@@ -1536,6 +1551,40 @@ impl App {
         }
     }
 
+    /// Places shown as models are solid: the ground under their walls is taken, for the walkers
+    /// and the character (once each, when they first show).
+    fn block_solids(&mut self) {
+        let Some((sc, ..)) = &self.script else {
+            return;
+        };
+        self.blocked.resize(sc.things.len(), false);
+        let mut rects = Vec::new();
+        for (i, t) in sc.things.iter().enumerate() {
+            if t.kind != rr_play::script::Kind::Zone || !t.shown || !t.looked || self.blocked[i] {
+                continue;
+            }
+            self.blocked[i] = true;
+            if let Some(k) = self.looks.iter().position(|l| l.0 == t.name) {
+                rects.extend(
+                    self.solid[k]
+                        .iter()
+                        .map(|r| [r[0] + t.at.x, r[1] + t.at.z, r[2] + t.at.x, r[3] + t.at.z]),
+                );
+            }
+        }
+        if rects.is_empty() {
+            return;
+        }
+        self.walkers.block(&rects);
+        if let Some((_, ground, _)) = &mut self.hero {
+            let cells: usize = rects
+                .iter()
+                .map(|r| ground.block([r[0], r[1]], [r[2], r[3]]))
+                .sum();
+            log(&format!("rr-solid cells={cells}"));
+        }
+    }
+
     /// Rain or snow around what the camera looks at, and dust where boxes landed.
     fn move_effects(&mut self, dt: f32, at: Vec3, eye: Vec3) {
         #[cfg(feature = "physics")]
@@ -1764,6 +1813,7 @@ impl App {
         self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Crowd, now());
         self.play_rules(dt);
+        self.block_solids();
         self.prof.lap(Stage::Rules, now());
         if let Some((hero, _, parts)) = &self.hero {
             for (part, buf) in parts {

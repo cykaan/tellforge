@@ -173,6 +173,42 @@ pub fn reach_of(baked: &[f32]) -> f32 {
         .fold(0.0, f32::max)
 }
 
+/// Where a baked model (`baked`) is solid, along the ground: the x z extent (lowest x, lowest z,
+/// highest x, highest z) of each of its triangles that stands from near the ground to above a
+/// person's waist (walls, posts, a tower's side). A bridge's deck or a pier, up off the ground or
+/// low, is walked over, not around.
+pub fn solid_of(baked: &[f32]) -> Vec<[f32; 4]> {
+    baked
+        .as_chunks::<27>()
+        .0
+        .iter()
+        .filter_map(|t| {
+            let ys = [t[1], t[10], t[19]];
+            let lo = ys.iter().copied().fold(f32::MAX, f32::min);
+            let hi = ys.iter().copied().fold(f32::MIN, f32::max);
+            (lo < 0.6 && hi > 1.2).then(|| {
+                let xs = [t[0], t[9], t[18]];
+                let zs = [t[2], t[11], t[20]];
+                let min = |v: [f32; 3]| v.iter().copied().fold(f32::MAX, f32::min);
+                let max = |v: [f32; 3]| v.iter().copied().fold(f32::MIN, f32::max);
+                [min(xs), min(zs), max(xs), max(zs)]
+            })
+        })
+        .collect()
+}
+
+/// Walkers keep off what is solid: the rectangles (lowest x, lowest z, highest x, highest z) are
+/// ground no one stands on any more.
+impl Walkers {
+    pub fn block(&mut self, rects: &[[f32; 4]]) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            for r in rects {
+                o.ground.block([r[0], r[1]], [r[2], r[3]]);
+            }
+        }
+    }
+}
+
 /// Where a model's body is, along the ground, in its root's own terms (y is 0): the middle of all
 /// its triangles at the start of its show.
 pub fn body_centre(model: &rr_format::Model, rig: &mut Rig) -> Vec3 {
@@ -286,6 +322,9 @@ pub struct Walkers {
     legs: f32,
     /// Walkers knocked down by the character: each one's fall (by walker).
     falls: Vec<stumble::Stumble>,
+    /// How chasers look, if not like the others: a turn of their clothes' colour and how light
+    /// their dark clothes are (see `look`).
+    chaser_look: Option<[f32; 2]>,
 }
 
 /// A camera's view space as six planes, to tell what it can see.
@@ -359,6 +398,18 @@ pub fn look(i: usize) -> [f32; 3] {
     [hue, dark, size]
 }
 
+/// How chasers of a kind look (see `Walkers::dress_chasers`).
+pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
+    Some(match what {
+        "zombi" | "canavar" | "yaratık" => [0.3, 0.0],
+        "polis" => [0.6, 1.5],
+        "asker" => [0.22, 1.5],
+        "hayalet" => [0.5, 7.0],
+        "haydut" | "katil" | "düşman" => [0.95, 0.0],
+        _ => return None,
+    })
+}
+
 /// The colour of the mark over a chaser's head; above 1, so it glows at night.
 pub const MARK: [f32; 3] = [2.2, 0.12, 0.08];
 /// How high over the ground a chaser's mark floats, metres.
@@ -384,6 +435,7 @@ impl Walkers {
             clocks: Vec::new(),
             legs: 0.0,
             falls: Vec::new(),
+            chaser_look: None,
         }
     }
 
@@ -439,6 +491,7 @@ impl Walkers {
             clocks,
             legs: legs.max(0.1),
             falls: Vec::new(),
+            chaser_look: None,
         }
     }
 
@@ -498,6 +551,12 @@ impl Walkers {
             o.crowd.chasers = (now + n).clamp(0, o.crowd.walkers.len() as i32) as usize;
             o.crowd.chase_speed = rules::CHASE;
         }
+    }
+
+    /// How the chasers look, by what they are: "zombi" (green), "polis" (blue, dark trousers),
+    /// "asker" (olive), "hayalet" (pale), "haydut" (red); anything else, like the others.
+    pub fn dress_chasers(&mut self, what: &str) {
+        self.chaser_look = chaser_look(what);
     }
 
     /// Where the one the chasers come after is (x, z), or none. Set before each step.
@@ -787,12 +846,17 @@ impl Walkers {
                     out.extend((Mat4::from_translation(p) * self.mats[node]).to_cols_array());
                 }
             }
-            Mode::OwnWay(_) => {
+            Mode::OwnWay(o) => {
                 for &i in &self.drawn {
                     let mut m = self.mats[i as usize * n + node].to_cols_array();
                     // Each walker's own colours ride in the matrix's bottom row (always 0 0 0 1
-                    // otherwise); the players' shaders take them out.
-                    let [hue, dark, _] = look(i as usize);
+                    // otherwise); the players' shaders take them out. Chasers may all look alike.
+                    let [mut hue, mut dark, _] = look(i as usize);
+                    if let Some([h, d]) = self.chaser_look
+                        && (i as usize) < o.crowd.chasers
+                    {
+                        (hue, dark) = (h.max(0.001), d);
+                    }
                     m[3] = hue;
                     m[7] = dark;
                     out.extend(m);
@@ -1028,6 +1092,19 @@ mod tests {
             [inst[3], inst[7], inst[11], inst[15]],
             [look(0)[0], look(0)[1], 0.0, 1.0]
         );
+    }
+
+    #[test]
+    fn walls_are_solid_and_a_deck_is_not() {
+        // A wall from the ground to 3 m, and a deck 0.8 m up: one triangle each.
+        let v = |x: f32, y: f32, z: f32| [x, y, z, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0];
+        let tri = |a: [f32; 9], b: [f32; 9], c: [f32; 9]| [a, b, c].concat();
+        let mesh = [
+            tri(v(0.0, 0.0, 0.0), v(2.0, 0.0, 0.0), v(2.0, 3.0, 0.1)),
+            tri(v(0.0, 0.8, 0.0), v(5.0, 0.8, 0.0), v(5.0, 0.8, 2.0)),
+        ]
+        .concat();
+        assert_eq!(solid_of(&mesh), [[0.0, 0.0, 2.0, 0.1]]);
     }
 
     #[test]
