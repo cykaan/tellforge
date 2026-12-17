@@ -10,6 +10,7 @@ use glam::{Mat4, Quat, Vec3};
 pub mod describe;
 pub mod edit;
 pub mod effects;
+pub mod flight;
 mod hero;
 pub mod lamps;
 pub mod light;
@@ -56,6 +57,23 @@ pub fn car_asked(state: u8) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn car_asked(_state: u8) -> bool {
     false
+}
+
+/// How the page asks to go up (1) or down (-1) while flying: `window.RR_INPUT[5]`.
+#[cfg(target_arch = "wasm32")]
+pub fn lift() -> f32 {
+    use wasm_bindgen::JsCast;
+    js_sys::Reflect::get(&js_sys::global(), &"RR_INPUT".into())
+        .ok()
+        .and_then(|a| a.dyn_ref::<js_sys::Array>().map(|a| a.get(5)))
+        .and_then(|v| v.as_f64())
+        .map_or(0.0, |v| v as f32)
+}
+
+/// Outside the browser no one flies.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn lift() -> f32 {
+    0.0
 }
 
 /// A camera's view (for `Mat4::look_at_rh`): from far, the whole map seen from the south and above;

@@ -368,6 +368,9 @@ struct Player {
     /// Clips for the keys 1, 2, 3...: "savur", or "takla 2" to go 2 metres ahead meanwhile.
     #[serde(default)]
     actions: Vec<String>,
+    /// A helicopter parked near the start, for the character to fly.
+    #[serde(default)]
+    heli: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -1560,9 +1563,10 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             .collect();
         let names: Vec<String> = m.clips[3..].iter().map(|c| json_str(&c.name)).collect();
         hero = format!(
-            ",\"player\":[{}],\"actions\":[{}]",
+            ",\"player\":[{}],\"actions\":[{}],\"heli\":{}",
             numbers.join(","),
-            names.join(",")
+            names.join(","),
+            p.heli
         );
         if let Some(goal) = &r.goal {
             let run = n[0].hypot(n[1]);

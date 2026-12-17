@@ -102,6 +102,8 @@ struct Config {
     detail: bool,
     /// How many cars drive on the roads.
     cars: usize,
+    /// A helicopter parked near the character's start, to fly.
+    heli: bool,
     /// How many walkers chase the character once it is near (the first ones).
     chasers: usize,
     /// Where chasers start, when the page's editor put them (x, z each).
@@ -216,6 +218,7 @@ fn game_config() -> Config {
                         .unwrap_or(false),
                 )
             }),
+            heli: get(&c, "heli").is_some_and(|v| v.is_truthy()),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chasers: get(&c, "chasers").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chaser_look: get(&c, "chaser_look").and_then(|v| v.as_string()),
@@ -317,6 +320,7 @@ fn game_config() -> Config {
         weather: weather_asked(None),
         night: night_asked(false),
         cars: 0,
+        heli: false,
         chasers: 0,
         chasers_at: Vec::new(),
         chaser_look: None,
@@ -568,6 +572,10 @@ struct App {
     /// The game's rules and the gems' mesh, and what happened in the last step.
     /// Cars on the roads, and their meshes (one for each paint).
     traffic: Option<(rr_play::traffic::Traffic, Vec<Effect>)>,
+    /// The helicopter, its body and its rotor (with their corners), and whether the character
+    /// flies it.
+    heli: Option<(rr_play::flight::Heli, Effect, u32, Effect, u32)>,
+    flying: bool,
     /// The camera that follows a walker, and where it has open sky.
     follow: rr_play::Follow,
     sky_bits: Vec<u8>,
@@ -867,6 +875,14 @@ impl App {
         for p in &map.positions {
             map_lo = map_lo.min(Vec3::from(*p));
             map_hi = map_hi.max(Vec3::from(*p));
+        }
+        // A helicopter to fly, parked on open ground near the character.
+        let heli = match (&hero, cfg.heli) {
+            (Some((h, ground, _)), true) => rr_play::flight::Heli::parked(h.pos, ground, map_hi.y),
+            _ => None,
+        };
+        if let Some(h) = &heli {
+            log(&format!("rr-heli {:.1} {:.1}", h.pos[0], h.pos[1]));
         }
 
         // The walker: one buffer per mesh, in the node's own space.
@@ -1228,6 +1244,16 @@ impl App {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
         };
+        let heli = heli.map(|h| {
+            let (b, r) = (rr_play::flight::body_mesh(), rr_play::flight::rotor_mesh());
+            (
+                h,
+                effect_from(&device, &b, 1),
+                (b.len() / 9) as u32,
+                effect_from(&device, &r, 1),
+                (r.len() / 9) as u32,
+            )
+        });
         let traffic = traffic.map(|t| {
             let meshes = rr_play::traffic::COLOURS
                 .iter()
@@ -1396,6 +1422,8 @@ impl App {
             music: cfg.music,
             follow: Default::default(),
             traffic,
+            heli,
+            flying: false,
             sky_bits,
             events: Default::default(),
         })
@@ -1475,6 +1503,14 @@ impl App {
             self.drew(12 * b.poses.len() as u64);
             pass.draw(0..36, 0..b.poses.len() as u32);
         }
+        if let Some((_, body, nb, rotor, nr)) = &self.heli {
+            for (e, n) in [(body, *nb), (rotor, *nr)] {
+                pass.set_vertex_buffer(0, e.vbuf.slice(..));
+                pass.set_vertex_buffer(1, e.inst.slice(..));
+                self.drew(u64::from(n) / 3);
+                pass.draw(0..n, 0..1);
+            }
+        }
         if let Some((t, meshes)) = &self.traffic {
             let corners = rr_play::traffic::CORNERS;
             for (paint, mesh) in meshes.iter().enumerate() {
@@ -1520,7 +1556,9 @@ impl App {
             .others
             .iter()
             .enumerate()
-            .filter(|(i, _)| !in_car && !self.walkers.is_down(*i) && !self.walkers.is_animal(*i))
+            .filter(|(i, _)| {
+                !in_car && !self.flying && !self.walkers.is_down(*i) && !self.walkers.is_animal(*i)
+            })
             .map(|(_, p)| *p)
             .collect();
         game.play(dt, hero, &catchers, &mut self.events);
@@ -1807,40 +1845,98 @@ impl App {
             } else {
                 input
             };
-            // Into a car or out of it (E); in one, the car goes as the character is told.
+            // Into a car or the helicopter, or out of it (E); in one, it goes as the character
+            // is told.
             let near_car = self
                 .traffic
                 .as_ref()
                 .and_then(|(t, _)| t.nearest(hero.pos, rr_play::traffic::REACH));
-            let state = match (self.driving, near_car) {
-                (Some(_), _) => 2,
-                (None, Some(_)) if !self.stumble.down() => 1,
+            let near_heli = !self.flying
+                && self
+                    .heli
+                    .as_ref()
+                    .is_some_and(|(h, ..)| h.near(hero.pos, ground));
+            let up = !self.stumble.down();
+            let state = match (self.driving, self.flying, near_heli, near_car) {
+                (Some(_), ..) => 2,
+                (_, true, ..) => 4,
+                (None, false, true, _) if up => 3,
+                (None, false, false, Some(_)) if up => 1,
                 _ => 0,
             };
-            if rr_play::car_asked(state)
-                && !paused
-                && let Some((t, _)) = &mut self.traffic
-            {
-                match self.driving {
-                    Some(i) => {
-                        if let Some(p) = t.get_out(i, ground) {
+            if rr_play::car_asked(state) && !paused {
+                match state {
+                    4 => {
+                        if let Some((h, ..)) = &mut self.heli
+                            && let Some(p) = h.get_out(ground)
+                        {
                             hero.pos = p;
-                            self.driving = None;
+                            h.manned = false;
+                            self.flying = false;
                             self.hero_was = None;
-                            log("rr-drive out");
+                            log("rr-fly out");
                         }
                     }
-                    None => {
-                        if let (1, Some(i)) = (state, near_car) {
-                            t.take(i);
-                            self.driving = Some(i);
+                    3 => {
+                        if let Some((h, ..)) = &mut self.heli {
+                            h.manned = true;
+                            self.flying = true;
                             self.swing = None;
-                            log("rr-drive in");
+                            log("rr-fly in");
+                        }
+                    }
+                    _ => {
+                        if let Some((t, _)) = &mut self.traffic {
+                            match self.driving {
+                                Some(i) => {
+                                    if let Some(p) = t.get_out(i, ground) {
+                                        hero.pos = p;
+                                        self.driving = None;
+                                        self.hero_was = None;
+                                        log("rr-drive out");
+                                    }
+                                }
+                                None => {
+                                    if let (1, Some(i)) = (state, near_car) {
+                                        t.take(i);
+                                        self.driving = Some(i);
+                                        self.swing = None;
+                                        log("rr-drive in");
+                                    }
+                                }
+                            }
                         }
                     }
                 }
             }
-            if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
+            // The helicopter: its rotor turns down when left; flown, it carries the character.
+            if let Some((h, ..)) = &mut self.heli {
+                let bumped = if self.flying {
+                    h.step(
+                        dt,
+                        input.ahead,
+                        input.right,
+                        rr_play::lift(),
+                        input.run,
+                        ground,
+                    )
+                } else {
+                    h.step(dt, 0.0, 0.0, 0.0, false, ground)
+                };
+                if self.flying {
+                    (hero.pos, hero.y, hero.yaw) = (h.pos, h.y, h.yaw);
+                    if bumped > 3.0
+                        && let Some(a) = &mut self.audio
+                    {
+                        a.thud(0.0, (bumped / 10.0).min(1.0));
+                    }
+                }
+            }
+            if self.flying {
+                // Up there the crowd does not make way, nor do chasers come after it.
+                self.hero_draw = Mat4::IDENTITY;
+                self.hero_was = Some(hero.pos);
+            } else if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
                 let bumped = t.drive(i, dt, input.ahead, input.right, input.run, ground);
                 let c = &t.cars[i];
                 let vel = [c.yaw.sin() * c.speed, c.yaw.cos() * c.speed];
@@ -1994,9 +2090,9 @@ impl App {
         if let Some((hero, _, parts)) = &self.hero {
             for (part, buf) in parts {
                 // In a car it is not seen.
-                let m = match self.driving {
-                    Some(_) => Mat4::from_scale(Vec3::ZERO),
-                    None => self.hero_draw * hero.node(part.node),
+                let m = match (self.driving, self.flying) {
+                    (None, false) => self.hero_draw * hero.node(part.node),
+                    _ => Mat4::from_scale(Vec3::ZERO),
                 }
                 .to_cols_array();
                 self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&m));
@@ -2021,6 +2117,12 @@ impl App {
             mats.clear();
             self.walkers.instances(part.node, &mut mats);
             self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&mats));
+        }
+        if let Some((h, body, _, rotor, _)) = &self.heli {
+            for (e, m) in [(body, h.body()), (rotor, h.rotor())] {
+                self.queue
+                    .write_buffer(&e.inst, 0, bytemuck::cast_slice(&m));
+            }
         }
         if let Some((t, meshes)) = &self.traffic {
             for (paint, mesh) in meshes.iter().enumerate() {
@@ -2059,9 +2161,13 @@ impl App {
         let page = rr_play::edit::page_camera();
         let ((eye, at), close) = match (self.eye, &self.hero) {
             (_, Some((hero, ..))) => (
-                self.driving
-                    .and_then(|i| self.traffic.as_ref()?.0.camera(i))
-                    .unwrap_or_else(|| hero.camera()),
+                match (&self.heli, self.flying) {
+                    (Some((h, ..)), true) => h.camera(),
+                    _ => self
+                        .driving
+                        .and_then(|i| self.traffic.as_ref()?.0.camera(i))
+                        .unwrap_or_else(|| hero.camera()),
+                },
                 true,
             ),
             // The editor moves and zooms the view.
