@@ -1,6 +1,7 @@
 //! `rr`: Rustreal's factory. Reads a recipe, runs Fl0wers (level), kımıltı and Sculta-TR
 //! (moving models), and writes a folder that opens as the game in any browser.
 
+mod app;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -1569,8 +1570,27 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         js += &format!("{}:\"{}\",\n", json_str(name), base64(data));
     }
     js += "};\n";
-    fs::write(o.out.join("game.js"), js).map_err(|e| e.to_string())?;
+    fs::write(o.out.join("game.js"), &js).map_err(|e| e.to_string())?;
     fs::remove_dir_all(&work).ok();
+
+    // 6. What makes it an app: a manifest, an icon, and a service worker that keeps its files.
+    let write = |f: &str, data: &[u8]| fs::write(o.out.join(f), data).map_err(|e| e.to_string());
+    for size in [192, 512] {
+        write(
+            &format!("icon-{size}.png"),
+            &app::png(size, size, &app::icon(size)),
+        )?;
+    }
+    write(
+        "manifest.webmanifest",
+        app::manifest(&r.name, json_str).as_bytes(),
+    )?;
+    let wasm = fs::read(o.out.join("rr_bg.wasm")).unwrap_or_default();
+    let page = fs::read(o.out.join("index.html")).unwrap_or_default();
+    write(
+        "sw.js",
+        app::service_worker(&app::version(&[js.as_bytes(), &wasm, &page])).as_bytes(),
+    )?;
 
     let size = |f: &str| fs::metadata(o.out.join(f)).map_or(0, |m| m.len());
     let total: u64 = ["index.html", "rr.js", "rr_bg.wasm", "game.js"]

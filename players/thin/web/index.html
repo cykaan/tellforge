@@ -2,6 +2,13 @@
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Rustreal</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0a101c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="claude:search" content="A small 3D game built by the Rustreal engine, running in the browser. It draws a town with walking robots and shows load time and frames per second live. Buttons change the number of robots and the camera distance.">
 <style>
 :root{color-scheme:dark}
@@ -63,6 +70,11 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
 <script type="module">
+// Installed as an app, the game keeps its files and starts without the internet (sw.js, made by the
+// factory). Where that is not allowed (a page inside another, no sw.js), it simply runs as a page.
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  fetch('sw.js', { method: 'HEAD' }).then(r => { if (r.ok) navigator.serviceWorker.register('sw.js').catch(() => {}); }).catch(() => {});
+}
 {
   // game.js comes from the factory: the recipe's settings plus the model files.
   const $ = id => document.getElementById(id), samples = [];

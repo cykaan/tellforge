@@ -59,6 +59,10 @@ cargo run --release -p rr-factory -- check games/mahalle/recipe.toml
 cargo run --release -p rr-factory -- build games/mahalle/recipe.toml -o out/mahalle
 ```
 
+Every built game is also an installable web app (a manifest, an icon and a service worker that
+keeps its files): served from an `https://` address of its own, "Add to Home Screen" on a phone or
+"Install" in a desktop browser puts it there, full screen, and it starts without the internet.
+
 `out/mahalle` is the whole game: open its `index.html` through any web server. `fl0wers`, `kimilti`
 and `sculta` must be on PATH (or pass `--fl0wers`, `--kimilti`, `--sculta`).
 
@@ -141,6 +145,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 19: bumping into people, music and action sounds](docs/measurements/2026-12-17-bumps-and-music.md)
 - [Measurement 20: where a frame's time goes](docs/measurements/2026-12-17-prof.md)
 - [Measurement 21: cars](docs/measurements/2026-12-17-traffic.md)
+- [Measurement 22: games as apps](docs/measurements/2026-12-17-app.md)
 
 ## Data in the example games
 
