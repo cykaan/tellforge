@@ -19,6 +19,20 @@ pub struct Audio {
     /// When the sounds playing now end (context time, seconds).
     ends: Vec<f64>,
     seed: u32,
+    music: Option<Playing>,
+}
+
+pub mod music;
+pub use music::Mood;
+
+/// Music going on: its own level, its feel, and the next step to play (and when).
+struct Playing {
+    out: GainNode,
+    mood: Mood,
+    step: u32,
+    next: f64,
+    seed: u32,
+    notes: Vec<music::Note>,
 }
 
 /// What the place sounds like when nothing happens.
@@ -72,6 +86,7 @@ impl Audio {
             noise,
             ends: Vec::new(),
             seed,
+            music: None,
         };
         a.place(ambient);
         Some(a)
@@ -309,6 +324,162 @@ impl Audio {
             self.tune(&[523.3, 659.3, 784.0, 1046.5], 0.12, 0.18, 0.6);
         } else {
             self.tune(&[392.0, 329.6, 261.6], 0.2, 0.18, 0.7);
+        }
+    }
+
+    /// Starts music of this `mood` (or changes it), quietly under everything else.
+    pub fn music(&mut self, mood: Mood) {
+        if let Some(m) = &mut self.music {
+            m.mood = mood;
+            return;
+        }
+        let Ok(out) = self.ctx.create_gain() else {
+            return;
+        };
+        out.gain().set_value(0.22);
+        if out.connect_with_audio_node(&self.out).is_err() {
+            return;
+        }
+        let next = self.ctx.current_time() + 0.3;
+        let seed = self.seed;
+        self.music = Some(Playing {
+            out,
+            mood,
+            step: 0,
+            next,
+            seed,
+            notes: Vec::new(),
+        });
+    }
+
+    /// Plays the music's next notes, a little ahead of time; call every frame. `urgent` music goes
+    /// faster (the clock is running out).
+    pub fn tick_music(&mut self, urgent: bool) {
+        let now = self.ctx.current_time();
+        let Some(mut m) = self.music.take() else {
+            return;
+        };
+        // After a pause (the page hidden) start again from now rather than catching up.
+        if m.next < now {
+            m.next = now + 0.05;
+        }
+        while m.next < now + 0.6 {
+            music::notes(m.step, m.mood, m.seed, &mut m.notes);
+            for n in &m.notes {
+                let _ = if n.pad {
+                    self.pad(m.next, n, &m.out)
+                } else {
+                    self.pluck(m.next, n, &m.out)
+                };
+            }
+            m.step = m.step.wrapping_add(1);
+            m.next += music::STEP / if urgent { 1.35 } else { 1.0 };
+        }
+        self.music = Some(m);
+    }
+
+    /// A held chord tone: two slightly apart soft waves, slowly in and out.
+    fn pad(&self, t: f64, n: &music::Note, to: &GainNode) -> Option<()> {
+        let filter = self.ctx.create_biquad_filter().ok()?;
+        filter.set_type(BiquadFilterType::Lowpass);
+        filter.frequency().set_value(900.0);
+        let env = self.ctx.create_gain().ok()?;
+        let g = env.gain();
+        let top = 0.045 * n.loud;
+        g.set_value_at_time(0.0, t).ok()?;
+        g.linear_ramp_to_value_at_time(top, t + 1.2).ok()?;
+        g.set_value_at_time(top, t + (n.length - 1.5).max(1.3))
+            .ok()?;
+        g.linear_ramp_to_value_at_time(0.0, t + n.length).ok()?;
+        filter.connect_with_audio_node(&env).ok()?;
+        env.connect_with_audio_node(to).ok()?;
+        for detune in [1.0f32, 1.004] {
+            let osc = self.ctx.create_oscillator().ok()?;
+            osc.set_type(web_sys::OscillatorType::Triangle);
+            osc.frequency().set_value(n.hz * detune);
+            osc.connect_with_audio_node(&filter).ok()?;
+            let s: &web_sys::AudioScheduledSourceNode = osc.as_ref();
+            s.start_with_when(t).ok()?;
+            s.stop_with_when(t + n.length + 0.05).ok()?;
+        }
+        Some(())
+    }
+
+    /// A plucked note: quick to sound, slow to fade.
+    fn pluck(&self, t: f64, n: &music::Note, to: &GainNode) -> Option<()> {
+        let out: AudioNode = to.clone().into();
+        self.knock(t, n.hz, n.hz * 1.001, 0.07 * n.loud, n.length, &out)
+    }
+
+    /// A swing through the air (an action): noise swept up and down, `long` seconds.
+    pub fn whoosh(&mut self, long: f64) {
+        let go = || -> Option<()> {
+            let t = self.ctx.current_time();
+            let src = self.ctx.create_buffer_source().ok()?;
+            src.set_buffer(Some(&self.noise));
+            let filter = self.ctx.create_biquad_filter().ok()?;
+            filter.set_type(BiquadFilterType::Bandpass);
+            filter.q().set_value(1.2);
+            let f = filter.frequency();
+            f.set_value_at_time(400.0, t).ok()?;
+            f.exponential_ramp_to_value_at_time(1800.0, t + long * 0.45)
+                .ok()?;
+            f.exponential_ramp_to_value_at_time(500.0, t + long).ok()?;
+            let env = self.ctx.create_gain().ok()?;
+            let g = env.gain();
+            g.set_value_at_time(0.0, t).ok()?;
+            g.linear_ramp_to_value_at_time(0.22, t + long * 0.4).ok()?;
+            g.linear_ramp_to_value_at_time(0.0, t + long).ok()?;
+            src.connect_with_audio_node(&filter).ok()?;
+            filter.connect_with_audio_node(&env).ok()?;
+            env.connect_with_audio_node(&self.out).ok()?;
+            src.start_with_when(t).ok()?;
+            let s: &web_sys::AudioScheduledSourceNode = src.as_ref();
+            s.stop_with_when(t + long + 0.02).ok()
+        };
+        let _ = go();
+    }
+
+    /// Something landing or hitting, `after` seconds from now.
+    pub fn thud(&mut self, after: f64, hard: f32) {
+        let t = self.ctx.current_time() + after;
+        let out: AudioNode = self.out.clone().into();
+        let _ = self.knock(t, 140.0, 50.0, 0.35 * hard, 0.25, &out);
+        let _ = self.burst(
+            t,
+            BiquadFilterType::Lowpass,
+            700.0,
+            0.7,
+            0.15 * hard,
+            0.12,
+            &out,
+        );
+    }
+
+    /// The sound of a player's action, by its name: a swing, a kick (a swing and a hit), a roll (a
+    /// long swing and a landing); a greeting makes none.
+    pub fn action(&mut self, name: &str) {
+        let n = name.to_lowercase();
+        if ["selam", "wave", "greet", "bekle"]
+            .iter()
+            .any(|w| n.contains(w))
+        {
+            return;
+        }
+        if ["tekme", "kick", "vur", "punch", "yumruk"]
+            .iter()
+            .any(|w| n.contains(w))
+        {
+            self.whoosh(0.2);
+            self.thud(0.15, 0.6);
+        } else if ["takla", "roll", "zıpla", "zipla", "jump", "atla"]
+            .iter()
+            .any(|w| n.contains(w))
+        {
+            self.whoosh(0.45);
+            self.thud(0.6, 1.0);
+        } else {
+            self.whoosh(0.3);
         }
     }
 

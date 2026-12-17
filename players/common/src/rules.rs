@@ -6,8 +6,9 @@ use glam::{Mat4, Quat, Vec3};
 
 /// How near (metres, along the ground) the character must come to take a gem.
 pub const REACH: f32 = 1.4;
-/// How near a walker must come to catch the character.
-pub const CAUGHT: f32 = 0.8;
+/// How near a walker must come to catch the character (a touch: the character is kept 0.8 m from
+/// walkers, see `stumble::GAP`).
+pub const CAUGHT: f32 = 0.85;
 /// After being caught, this many seconds when it cannot be caught again.
 pub const GRACE: f32 = 2.0;
 /// At the start too, to get out of the crowd it starts in.

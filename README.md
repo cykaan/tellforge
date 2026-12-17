@@ -38,6 +38,7 @@ detail = false               # surface grain and patches (no texture files) are 
 
 [sound]                      # optional; made on the spot, no sound files
 ambient = "wind"             # "city" (the default), "wind" or "none"; on = false: no sound
+music = false                # quiet music made on the spot is on unless turned off
 
 [goal]                       # optional, needs [player]: gems to collect
 collect = 12                 # taking them all wins
@@ -98,6 +99,9 @@ from the clips themselves, so its feet do not slide. Full example:
   uses it to find the ground walkers can use
 - `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
+- `players/common/src/stumble.rs`: the character cannot pass through walkers, and falls when it runs
+  into one
+- `players/audio/src/music.rs`: the music, made on the spot
 - `players/common/src/rules.rs`: game rules (gems, clock, lives, winning and losing), apart
   from the character itself
 - `players/common/src/lamps.rs`: street lamps and the light of the nearest ones at night
@@ -129,6 +133,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 16: smooth edges](docs/measurements/2026-12-17-edges.md)
 - [Measurement 17: surfaces without textures](docs/measurements/2026-12-17-surfaces.md)
 - [Measurement 18: far walkers drawn plainly](docs/measurements/2026-12-17-far-walkers.md)
+- [Measurement 19: bumping into people, music and action sounds](docs/measurements/2026-12-17-bumps-and-music.md)
 
 ## Data in the example games
 
