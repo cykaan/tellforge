@@ -70,8 +70,8 @@ pub struct Game {
     /// A race: the gems are checkpoints, taken one after another in their order; only the next
     /// one is shown.
     pub ordered: bool,
-    /// The game has rules of its own (`script`): only they win it (a clock running out or lives
-    /// running out still lose it).
+    /// The game has rules of its own (`script`): only they win it, also when every gem is taken
+    /// (a clock running out or lives running out still lose it).
     pub scripted: bool,
     grace: f32,
     clock: f32,
@@ -158,7 +158,7 @@ impl Game {
         }
         self.state = if self.scripted && self.state != State::Playing {
             self.state
-        } else if self.total() > 0 && self.taken() == self.total() {
+        } else if self.total() > 0 && self.taken() == self.total() && !self.scripted {
             State::Won
         } else if self.lives == Some(0) {
             State::Caught
