@@ -32,12 +32,15 @@ impl Base {
     }
 }
 
-/// What to collect, in how long, with how many lives.
+/// What to do: collect gems, get to one place far away (`reach`), or, with nothing to collect, hold
+/// out till the clock runs out; in how long, with how many lives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Goal {
+    /// Gems to collect; 0: hold out.
     pub collect: usize,
     pub seconds: Option<f32>,
     pub lives: Option<u32>,
+    pub reach: bool,
 }
 
 /// A game, as understood from a description.
@@ -49,6 +52,8 @@ pub struct Plan {
     pub weather: Option<(&'static str, f32)>,
     pub walkers: usize,
     pub cars: usize,
+    /// Walkers that chase the character once it is near (some of `walkers`).
+    pub chasers: usize,
     /// Someone to play as.
     pub player: bool,
     pub goal: Option<Goal>,
@@ -66,6 +71,7 @@ impl Default for Plan {
             weather: None,
             walkers: 60,
             cars: 0,
+            chasers: 0,
             player: false,
             goal: None,
             notes: Vec::new(),
@@ -415,6 +421,11 @@ const PLAIN: &[&str] = &[
     "burada",
     "beraber",
     "sonrası",
+    "kal",
+    "kalayım",
+    "peşimde",
+    "peşinde",
+    "bizi",
     "gelsin",
     "olsun",
     "birlikte",
@@ -444,12 +455,15 @@ pub fn describe(text: &str) -> Plan {
     let mut base: Option<Base> = None;
     let (mut heavy, mut light, mut foggy) = (false, false, false);
     let (mut player_off, mut goal_off) = (false, false);
-    let (mut threat, mut survive, mut race) = (false, false, false);
+    let (mut threat, mut survive, mut race, mut reach) = (false, false, false, false);
+    // Whether gems were asked for (a clock or lives alone make a goal, but not what it is).
+    let mut gems_said = false;
     let (mut short, mut long, mut easy, mut hard) = (false, false, false, false);
     let new_goal = |collect| Goal {
         collect,
         seconds: None,
         lives: None,
+        reach: false,
     };
     for (loose, i) in [false, true]
         .into_iter()
@@ -574,15 +588,14 @@ pub fn describe(text: &str) -> Plan {
         ) {
             if !not {
                 threat = true;
-                p.walkers = match much(&w, i, &mut used) {
+                p.chasers = match much(&w, i, &mut used) {
                     Some(Much::Num(n)) => n,
-                    Some(Much::Few) => 60,
-                    _ => p.walkers.max(250),
+                    Some(Much::Many) => 20,
+                    Some(Much::Few) => 3,
+                    None => p.chasers.max(8),
                 };
-                notes.push(
-                    "Kovalayan düşman henüz yok; yerine kalabalık robot (değersen can gider)"
-                        .into(),
-                );
+            } else {
+                p.chasers = 0;
             }
         } else if is(word, &["kalabal", "izdiham"]) {
             p.walkers = if not { 15 } else { p.walkers.max(250) };
@@ -666,6 +679,7 @@ pub fn describe(text: &str) -> Plan {
                 };
                 let g = p.goal.get_or_insert(new_goal(n));
                 g.collect = n;
+                gems_said = true;
                 if !is(word, &["taş"]) {
                     notes.push("Toplanacak her şey taş olarak konur".into());
                 }
@@ -673,6 +687,7 @@ pub fn describe(text: &str) -> Plan {
         } else if is(word, &["topla", "biriktir"]) || eq(word, &["bul", "bulayım", "bulmak"]) {
             if !not && !goal_off {
                 p.goal.get_or_insert(new_goal(10));
+                gems_said = true;
             }
         } else if let Some(unit) = if is(word, &["dakika"]) || eq(word, &["dk", "dak"]) {
             Some(60.0)
@@ -699,6 +714,10 @@ pub fn describe(text: &str) -> Plan {
             }
         } else if is(word, &["yakalan", "dokunma", "çarpma", "değme"]) {
             threat = true;
+        } else if is(word, &["ulaş", "hedef", "varış", "varmak", "varayım"])
+            || eq(word, &["git", "gideyim", "gitmek", "gitmeli"])
+        {
+            reach = !not;
         } else if is(word, &["hayatta", "dayan", "kurtul", "kaçış"])
             || eq(word, &["kaç", "kaçayım", "kaçmak", "kaçmalı"])
         {
@@ -758,15 +777,25 @@ pub fn describe(text: &str) -> Plan {
         // Fog turned into rain, and the rain turned off again: no word about fog.
         notes.retain(|n| !n.starts_with("Sis"));
     }
-    if (survive || race) && p.goal.is_none() && !goal_off {
-        p.goal = Some(Goal {
-            collect: 10,
-            seconds: Some(120.0),
-            lives: survive.then_some(3),
-        });
+    // Someone to get away from, and someone to play: holding out is the game, unless another
+    // goal was given.
+    let chased = p.chasers > 0 && !player_off;
+    if !goal_off && !gems_said && (survive || chased) && !reach && !race {
+        p.goal.get_or_insert(new_goal(0)).collect = 0;
     }
-    if survive {
-        notes.push("Hayatta kalma oyunu henüz yok; yerine robotlara değmeden taş toplama".into());
+    if survive && p.chasers == 0 {
+        p.chasers = 8;
+    }
+    if reach && !goal_off {
+        let g = p.goal.get_or_insert(new_goal(1));
+        g.collect = 1;
+        g.reach = true;
+    }
+    if race && p.goal.is_none() && !goal_off {
+        p.goal = Some(Goal {
+            seconds: Some(120.0),
+            ..new_goal(10)
+        });
     }
     if race {
         notes.push("Yarış henüz yok; yerine süreye karşı taş toplama".into());
@@ -775,8 +804,8 @@ pub fn describe(text: &str) -> Plan {
         }
     }
     if let Some(g) = &mut p.goal {
-        if threat {
-            g.lives.get_or_insert(3);
+        if g.collect == 0 && !g.reach {
+            g.seconds.get_or_insert(120.0);
         }
         if g.seconds.is_none() && (short || long) {
             g.seconds = Some(if short { 60.0 } else { 300.0 });
@@ -790,6 +819,9 @@ pub fn describe(text: &str) -> Plan {
             g.seconds = g.seconds.map(|s| s * 0.75);
             p.walkers = p.walkers.max(150);
         }
+        if threat || p.chasers > 0 {
+            g.lives.get_or_insert(3);
+        }
     }
     if p.goal.is_some() {
         if player_off {
@@ -802,8 +834,16 @@ pub fn describe(text: &str) -> Plan {
     // Within what the engine and the maps allow.
     p.walkers = p.walkers.clamp(1, 400);
     p.cars = p.cars.min(60);
+    p.chasers = p.chasers.min(100);
+    p.walkers = p.walkers.max(p.chasers + 20).min(400);
     if let Some(g) = &mut p.goal {
-        g.collect = g.collect.clamp(1, 40);
+        g.collect = if g.reach {
+            1
+        } else if g.collect == 0 {
+            0
+        } else {
+            g.collect.clamp(1, 40)
+        };
         g.seconds = g.seconds.map(|s| s.clamp(20.0, 1800.0));
         g.lives = g.lives.map(|l| l.clamp(1, 9));
     }
@@ -845,6 +885,12 @@ impl Plan {
         };
         out.push(sky);
         out.push(format!("{} robot sokaklarda yürüyor", self.walkers));
+        if self.chasers > 0 && self.player {
+            out.push(format!(
+                "{} tanesi yakına gelince seni kovalıyor (koşarak kaçabilirsin)",
+                self.chasers
+            ));
+        }
         out.push(if self.cars > 0 {
             format!("{} araba yollarda", self.cars)
         } else {
@@ -856,13 +902,21 @@ impl Plan {
             out.push("Sen izliyorsun (oynanan karakter yok)".to_string());
         }
         if let Some(g) = self.goal {
-            let mut s = format!("Görev: {} taş topla", g.collect);
+            let hold = g.collect == 0 && !g.reach;
+            let mut s = if g.reach {
+                "Görev: uzaktaki hedefe ulaş (ok yolu gösterir)".to_string()
+            } else if hold {
+                "Görev: dayan".to_string()
+            } else {
+                format!("Görev: {} taş topla", g.collect)
+            };
             if let Some(t) = g.seconds {
                 let (m, sec) = ((t / 60.0) as u32, (t % 60.0) as u32);
+                let how = if hold { " boyunca" } else { "de" };
                 s += &match (m, sec) {
-                    (0, s2) => format!(", {s2} saniyede"),
-                    (m, 0) => format!(", {m} dakikada"),
-                    (m, s2) => format!(", {m} dakika {s2} saniyede"),
+                    (0, s2) => format!(", {s2} saniye{how}"),
+                    (m, 0) => format!(", {m} dakika{}", if hold { " boyunca" } else { "da" }),
+                    (m, s2) => format!(", {m} dakika {s2} saniye{how}"),
                 };
             }
             if let Some(l) = g.lives {
@@ -884,11 +938,13 @@ impl Plan {
         if self.night {
             parts.push("gece");
         }
-        parts.push(match (self.goal.is_some(), self.base) {
-            (true, _) => "taş avı",
-            (false, Base::Tepe) => "tepe",
-            (false, Base::Harabe) => "harabe",
-            (false, Base::Mahalle) => "mahalle",
+        parts.push(match (self.goal, self.base) {
+            (Some(g), _) if g.reach => "kaçış",
+            (Some(g), _) if g.collect == 0 => "hayatta kal",
+            (Some(_), _) => "taş avı",
+            (None, Base::Tepe) => "tepe",
+            (None, Base::Harabe) => "harabe",
+            (None, Base::Mahalle) => "mahalle",
         });
         let mut name = parts.join(" ");
         if let Some(first) = name.chars().next() {
@@ -901,9 +957,10 @@ impl Plan {
     /// on this plan's map plays this plan.
     pub fn settings(&self) -> String {
         let mut s = format!(
-            "{{\"name\":\"{}\",\"walkers\":{},\"cars\":{},\"night\":{}",
+            "{{\"name\":\"{}\",\"walkers\":{},\"chasers\":{},\"cars\":{},\"night\":{}",
             self.name(),
             self.walkers,
+            self.chasers,
             self.cars,
             self.night
         );
@@ -918,10 +975,11 @@ impl Plan {
             Some(g) => {
                 let num = |v: Option<String>| v.unwrap_or_else(|| "null".into());
                 s += &format!(
-                    ",\"goal\":{{\"collect\":{},\"time\":{},\"lives\":{}}}",
+                    ",\"goal\":{{\"collect\":{},\"time\":{},\"lives\":{},\"reach\":{}}}",
                     g.collect,
                     num(g.seconds.map(|t| format!("{t}"))),
-                    num(g.lives.map(|l| format!("{l}")))
+                    num(g.lives.map(|l| format!("{l}"))),
+                    g.reach
                 );
             }
             None => s += ",\"goal\":null",
@@ -964,7 +1022,8 @@ mod tests {
             Some(Goal {
                 collect: 12,
                 seconds: Some(180.0),
-                lives: Some(3)
+                lives: Some(3),
+                reach: false
             })
         );
         assert_eq!(p.name(), "Yağmurlu gece taş avı");
@@ -1014,13 +1073,25 @@ mod tests {
             Some(Goal {
                 collect: 8,
                 seconds: Some(120.0),
-                lives: Some(3)
+                lives: Some(3),
+                reach: false
             })
         );
         let p = describe("harabe, gündüz, hafif yağmur, 120 robot, izle");
         assert_eq!(p.base, Base::Harabe);
         assert_eq!(p.weather, Some(("rain", 0.4)));
         assert!(!p.night && !p.player && p.cars == 0 && p.walkers == 120);
+        let p = describe(
+            "tepe, gece, yoğun kar, 40 robot, 6 zombi, 10 araba, karakterle oyna, hedefe ulaş, 3 dakika, 3 can",
+        );
+        assert_eq!((p.walkers, p.chasers, p.cars), (40, 6, 10));
+        let g = p.goal.unwrap();
+        assert!(g.reach && g.seconds == Some(180.0) && g.lives == Some(3));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let p = describe("harabe, gece, 12 zombi, karakterle oyna, hayatta kal, 90 saniye, zor");
+        let g = p.goal.unwrap();
+        assert_eq!((g.collect, g.lives, g.seconds), (0, Some(1), Some(67.5)));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
         let p = describe("mahalle, gündüz, açık hava, 60 robot");
         assert!(p.weather.is_none());
     }
@@ -1052,7 +1123,8 @@ mod tests {
             Some(Goal {
                 collect: 12,
                 seconds: Some(180.0),
-                lives: Some(3)
+                lives: Some(3),
+                reach: false
             })
         );
         let p = describe("YAĞMURR, arabaa 15, karakterr ile oynayım, kalabalık");
@@ -1090,9 +1162,8 @@ mod tests {
             "Kıyamet sonrası gece, zombiler beni kovalasın, silahım olsun, 10 erzak toplayayım",
         );
         assert_eq!(p.base, Base::Harabe);
-        assert!(p.night && p.player && p.walkers == 250);
+        assert!(p.night && p.player && p.chasers == 8);
         assert_eq!(p.goal.map(|g| (g.collect, g.lives)), Some((10, Some(3))));
-        assert!(p.notes.iter().any(|n| n.starts_with("Kovalayan")));
         assert!(p.notes.iter().any(|n| n.starts_with("Silah")));
         assert!(p.notes.iter().any(|n| n.contains("taş olarak")));
         assert!(p.unknown.is_empty(), "{:?}", p.unknown);
@@ -1103,11 +1174,50 @@ mod tests {
         assert!(p.notes.iter().any(|n| n.starts_with("Yarış")));
         let p = describe("fırtınalı bir gecede hayatta kal");
         assert_eq!(p.weather, Some(("rain", 1.0)));
-        assert_eq!(p.goal.map(|g| g.lives), Some(Some(3)));
+        assert_eq!(p.goal.map(|g| (g.collect, g.lives)), Some((0, Some(3))));
         // Words it does not know are listed as written.
         let p = describe("uzaylılar gelsin, gece olsun");
         assert!(p.night);
         assert_eq!(p.unknown, ["uzaylılar"]);
+    }
+
+    #[test]
+    fn chasers_holding_out_and_getting_away() {
+        // Being chased, nothing else asked: hold out for 2 minutes with 3 lives.
+        let p = describe("zombiler beni kovalasın");
+        assert_eq!((p.chasers, p.player), (8, true));
+        assert_eq!(
+            p.goal,
+            Some(Goal {
+                collect: 0,
+                seconds: Some(120.0),
+                lives: Some(3),
+                reach: false
+            })
+        );
+        assert_eq!(p.name(), "Hayatta kal");
+        assert!(
+            p.summary().iter().any(
+                |l| l == "Görev: dayan, 2 dakika boyunca, 3 can (robotlara değersen can gider)"
+            )
+        );
+        // Getting somewhere, with police after you and a clock.
+        let p = describe("20 polis peşimde, 3 dakikada hedefe ulaş");
+        assert_eq!(p.chasers, 20);
+        assert!(p.walkers >= 40);
+        let g = p.goal.unwrap();
+        assert!(g.reach && g.collect == 1 && g.seconds == Some(180.0) && g.lives == Some(3));
+        assert_eq!(p.name(), "Kaçış");
+        assert!(p.settings().contains("\"chasers\":20") && p.settings().contains("\"reach\":true"));
+        // Gems with chasers: still a gem hunt, now with lives.
+        let p = describe("az zombi, 5 taş topla");
+        assert_eq!(
+            (p.chasers, p.goal.map(|g| (g.collect, g.lives))),
+            (3, Some((5, Some(3))))
+        );
+        // Only watching: chasers walk about, no goal.
+        let p = describe("zombiler, karakter olmasın");
+        assert!(!p.player && p.goal.is_none());
     }
 
     #[test]
@@ -1118,6 +1228,8 @@ mod tests {
         assert_eq!((g.collect, g.seconds), (40, Some(20.0)));
         let s = describe("hafif kar, 30 robot, 8 taş topla").settings();
         assert!(s.contains("\"weather\":[\"snow\",0.4]") && s.contains("\"walkers\":30"));
-        assert!(s.contains("\"goal\":{\"collect\":8,\"time\":null,\"lives\":null}"));
+        assert!(
+            s.contains("\"goal\":{\"collect\":8,\"time\":null,\"lives\":null,\"reach\":false}")
+        );
     }
 }

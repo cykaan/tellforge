@@ -108,7 +108,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // The game's rules: the player program reports in window.RR_GAME = [taken, total, seconds left
   // (-1: no clock), lives (-1: none), state (0 playing, 1 won, 2 out of time, 3 caught), metres to
   // the nearest gem, its way from where the camera looks (radians, right +), safe (1/0)].
-  const rules = () => {
+  // `goal` is the game's goal settings: `reach` (one place far away), or nothing to collect (hold out).
+  const rules = goal => {
+    const reach = !!(goal && goal.reach);
     const box = $('goal'), end = $('end'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
     let over = false;
     end.querySelector('button').onclick = () => location.reload();
@@ -123,16 +125,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const r = window.RR_GAME;
       if (r) {
         const [taken, total, left, lives, state, far, way] = r;
-        const parts = [`💎 ${taken}/${total}`];
+        const parts = reach ? ['🏁'] : total > 0 ? [`💎 ${taken}/${total}`] : ['🛡'];
         if (left >= 0) parts.push(`<span class="${left < 15 ? 'low' : ''}">⏱ ${clock(left)}</span>`);
         if (lives >= 0) parts.push(`❤️ ${lives}`);
+        // Walkers after the character just now.
+        if (window.RR_HUNT > 0) parts.push(`<span class="low">⚠ ${window.RR_HUNT}</span>`);
         if (far >= 0) parts.push(`<span><i style="transform:rotate(${way}rad)">⬆</i> ${Math.round(far)} m</span>`);
         box.innerHTML = parts.join(''); box.hidden = false;
         if (state > 0 && !over) {
           over = true;
           window.RR_INPUT = [0, 0, 0, 0, 0];   // the character stands still from now on
-          end.querySelector('b').textContent = ['', 'Kazandın!', 'Süre bitti', 'Yakalandın'][state];
-          end.querySelector('span').textContent = `${taken} / ${total} taş` + (state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '');
+          const won = reach ? 'Ulaştın!' : total > 0 ? 'Kazandın!' : 'Dayandın!';
+          end.querySelector('b').textContent = ['', won, 'Süre bitti', 'Yakalandın'][state];
+          end.querySelector('span').textContent = reach || total === 0
+            ? (lives >= 0 ? `❤️ ${lives}` : '') + (reach && state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '')
+            : `${taken} / ${total} taş` + (state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '');
           end.hidden = false; end.querySelector('button').focus();
         }
       }
@@ -238,7 +245,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
     if (c.credits && c.credits.length) { $('credits').textContent = c.credits.join(' · '); $('credits').hidden = false; }
     if (c.player) controls(c.actions || []);
-    if (c.player && c.goal) rules();
+    if (c.player && c.goal) rules(c.goal);
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {
       const b = document.createElement('button');
       b.textContent = k + ' robot'; b.setAttribute('aria-pressed', k === c.walkers);

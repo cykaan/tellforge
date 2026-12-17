@@ -13,6 +13,9 @@ pub const CAUGHT: f32 = 0.85;
 pub const GRACE: f32 = 2.0;
 /// At the start too, to get out of the crowd it starts in.
 pub const START_GRACE: f32 = 3.0;
+/// How fast chasers run, metres per second: faster than the character walks (1.3), slower than
+/// it runs (5.3), so running gets away.
+pub const CHASE: f32 = 2.8;
 /// A gem's colour; above 1, so it glows at night (and looks like gold glass by day).
 pub const GEM: [f32; 3] = [2.0, 1.45, 0.15];
 
@@ -20,7 +23,7 @@ pub const GEM: [f32; 3] = [2.0, 1.45, 0.15];
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
     Playing,
-    /// Every gem taken.
+    /// Every gem taken (or, with nothing to collect, the clock ran out with lives left).
     Won,
     /// The clock ran out.
     OutOfTime,
@@ -131,12 +134,19 @@ impl Game {
         if let Some(t) = &mut self.time {
             *t = (*t - dt).max(0.0);
         }
-        self.state = if self.taken() == self.total() {
+        self.state = if self.total() > 0 && self.taken() == self.total() {
             State::Won
         } else if self.lives == Some(0) {
             State::Caught
         } else if self.time == Some(0.0) {
-            State::OutOfTime
+            // With nothing to collect, holding out till the end wins.
+            if self.total() == 0 {
+                State::Won
+            } else {
+                State::OutOfTime
+            }
+        } else if self.total() == 0 && self.time.is_none() {
+            State::Won
         } else {
             State::Playing
         };
@@ -216,13 +226,23 @@ impl Game {
 /// The gems of a game: the ones the factory placed (x, y, z each), or, for a game told on the
 /// spot, `collect` of them placed here from where the player starts (`player` as the factory
 /// writes it: walk x z, run x z, start x z, ...).
+///
+/// With `reach`, one place far away to get to instead: a good run takes 70% of the clock (or 40 s).
 pub fn gems_or_placed(
     gems: &[f32],
     collect: usize,
     time: Option<f32>,
     ground: Option<&rr_nav::NavGrid>,
     player: &[f32],
+    reach: bool,
 ) -> Vec<f32> {
+    if let (true, true, Some(g), [_, _, rx, rz, x, z, ..]) =
+        (reach, gems.is_empty(), ground, player)
+    {
+        let run = rx.hypot(*rz).max(1.0);
+        let run_for = time.map_or(40.0, |t| t * 0.7);
+        return far_place(g, [*x, *z], run, run_for).map_or(Vec::new(), |p| p.to_vec());
+    }
     match (gems.is_empty(), ground, player) {
         (true, Some(g), [_, _, rx, rz, x, z, ..]) if collect > 0 => {
             gems_for(g, [*x, *z], collect, time, rx.hypot(*rz).max(1.0))
@@ -318,9 +338,61 @@ pub fn gem_places(g: &rr_nav::NavGrid, start: [f32; 2], n: usize, within: f32) -
     }
 }
 
+/// Where the place to reach is in a "get there" game: as far along the ground from `start` as a
+/// good run takes `run_for` seconds at `run` m/s (or as far as the ground goes), x, height, z.
+pub fn far_place(g: &rr_nav::NavGrid, start: [f32; 2], run: f32, run_for: f32) -> Option<[f32; 3]> {
+    let s = g.cell_of(start)?;
+    let d = g.distances(s);
+    let want = run * run_for;
+    let (i, _) = d
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.is_finite())
+        .min_by(|a, b| (a.1 - want).abs().total_cmp(&(b.1 - want).abs()))?;
+    let p = g.centre(i);
+    Some([p[0], g.heights[i], p[1]])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn holding_out_wins_when_there_is_nothing_to_collect() {
+        let mut g = Game::new(Vec::new(), Some(10.0), Some(2));
+        let mut ev = Events::default();
+        g.step(5.0, Vec3::ZERO, &[], &mut ev);
+        assert_eq!(g.state, State::Playing);
+        g.step(5.0, Vec3::ZERO, &[], &mut ev);
+        assert_eq!(g.state, State::Won);
+        // Caught twice before the end: lost.
+        let mut g = Game::new(Vec::new(), Some(60.0), Some(2));
+        for _ in 0..4 {
+            g.step(2.5, Vec3::ZERO, &[[0.1, 0.0]], &mut ev);
+        }
+        assert_eq!(g.state, State::Caught);
+    }
+
+    #[test]
+    fn the_place_to_reach_is_far_along_the_ground() {
+        // A corridor 100 m long; start at one end.
+        let g = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 100,
+            h: 3,
+            max_step: 0.5,
+            heights: vec![0.0; 300],
+        };
+        let p = far_place(&g, [0.5, 1.5], 5.0, 10.0).unwrap();
+        assert!((p[0] - 50.5).abs() < 1.1, "{p:?}");
+        let p = far_place(&g, [0.5, 1.5], 5.0, 100.0).unwrap();
+        assert!(p[0] > 98.0, "as far as the ground goes: {p:?}");
+        let player = [1.0, 0.0, 5.0, 0.0, 0.5, 1.5];
+        let gems = gems_or_placed(&[], 1, Some(20.0), Some(&g), &player, true);
+        assert_eq!(gems.len(), 3);
+        assert!((gems[0] - 70.5).abs() < 1.1, "{gems:?}");
+    }
 
     fn gems() -> Vec<Vec3> {
         vec![Vec3::new(10.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 20.0)]

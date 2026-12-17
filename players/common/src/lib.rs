@@ -360,6 +360,43 @@ impl Walkers {
         }
     }
 
+    /// Makes the first `count` walkers chasers: they run (at `speed` m/s) after the prey once it
+    /// is near (`rr_nav::SIGHT`).
+    /// They are the walkers that start farthest from `away` (where the character starts).
+    pub fn chasers(&mut self, count: usize, speed: f32, away: Option<[f32; 2]>) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            o.crowd.chasers = count;
+            o.crowd.chase_speed = speed;
+            if let (Some(a), true) = (away, count > 0) {
+                o.crowd.far_first(a);
+            }
+        }
+    }
+
+    /// Where the one the chasers come after is (x, z), or none. Set before each step.
+    pub fn prey(&mut self, at: Option<[f32; 2]>) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            o.crowd.prey = at;
+        }
+    }
+
+    /// Chasers near `at` stop for a moment (after catching the character there).
+    pub fn calm(&mut self, at: [f32; 2]) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            o.crowd.calm(at, 3.0, rules::GRACE + 1.0);
+        }
+    }
+
+    /// How many walkers are after the prey just now.
+    pub fn hunting(&self) -> usize {
+        match &self.mode {
+            Mode::OwnWay(o) => (0..o.crowd.chasers.min(o.crowd.walkers.len()))
+                .filter(|&i| o.crowd.hunting(i))
+                .count(),
+            Mode::Fixed(_) => 0,
+        }
+    }
+
     /// How many walkers were posed (arms and legs worked out) this frame.
     pub fn posed(&self) -> usize {
         self.live.len()

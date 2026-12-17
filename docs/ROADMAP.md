@@ -17,7 +17,7 @@ decides what is built.
 
 What is asked for but missing is mapped to the nearest thing the engine has, and the page says so:
 
-- zombies, monsters, police → a crowd; touching them costs a life
+- zombies, monsters, police → chasers (since step 3; at first a crowd)
 - gold, coins, supplies, keys → gems
 - village, forest, coast, desert → the nearest map built in advance
 - fog → light rain (the haze thickens); storm → heavy rain
@@ -25,13 +25,12 @@ What is asked for but missing is mapped to the nearest thing the engine has, and
 - what has no stand-in yet (weapons, animals, flying, saving, playing with friends) is listed as
   "not yet"
 
-## 3. New kinds of games (next)
+## 3. New kinds of games (chasers, holding out, getting there: done 2026-12-17; races next)
 
 Rules in `players/common/src/rules.rs`, apart from the character's own code:
 
-- chasers: some walkers come after the player (zombies, police, "run")
-- reach a place: "get there", "escape"
-- survive: "hold out for 2 minutes"
+- done: chasers (zombies, police, "run"), getting to a place far away, holding out
+- next: chasers drawn so they stand out (a colour or a mark), and chasers in recipes
 - races: checkpoints and a best time
 
 ## 4. A summary that can be changed
