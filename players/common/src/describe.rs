@@ -91,6 +91,10 @@ pub struct Told {
     pub metres: f32,
     /// Hidden until a rule shows it.
     pub hidden: bool,
+    /// Someone to talk to (a place reached by walking up to them).
+    pub person: bool,
+    /// A thing that must be taken first ("kapı anahtarla açılsın").
+    pub needs: Option<String>,
 }
 
 /// A rule as told, in the words the players' rules read (see `script`).
@@ -241,7 +245,7 @@ fn speaks(w: &str) -> bool {
 /// Lines in quotes, taken out of a told game before it is read: each becomes a word `qqN`, and
 /// who says it (the word before a colon or a "says", or the one after an English "says") goes
 /// with it. Gives the text left and the lines, each with who says it.
-pub fn quotes(text: &str) -> (String, Vec<(Option<String>, String)>) {
+pub fn quotes(text: &str, turkish: bool) -> (String, Vec<(Option<String>, String)>) {
     let mut out = String::new();
     let mut lines: Vec<(Option<String>, String)> = Vec::new();
     let mut rest = text;
@@ -331,12 +335,27 @@ pub fn quotes(text: &str) -> (String, Vec<(Option<String>, String)>) {
                 }
             }
         }
+        // "he says": who is meant comes from the story (someone to talk to).
+        let who = who.filter(|w| {
+            ![
+                "he", "she", "they", "it", "i", "we", "o", "ben", "biz", "onlar", "він", "вона",
+                "вони", "я", "ми",
+            ]
+            .contains(&w.to_lowercase().as_str())
+        });
         out.push_str(before);
         // A line ending its sentence ends its part too, said with a stop after it or not.
-        let stop = if said.ends_with(['.', '!', '?', '…']) { "." } else { "" };
+        let stop = if said.ends_with(['.', '!', '?', '…']) {
+            "."
+        } else {
+            ""
+        };
         out.push_str(&format!(" qq{}{stop} ", lines.len()));
         if !said.is_empty() {
-            lines.push((who.map(|w| title(&w)), said));
+            lines.push((
+                who.map(|w| if turkish { title(&w) } else { capital(&w) }),
+                said,
+            ));
         } else {
             lines.push((None, String::new()));
         }
@@ -680,6 +699,26 @@ fn thing_of(w: &Word) -> Option<(&'static str, bool)> {
         .map(|((_, name), zone)| (*name, zone))
 }
 
+/// People to talk to, by the stems their names begin with.
+const PEOPLE: &[(&str, &str)] = &[
+    ("bekçi", "bekçi"),
+    ("satıcı", "satıcı"),
+    ("komutan", "komutan"),
+    ("büyücü", "büyücü"),
+    ("köylü", "köylü"),
+    ("doktor", "doktor"),
+    ("yaşlı", "yaşlı"),
+    ("ihtiyar", "yaşlı"),
+];
+
+/// Someone to talk to named by a word.
+fn person_of(w: &Word) -> Option<&'static str> {
+    PEOPLE
+        .iter()
+        .find(|(stem, _)| w.text.starts_with(&fold(stem)))
+        .map(|(_, n)| *n)
+}
+
 /// "When": a word ending as "bulunca", "varınca", "bulduğumda", "aldıktan" (sonra).
 fn is_when(w: &Word) -> bool {
     let t = &w.text;
@@ -712,6 +751,8 @@ fn story(
                 zone,
                 metres: 0.0,
                 hidden: false,
+                person: false,
+                needs: None,
             });
         }
     };
@@ -727,6 +768,76 @@ fn story(
         for &(i, n, z) in &named {
             used[i] = true;
             add(&mut things, n, z);
+        }
+        // Someone to talk to: "bekçiyle konuş", "talk to the guard" (and what they say, in
+        // quotes).
+        let talk = idx
+            .iter()
+            .copied()
+            .find(|&i| is(&w[i], &["konuş", "sohbet"]));
+        let person = idx
+            .iter()
+            .copied()
+            .find_map(|i| person_of(&w[i]).map(|n| (i, n)));
+        if let (Some(k), Some((i, name))) = (talk, person) {
+            used[k] = true;
+            used[i] = true;
+            for &j in &idx {
+                if eq(&w[j], &["ile", "yanına", "git", "gidip", "gidin"]) {
+                    used[j] = true;
+                }
+            }
+            add(&mut things, name, true);
+            if let Some(t) = things.iter_mut().find(|t| t.name == name) {
+                t.person = true;
+            }
+            let mut then = Vec::new();
+            for &j in &idx {
+                if let Some(q) = quote_of(&w[j]) {
+                    used[j] = true;
+                    if let Some((who, said)) = lines.get(q).filter(|l| !l.1.is_empty()) {
+                        let who = who.clone().unwrap_or_else(|| title(name));
+                        then.push(format!("söyle {who}: {said}"));
+                    }
+                }
+            }
+            rules.push(ToldRule {
+                when: format!("ulaştı {name}"),
+                then,
+            });
+            last = Some(rules.len() - 1);
+            continue;
+        }
+        // A place that needs a thing first: "kapı anahtarla açılsın", "kapı için anahtar lazım",
+        // "the door needs the key".
+        let item = named.iter().find(|t| !t.2);
+        let zone = named.iter().find(|t| t.2);
+        if let (Some(&(ii, item, _)), Some(&(_, zone, _))) = (item, zone)
+            && !idx.iter().any(|&i| is_when(&w[i]))
+        {
+            let with = ["la", "le", "yla", "yle"]
+                .iter()
+                .any(|e| w[ii].raw.ends_with(e))
+                || idx.iter().any(|&i| eq(&w[i], &["ile"]));
+            let need = idx
+                .iter()
+                .copied()
+                .filter(|&i| is(&w[i], &["lazım", "gerek", "kilit", "olmadan", "iste"]))
+                .collect::<Vec<_>>();
+            if with || !need.is_empty() {
+                for &i in &idx {
+                    if is(&w[i], &["aç", "gir", "geç"]) || eq(&w[i], &["ile", "için"]) {
+                        used[i] = true;
+                    }
+                }
+                for i in need {
+                    used[i] = true;
+                }
+                if let Some(t) = things.iter_mut().find(|t| t.name == zone) {
+                    t.needs = Some(item.to_string());
+                }
+                continue;
+            }
         }
         // "sandığı bul", "kuleye git": the verb goes with the thing, not a goal of gems.
         if !named.is_empty() {
@@ -821,6 +932,14 @@ fn story(
             let x = &w[i];
             let did = if let Some(q) = quote_of(x) {
                 if let Some((who, said)) = lines.get(q).filter(|l| !l.1.is_empty()) {
+                    // Said after "talk to someone": they say it.
+                    let who = who.clone().or_else(|| {
+                        let n = rules[r].when.strip_prefix("ulaştı ")?;
+                        things
+                            .iter()
+                            .any(|t| t.name == n && t.person)
+                            .then(|| title(n))
+                    });
                     then.push(match who {
                         Some(n) => format!("söyle {n}: {said}"),
                         None => format!("söyle {said}"),
@@ -862,14 +981,28 @@ fn story(
         }
         rules[r].then.extend(then);
     }
+    // Someone to talk to with nothing said: they say "…".
+    for r in &mut rules {
+        if let Some(n) = r.when.strip_prefix("ulaştı ")
+            && r.then.is_empty()
+            && things.iter().any(|t| t.name == n && t.person)
+        {
+            r.then.push(format!("söyle {}: …", title(n)));
+        }
+    }
     rules.retain(|r| !r.then.is_empty());
     // Not said how it is won: reaching the last place told, or else taking everything.
     if !things.is_empty() && !rules.iter().any(|r| r.then.iter().any(|t| t == "kazan")) {
-        let zone = things.iter().rev().find(|t| t.zone).map(|t| t.name.clone());
+        let zone = things
+            .iter()
+            .rev()
+            .find(|t| t.zone && !t.person)
+            .map(|t| t.name.clone());
         let item = things.iter().find(|t| !t.zone).map(|t| t.name.clone());
+        let locked = things.iter().any(|t| t.needs.is_some());
         match (item, zone) {
             // A thing and a place, nothing else said: the thing opens the place.
-            (Some(i), Some(z)) if rules.is_empty() => {
+            (Some(i), Some(z)) if rules.is_empty() && !locked => {
                 rules.push(ToldRule {
                     when: format!("aldı {i}"),
                     then: vec![
@@ -899,7 +1032,9 @@ fn story(
     // Places: the first things taken far away, places half-way.
     let mut k = 0;
     for t in &mut things {
-        t.metres = if t.zone {
+        t.metres = if t.person {
+            40.0
+        } else if t.zone {
             80.0
         } else {
             k += 1;
@@ -919,10 +1054,20 @@ fn is_effect(w: &Word) -> bool {
     )
 }
 
-/// A word with its first letter in capitals.
-fn title(s: &str) -> String {
+/// A word with its first letter in capitals, not in Turkish.
+fn capital(s: &str) -> String {
+    let mut c = s.chars();
+    c.next()
+        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+        .unwrap_or_default()
+}
+
+/// A word with its first letter in capitals (a Turkish "i" becomes "İ").
+pub fn title(s: &str) -> String {
     let mut c = s.chars();
     match c.next() {
+        Some('i') => "İ".to_string() + c.as_str(),
+        Some('ı') => "I".to_string() + c.as_str(),
         Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
         None => String::new(),
     }
@@ -930,7 +1075,7 @@ fn title(s: &str) -> String {
 
 /// Understands a description of a game.
 pub fn describe(text: &str) -> Plan {
-    let (text, lines) = quotes(text);
+    let (text, lines) = quotes(text, true);
     read(&text, &lines)
 }
 
@@ -1604,7 +1749,7 @@ pub fn describe_in(text: &str, lang: Option<Lang>) -> (Plan, Lang) {
     if lang == Lang::Tr {
         return (describe(text), lang);
     }
-    let (text, lines) = quotes(text);
+    let (text, lines) = quotes(text, lang == Lang::Tr);
     let mut p = read(&to_turkish(&text, lang), &lines);
     p.unknown = p
         .unknown
@@ -1816,7 +1961,9 @@ impl Plan {
         );
         // The story: its things and rules.
         for t in &self.things {
-            let kind = if t.zone {
+            let kind = if t.person {
+                l.pick("Kişi", "Person", "Людина")
+            } else if t.zone {
                 l.pick("Yer", "Place", "Місце")
             } else {
                 l.pick("Eşya", "Thing", "Річ")
@@ -1827,17 +1974,43 @@ impl Plan {
             } else {
                 ""
             };
+            let needs = match &t.needs {
+                Some(n) => {
+                    let n = thing_name(n, l);
+                    match l {
+                        Lang::Tr => format!(", {n} gerekir"),
+                        Lang::En => format!(", needs the {n}"),
+                        Lang::Uk => format!(", потрібно: {n}"),
+                    }
+                }
+                None => String::new(),
+            };
             out.push(format!(
-                "{kind}: {} ({} {far}){hidden}",
+                "{kind}: {} ({} {far}){hidden}{needs}",
                 thing_name(&t.name, l),
                 t.metres as u32
             ));
         }
         for r in &self.rules {
+            let talked = r
+                .when
+                .strip_prefix("ulaştı ")
+                .filter(|n| self.things.iter().any(|t| &t.name == n && t.person));
+            let when = match talked {
+                Some(n) => {
+                    let n = thing_name(n, l);
+                    match l {
+                        Lang::Tr => format!("{n} ile konuşunca"),
+                        Lang::En => format!("on talking to the {n}"),
+                        Lang::Uk => format!("коли поговориш: {n}"),
+                    }
+                }
+                None => told_when(&r.when, l),
+            };
             out.push(format!(
                 "{}: {} → {}",
                 l.pick("Kural", "Rule", "Правило"),
-                told_when(&r.when, l),
+                when,
                 r.then
                     .iter()
                     .map(|d| told_do(d, l))
@@ -2068,11 +2241,16 @@ impl Plan {
             let mut text = String::new();
             for t in &self.things {
                 text += &format!(
-                    "thing {} {} @{} {}\\n",
+                    "thing {} {} @{} {}{}{}\\n",
                     t.name,
                     if t.zone { "zone" } else { "item" },
                     t.metres,
-                    if t.hidden { "hidden" } else { "shown" }
+                    if t.hidden { "hidden" } else { "shown" },
+                    if t.person { " person" } else { "" },
+                    t.needs
+                        .as_ref()
+                        .map(|n| format!(" needs {n}"))
+                        .unwrap_or_default()
                 );
             }
             for r in &self.rules {
@@ -2500,6 +2678,68 @@ mod tests {
             p.summary_in(Lang::Uk)
                 .iter()
                 .any(|l| l.contains("Поліцейський каже: «Стій!»"))
+        );
+    }
+
+    #[test]
+    fn people_talk_and_doors_need_keys() {
+        let p = describe(
+            "Bekçiyle konuş, \"Anahtar kulenin yanında.\" desin. Kapı anahtarla açılsın. Kapıya varınca kazan.",
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let guard = p.things.iter().find(|t| t.name == "bekçi").unwrap();
+        assert!(guard.person && guard.zone);
+        let door = p.things.iter().find(|t| t.name == "kapı").unwrap();
+        assert_eq!(door.needs.as_deref(), Some("anahtar"));
+        assert!(!door.hidden, "a locked door stands from the start");
+        assert_eq!(p.rules[0].when, "ulaştı bekçi");
+        assert_eq!(p.rules[0].then, ["söyle Bekçi: Anahtar kulenin yanında."]);
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "ulaştı kapı" && r.then == ["kazan"])
+        );
+        let sum = p.summary().join("\n");
+        assert!(sum.contains("Kişi: bekçi"), "{sum}");
+        assert!(sum.contains("anahtar gerekir"), "{sum}");
+        assert!(sum.contains("bekçi ile konuşunca"), "{sum}");
+        let set = p.settings();
+        assert!(set.contains("bekçi zone @40 shown person"), "{set}");
+        assert!(set.contains("needs anahtar"), "{set}");
+        // English and Ukrainian.
+        let (p, _) = describe_in(
+            "Talk to the guard, he says \"Run!\". The door needs the key. Reach the door to win.",
+            Some(Lang::En),
+        );
+        assert!(
+            p.things.iter().any(|t| t.name == "bekçi" && t.person),
+            "{:?}",
+            p.things
+        );
+        assert!(
+            p.things
+                .iter()
+                .any(|t| t.name == "kapı" && t.needs.as_deref() == Some("anahtar")),
+            "{:?} {:?}",
+            p.things,
+            p.unknown
+        );
+        let (p, _) = describe_in(
+            "Поговори з охоронцем. Для дверей потрібен ключ.",
+            Some(Lang::Uk),
+        );
+        assert!(
+            p.things.iter().any(|t| t.name == "bekçi" && t.person),
+            "{:?}",
+            p.things
+        );
+        assert!(
+            p.things
+                .iter()
+                .any(|t| t.name == "kapı" && t.needs.as_deref() == Some("anahtar")),
+            "{:?} {:?}",
+            p.things,
+            p.unknown
         );
     }
 

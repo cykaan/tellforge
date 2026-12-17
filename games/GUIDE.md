@@ -36,6 +36,11 @@ Someone speaking: `say Polis: Stop!` (at the start: `after 0`). In the game the 
 shown above the line; lines come one after another, and a tap goes to the next. Everything to take
 or reach shows on screen as a **Tasks** list, and what was taken in the **Bag** (tap it, or Tab).
 
+Someone to talk to: `kind = "person"`, `says = ["Hello, traveller.", "The key is east."]` (said when
+the character walks up; a `reached guard` rule happens on talking to them). A locked door:
+`needs = "anahtar"` (without the key in the bag the door is not reached, and the player is told what
+is missing).
+
 Inside the game things keep Turkish names (key is `anahtar`, door `kapı`: see `things/`).
 
 ## Models
