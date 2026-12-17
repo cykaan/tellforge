@@ -41,8 +41,9 @@ mod tests {
         let j = super::describe("gece karlı harabede 5 taş topla");
         assert!(j.starts_with("{\"base\":\"harabe\",\"name\":\"Karlı gece taş avı\""));
         assert!(j.contains("\"Görev: 5 taş topla\""));
-        let j = super::describe("zombiler ve uzaylılar");
-        assert!(j.contains("\"notes\":[\"Kovalayan") && j.contains("\"unknown\":[\"uzaylılar\"]"));
+        let j = super::describe("zombiler ve uzaylılar, silah olsun");
+        assert!(j.contains("\"notes\":[\"Silah") && j.contains("\"unknown\":[\"uzaylılar\"]"));
+        assert!(j.contains("\"chasers\":8"));
         assert_eq!(super::quoted("a\"b\n"), "\"a\\\"b\\u000a\"");
     }
 }

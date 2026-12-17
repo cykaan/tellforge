@@ -110,6 +110,33 @@ impl NavGrid {
         }
     }
 
+    /// How far every cell is from `start` along the ground, metres (infinite where it cannot be
+    /// reached).
+    pub fn distances(&self, start: usize) -> Vec<f32> {
+        let mut d = vec![f32::INFINITY; self.heights.len()];
+        if !self.walkable(start) {
+            return d;
+        }
+        d[start] = 0.0;
+        let mut heap = BinaryHeap::new();
+        heap.push(Reverse((0u32, start)));
+        let mut next = Vec::new();
+        while let Some(Reverse((k, i))) = heap.pop() {
+            if f32::from_bits(k) > d[i] {
+                continue;
+            }
+            self.neighbours(i, &mut next);
+            for &(j, c) in &next {
+                let nd = d[i] + c * self.cell;
+                if nd < d[j] {
+                    d[j] = nd;
+                    heap.push(Reverse((nd.to_bits(), j)));
+                }
+            }
+        }
+        d
+    }
+
     /// True when a walker at `from` can take a small step to `to`: onto a walkable cell, and not up
     /// or down a step too high. From a cell no one should be on (a bad start), any walkable cell.
     pub fn can_step(&self, from: [f32; 2], to: [f32; 2]) -> bool {
@@ -531,10 +558,24 @@ pub struct Crowd {
     /// Others the walkers make way for, though they are not walkers themselves (the player's
     /// character): where each is and how it moves (x, z each). Set before each step.
     pub guests: Vec<([f32; 2], [f32; 2])>,
+    /// How many walkers (the first ones) come after `prey` once it is within `SIGHT`; they run at
+    /// `chase_speed` and do not make way for it.
+    pub chasers: usize,
+    pub chase_speed: f32,
+    /// Where the one the chasers come after is (x, z). Set before each step.
+    pub prey: Option<[f32; 2]>,
+    /// Seconds until each chaser looks for the way to the prey again, whether it is after it, and
+    /// seconds it keeps still after a catch.
+    hunt: Vec<(f32, bool, f32)>,
     finder: Finder,
     seed: u64,
     turn: usize,
 }
+
+/// Chasers come after their prey when it is this near (metres); farther away they walk about.
+pub const SIGHT: f32 = 30.0;
+/// Chasers look for the way to their prey this often (seconds; a little more, so they spread).
+const HUNT_EVERY: f32 = 0.5;
 
 /// Walkers keep this far (metres, centre to centre) from a guest when they can see it coming...
 const GUEST_BERTH: f32 = 1.2;
@@ -551,6 +592,10 @@ impl Crowd {
             range: 50.0,
             avoid: true,
             guests: Vec::new(),
+            chasers: 0,
+            chase_speed: speed * 1.9,
+            prey: None,
+            hunt: Vec::new(),
             finder: Finder::default(),
             seed: seed | 1,
             turn: 0,
@@ -608,13 +653,15 @@ impl Crowd {
         // A slow frame (a hitch on a phone) makes the walkers slower for a moment, not jump ahead.
         let dt = dt.clamp(0.0, 0.1);
         let n = self.walkers.len();
+        self.chase(g, dt);
         let mut budget = 24;
         for k in 0..n {
             let i = (self.turn + k) % n;
             if budget == 0 {
                 break;
             }
-            if self.walkers[i].next >= self.walkers[i].way.len() {
+            let resting = self.hunt.get(i).is_some_and(|h| h.2 > 0.0);
+            if self.walkers[i].next >= self.walkers[i].way.len() && !self.hunting(i) && !resting {
                 budget -= 1;
                 self.plan(g, i);
             }
@@ -625,6 +672,12 @@ impl Crowd {
         let near = Buckets::new(&self.walkers);
         let mut moves = Vec::with_capacity(n);
         for i in 0..n {
+            let hunting = self.hunting(i);
+            let speed = if hunting {
+                self.chase_speed
+            } else {
+                self.speed
+            };
             let w = &mut self.walkers[i];
             // Way points reached (or as good as) are passed.
             while w.next < w.way.len() && dist(w.pos, w.way[w.next]) < 0.3 {
@@ -634,13 +687,13 @@ impl Crowd {
                 Some(t) => {
                     let (dx, dz) = (t[0] - w.pos[0], t[1] - w.pos[1]);
                     let d = (dx * dx + dz * dz).sqrt().max(1e-6);
-                    let v = self.speed.min(d / dt.max(1e-4));
+                    let v = speed.min(d / dt.max(1e-4));
                     [dx / d * v, dz / d * v]
                 }
                 None => [0.0, 0.0],
             };
             let v = if self.avoid {
-                self.steer(g, i, wish, &near)
+                self.steer(g, i, wish, &near, !hunting)
             } else {
                 wish
             };
@@ -682,7 +735,15 @@ impl Crowd {
     /// wants to go) and speeds, the one that best balances keeping to its wish against bumping
     /// into someone soon. Others are expected to keep going as they did in the last step. Only
     /// velocities that keep it on walkable ground for the next half second count.
-    fn steer(&self, g: &NavGrid, i: usize, wish: [f32; 2], near: &Buckets) -> [f32; 2] {
+    /// A chaser (`polite` false) does not make way for the guests: it is after one of them.
+    fn steer(
+        &self,
+        g: &NavGrid,
+        i: usize,
+        wish: [f32; 2],
+        near: &Buckets,
+        polite: bool,
+    ) -> [f32; 2] {
         const BODY: f32 = 0.75; // two walkers' half-widths together, metres
         const AHEAD: f32 = 3.0; // seconds looked ahead
         let w = &self.walkers[i];
@@ -697,7 +758,7 @@ impl Crowd {
         let guests: Vec<&([f32; 2], [f32; 2])> = self
             .guests
             .iter()
-            .filter(|g| dist(g.0, w.pos) < 10.0)
+            .filter(|g| polite && dist(g.0, w.pos) < 10.0)
             .collect();
         if others.is_empty() && guests.is_empty() {
             return wish;
@@ -752,6 +813,83 @@ impl Crowd {
         }
     }
 
+    /// Chasers within `radius` of `at` stop for `secs` seconds (after catching someone there), so
+    /// one catch is not followed by another straight away.
+    pub fn calm(&mut self, at: [f32; 2], radius: f32, secs: f32) {
+        for i in 0..self.chasers.min(self.walkers.len()).min(self.hunt.len()) {
+            if dist(self.walkers[i].pos, at) < radius {
+                self.hunt[i] = (secs, false, secs);
+                self.walkers[i].way.clear();
+                self.walkers[i].next = 0;
+            }
+        }
+    }
+
+    /// Puts the walkers farthest from `from` first, so the chasers (the first ones) start far
+    /// from whoever they will chase.
+    pub fn far_first(&mut self, from: [f32; 2]) {
+        self.walkers
+            .sort_by(|a, b| dist(b.pos, from).total_cmp(&dist(a.pos, from)));
+    }
+
+    /// Whether walker `i` is after the prey just now.
+    pub fn hunting(&self, i: usize) -> bool {
+        self.hunt.get(i).is_some_and(|h| h.1)
+    }
+
+    /// The chasers that see the prey find the way to it, now and then; those that lose it walk
+    /// about again.
+    fn chase(&mut self, g: &NavGrid, dt: f32) {
+        let n = self.chasers.min(self.walkers.len());
+        self.hunt.resize(n, (0.0, false, 0.0));
+        let Some(prey) = self.prey else {
+            self.hunt.iter_mut().for_each(|h| h.1 = false);
+            return;
+        };
+        let goal = g
+            .cell_of(prey)
+            .filter(|c| g.walkable(*c))
+            .or_else(|| self.snap(g, prey).and_then(|p| g.cell_of(p)));
+        for i in 0..n {
+            let here = self.walkers[i].pos;
+            if self.hunt[i].2 > 0.0 {
+                self.hunt[i].2 -= dt;
+                continue;
+            }
+            if dist(here, prey) > SIGHT {
+                if self.hunt[i].1 {
+                    self.hunt[i].1 = false;
+                    self.walkers[i].way.clear();
+                    self.walkers[i].next = 0;
+                }
+                continue;
+            }
+            self.hunt[i].0 -= dt;
+            if self.hunt[i].1 && self.hunt[i].0 > 0.0 {
+                continue;
+            }
+            self.hunt[i].0 = HUNT_EVERY * (1.0 + 0.4 * self.rand());
+            // Straight at it when nothing is in between; else along the streets.
+            if g.line_clear(here, prey) {
+                self.walkers[i].way = vec![prey];
+            } else {
+                let (Some(start), Some(goal)) = (g.cell_of(here).filter(|c| g.walkable(*c)), goal)
+                else {
+                    continue;
+                };
+                let limit = ((SIGHT * 1.5 / g.cell) as usize).pow(2) * 2;
+                let Some(cells) = self.finder.path(g, start, goal, limit) else {
+                    continue;
+                };
+                let mut way = straighten(g, &cells);
+                way.push(prey);
+                self.walkers[i].way = way;
+            }
+            self.walkers[i].next = 0;
+            self.hunt[i].1 = true;
+        }
+    }
+
     /// A new place within `range` and the way there.
     fn plan(&mut self, g: &NavGrid, i: usize) {
         let here = self.walkers[i].pos;
@@ -762,16 +900,28 @@ impl Crowd {
             }
             return;
         };
+        // A chaser out of sight of its prey still drifts towards it (to somewhere near it), so a
+        // game of getting away has someone to get away from.
+        let drift = self.prey.filter(|_| i < self.chasers);
         for _ in 0..8 {
             let (a, r) = (
                 self.rand() * std::f32::consts::TAU,
                 self.range * (0.3 + 0.7 * self.rand()),
             );
-            let goal = [here[0] + a.sin() * r, here[1] + a.cos() * r];
+            let (goal, far) = match drift {
+                Some(p) => {
+                    let r = 15.0 * self.rand();
+                    (
+                        [p[0] + a.sin() * r, p[1] + a.cos() * r],
+                        dist(here, p) + 20.0,
+                    )
+                }
+                None => ([here[0] + a.sin() * r, here[1] + a.cos() * r], self.range),
+            };
             let Some(gc) = g.cell_of(goal).filter(|c| g.walkable(*c)) else {
                 continue;
             };
-            let limit = ((self.range / g.cell) as usize).pow(2) * 6;
+            let limit = ((far / g.cell) as usize).pow(2) * 6;
             if let Some(cells) = self.finder.path(g, start, gc, limit) {
                 // Starts at its own cell's centre: the way is only known to be clear from there.
                 self.walkers[i].way = straighten(g, &cells);
@@ -796,8 +946,11 @@ impl Crowd {
                 .push(i);
         }
         let mut push = vec![[0.0f32; 2]; self.walkers.len()];
-        // Out of a guest's way (only the walker moves).
-        for (w, p) in self.walkers.iter().zip(push.iter_mut()) {
+        // Out of a guest's way (only the walker moves; chasers stay on it).
+        for (i, (w, p)) in self.walkers.iter().zip(push.iter_mut()).enumerate() {
+            if self.hunt.get(i).is_some_and(|h| h.1) {
+                continue;
+            }
             for g in &self.guests {
                 let (dx, dz) = (w.pos[0] - g.0[0], w.pos[1] - g.0[1]);
                 let d = dx.hypot(dz);
@@ -852,6 +1005,50 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chasers_come_after_the_prey_and_lose_it_far_away() {
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 120,
+            h: 40,
+            max_step: 0.5,
+            heights: vec![0.0; 120 * 40],
+        };
+        let mut c = Crowd::new(&g, &[[10.0, 20.0], [10.0, 22.0], [12.0, 20.0]], 1.4, 7);
+        c.chasers = 2;
+        c.prey = Some([30.0, 20.0]);
+        c.guests = vec![([30.0, 20.0], [0.0, 0.0])];
+        for _ in 0..200 {
+            c.step(&g, 0.05);
+        }
+        // 10 s at 2.66 m/s: both chasers have reached the prey; the third has not come.
+        for w in &c.walkers[..2] {
+            assert!(dist(w.pos, [30.0, 20.0]) < 1.2, "{:?}", w.pos);
+        }
+        assert!(c.hunting(0) && c.hunting(1) && !c.hunting(2));
+        // After a catch they keep still a moment, then come again.
+        c.calm([30.0, 20.0], 3.0, 2.0);
+        let at = c.walkers[0].pos;
+        c.step(&g, 0.05);
+        assert!(!c.hunting(0) && dist(c.walkers[0].pos, at) < 1.0);
+        for _ in 0..60 {
+            c.step(&g, 0.05);
+        }
+        assert!(c.hunting(0));
+        // Far away now: they give up.
+        c.prey = Some([115.0, 20.0]);
+        c.guests.clear();
+        c.step(&g, 0.05);
+        assert!(!c.hunting(0) && !c.hunting(1));
+        // ... but drift towards it at a walk (55 m to go), and see it again.
+        for _ in 0..1000 {
+            c.step(&g, 0.05);
+        }
+        assert!(c.hunting(0) && c.hunting(1));
+        assert!(!c.hunting(2));
+    }
 
     #[test]
     fn walkers_make_way_for_a_guest() {

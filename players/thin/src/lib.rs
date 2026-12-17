@@ -96,6 +96,8 @@ struct Config {
     detail: bool,
     /// How many cars drive on the roads.
     cars: usize,
+    /// How many walkers chase the character once it is near (the first ones).
+    chasers: usize,
     /// The names of the character's actions, and whether the game has music.
     actions: Vec<String>,
     music: bool,
@@ -137,8 +139,9 @@ fn weather_asked(
 }
 
 /// A game's rules: gems placed by the factory (x, y, z each), seconds, lives, and how many gems
-/// to place here when the factory placed none (a game told on the spot).
-type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize);
+/// to place here when the factory placed none (a game told on the spot), and whether the goal is
+/// one place far away to get to.
+type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize, bool);
 
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
@@ -194,9 +197,11 @@ fn game_config() -> Config {
                     num("time").map(|t| t as f32),
                     num("lives").map(|l| l as u32),
                     num("collect").map_or(0, |c| c as usize),
+                    get(&g, "reach").and_then(|v| v.as_bool()).unwrap_or(false),
                 )
             }),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
+            chasers: get(&c, "chasers").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             actions: get(&c, "actions").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -261,6 +266,7 @@ fn game_config() -> Config {
         weather: weather_asked(None),
         night: night_asked(false),
         cars: 0,
+        chasers: 0,
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
@@ -647,7 +653,13 @@ impl App {
                     rr_nav::decode(&fetch("ground.rrn").await?, &map.positions, &map.indices)
                         .map_err(|e| JsValue::from_str(&e))?;
                 let starts = &cfg.spots[..n.min(cfg.spots.len())];
-                rr_play::Walkers::own_way(&walker, ground, starts, speed)
+                let mut w = rr_play::Walkers::own_way(&walker, ground, starts, speed);
+                let start = match cfg.player[..] {
+                    [_, _, _, _, x, z, ..] => Some([x, z]),
+                    _ => None,
+                };
+                w.chasers(cfg.chasers, rr_play::rules::CHASE, start);
+                w
             }
             _ => {
                 let side = (n as f32).sqrt().ceil() as usize;
@@ -1079,13 +1091,14 @@ impl App {
             (t, meshes)
         });
         let game = match (&cfg.goal, &hero) {
-            (Some((gems, time, lives, collect)), Some(_)) => {
+            (Some((gems, time, lives, collect, reach)), Some(_)) => {
                 let gems = rr_play::rules::gems_or_placed(
                     gems,
                     *collect,
                     *time,
                     walkers.ground(),
                     &cfg.player,
+                    *reach,
                 );
                 let game = rr_play::rules::Game::from_flat(&gems, *time, *lives);
                 let total = game.total();
@@ -1247,6 +1260,9 @@ impl App {
             return;
         };
         game.play(dt, hero, &self.others, &mut self.events);
+        if self.events.caught {
+            self.walkers.calm(hero.pos);
+        }
         if let Some(a) = &mut self.audio {
             for _ in &self.events.taken {
                 a.chime();
@@ -1268,6 +1284,12 @@ impl App {
             let r = game.report(hero);
             let _ =
                 js_sys::Reflect::set(&w, &"RR_GAME".into(), &js_sys::Float64Array::from(&r[..]));
+            // How many walkers are after the character just now (the page warns).
+            let _ = js_sys::Reflect::set(
+                &w,
+                &"RR_HUNT".into(),
+                &(self.walkers.hunting() as f64).into(),
+            );
         }
     }
 
@@ -1462,6 +1484,12 @@ impl App {
         }
         let cars: Vec<([f32; 2], [f32; 2])> =
             self.traffic.iter().flat_map(|(t, _)| t.moving()).collect();
+        // Chasers come after the character while the game is on.
+        let on = self
+            .game
+            .as_ref()
+            .is_none_or(|g| g.0.state == rr_play::rules::State::Playing);
+        self.walkers.prey(hero_guest.map(|g| g.0).filter(|_| on));
         self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Crowd, now());
         self.play_rules(dt);
