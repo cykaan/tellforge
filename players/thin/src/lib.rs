@@ -609,6 +609,8 @@ struct App {
     script: Option<(rr_play::script::Script, Effect, Effect, [usize; 2])>,
     /// Walkers knocked down since the rules last looked.
     knocked_now: u32,
+    /// The bag and task list last told to the page (it is told again only on a change).
+    board: String,
     /// A shot's streak (from, to) and how long it still shows, seconds.
     streak: Option<(Vec3, Vec3, f32)>,
     /// The car the character drives (one of the traffic's), if it is in one.
@@ -1413,6 +1415,7 @@ impl App {
             mark_cap,
             script,
             knocked_now: 0,
+            board: String::new(),
             streak: None,
             driving: None,
             looks,
@@ -1656,9 +1659,25 @@ impl App {
                     r[6] = way as f64;
                 }
             }
-            for line in &said {
-                log(&format!("rr-say {line}"));
-                let _ = js_sys::Reflect::set(&w, &"RR_SAY".into(), &line.as_str().into());
+            // Lines said wait in a queue on the page, so two said at once are both read.
+            if !said.is_empty() {
+                let queue = js_sys::Reflect::get(&w, &"RR_SAYS".into())
+                    .ok()
+                    .filter(js_sys::Array::is_array)
+                    .map(wasm_bindgen::JsCast::unchecked_into::<js_sys::Array>)
+                    .unwrap_or_default();
+                for line in &said {
+                    log(&format!("rr-say {line}"));
+                    queue.push(&line.as_str().into());
+                }
+                let _ = js_sys::Reflect::set(&w, &"RR_SAYS".into(), &queue);
+            }
+            if let Some((sc, ..)) = &self.script {
+                let board = sc.board();
+                if board != self.board {
+                    let _ = js_sys::Reflect::set(&w, &"RR_BOARD".into(), &board.as_str().into());
+                    self.board = board;
+                }
             }
             let _ =
                 js_sys::Reflect::set(&w, &"RR_GAME".into(), &js_sys::Float64Array::from(&r[..]));

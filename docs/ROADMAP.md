@@ -83,7 +83,11 @@ first three bring "make the game you want" closest):
      follows the character
 - Languages (done 2026-12-17): pages, telling a game, recipes, the factory and the package in
   Turkish, English and Ukrainian.
-4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
+4. **On-screen interface** (begun 2026-12-17):
+   - done: a task list made from the rules, a bag of things taken, dialogue lines with the
+     speaker's name, read in turn; quoted lines in a told game become dialogue
+   - next: menus (a start screen, settings), using what is in the bag, talking to someone by
+     walking up to them
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.
 6. **Looks**: textures, better light and shadow.

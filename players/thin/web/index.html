@@ -57,6 +57,21 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);max-width:min(90vw,520px);padding:10px 16px;border-radius:12px;background:rgba(10,16,28,.78);color:#fff;font:600 18px system-ui,sans-serif;text-align:center;pointer-events:none;z-index:2}
 #say[hidden]{display:none}
+/* A line said by someone ("Polis: Dur!"): their name above it; a tap reads the next line. */
+#say{pointer-events:auto;cursor:pointer}
+#say small{display:block;color:#ffb37a;font-size:14px;text-transform:uppercase;letter-spacing:.04em}
+/* The bag and the task list, at the left; a tap opens or closes the list. */
+#board{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 64px);max-width:min(46vw,280px);padding:8px 12px;border-radius:12px;background:rgba(10,16,28,.6);color:#fff;font:600 15px system-ui,sans-serif;z-index:4;cursor:pointer;-webkit-user-select:none;user-select:none}
+#board[hidden]{display:none}
+#board ul{list-style:none;margin:6px 0 0;padding:0;display:none;gap:4px}
+#board.open ul{display:grid}
+#board li.done{color:#9fb0c8;text-decoration:line-through}
+#board .bag{margin-top:6px;color:#d6deea;font-weight:500;display:none}
+#board.open .bag{display:block}
+#board.new{animation:new 1.2s ease 2}
+@keyframes new{50%{background:rgba(255,106,26,.85)}}
+@media (max-width:700px){#board{top:calc(max(10px,env(safe-area-inset-top)) + 112px);font-size:14px}
+#say{top:auto;bottom:calc(max(18px,env(safe-area-inset-bottom)) + 330px);font-size:16px}}
 #end{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:rgba(10,16,28,.55);color:#fff}
 #end b{font-size:34px}
 #end span{color:#d6deea}
@@ -100,6 +115,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="credits" hidden></div>
 <div id="prof" hidden aria-live="off"></div>
 <div id="say" hidden role="status" aria-live="polite"></div>
+<div id="board" hidden role="button" tabindex="0" aria-expanded="false"><b></b><ul></ul><div class="bag"></div></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
 <div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button></div>
 <button id="hold" hidden aria-label="Duraklat">Dur</button>
@@ -163,6 +179,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     record: w => pick3(` · yeni rekor! (önceki ${w})`, ` · new record! (was ${w})`, ` · новий рекорд! (було ${w})`),
     best: w => pick3(` · en iyi ${w}`, ` · best ${w}`, ` · найкращий ${w}`),
     left: t => pick3(` · ${t} kala`, ` · ${t} left`, ` · залишилось ${t}`),
+    tasks: pick3('Görevler', 'Tasks', 'Завдання'), bag: pick3('Çanta', 'Bag', 'Сумка'),
+    bagEmpty: pick3('boş', 'empty', 'порожня'),
+    take: n => pick3(`Al: ${n}`, `Take: ${n}`, `Візьми: ${n}`),
+    reach: n => pick3(`Ulaş: ${n}`, `Reach: ${n}`, `Дійди: ${n}`),
+    takeAll: pick3('Hepsini topla', 'Take everything', 'Збери все'),
     gemsOf: (a, b) => pick3(`${a} / ${b} taş`, `${a} / ${b} gems`, `${a} / ${b} камінців`),
     up: pick3('▲ Yüksel', '▲ Up', '▲ Вгору'), down: pick3('▼ Alçal', '▼ Down', '▼ Вниз'),
     drive: pick3('Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in', 'Drive: W/↑ gas · S/↓ brake, reverse · A D/← → steer · Shift faster · E get out', 'Кермуй: W/↑ газ · S/↓ гальмо, назад · A D/← → кермо · Shift швидше · E вийти'),
@@ -314,12 +335,60 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       a.style.cssText = 'color:#fff;justify-self:center';
       end.append(a);
     }
+    // Lines the rules say wait in window.RR_SAYS and are read one after another, each long
+    // enough to read; "Name: words" is someone speaking.
+    const sayBox = $('say');
+    const next = () => {
+      clearTimeout(said); said = null;
+      const q = window.RR_SAYS;
+      if (!q || !q.length) { sayBox.hidden = true; return; }
+      const line = String(q.shift());
+      const who = /^([^:\d]{1,24}):\s+(.+)$/.exec(line);
+      sayBox.innerHTML = '';
+      if (who) { const n = document.createElement('small'); n.textContent = who[1]; sayBox.append(n, who[2]); }
+      else sayBox.textContent = line;
+      sayBox.hidden = false;
+      said = setTimeout(next, Math.min(7000, 2200 + 55 * line.length));
+    };
+    const talk = () => { if (said === null && window.RR_SAYS && window.RR_SAYS.length) next(); };
+    sayBox.onclick = next;
+    // The bag and the task list, from window.RR_BOARD (lines "b NAME", "t take|reach|all 0|1 NAME").
+    const pane = $('board');
+    let shown = null, asked = new Set();
+    const board = () => {
+      const text = window.RR_BOARD;
+      if (text === undefined || text === shown) return;
+      const first = shown === null;
+      shown = text;
+      const bag = [], tasks = [];
+      for (const l of text.split('\n')) {
+        if (l.startsWith('b ')) bag.push(N(l.slice(2)));
+        else if (l.startsWith('t ')) {
+          const [, ask, done, ...name] = l.split(' '), n = N(name.join(' '));
+          tasks.push({ key: ask + ' ' + name.join(' '), done: done === '1', text: ask === 'take' ? L.take(n) : ask === 'reach' ? L.reach(n) : L.takeAll });
+        }
+      }
+      const ul = pane.querySelector('ul'); ul.innerHTML = '';
+      for (const t of tasks) { const li = document.createElement('li'); li.textContent = (t.done ? '☑ ' : '☐ ') + t.text; if (t.done) li.className = 'done'; ul.append(li); }
+      pane.querySelector('.bag').textContent = '🎒 ' + L.bag + ': ' + (bag.length ? bag.join(', ') : L.bagEmpty);
+      const open = tasks.filter(t => !t.done);
+      pane.querySelector('b').textContent = '📋 ' + (open.length ? open[0].text : L.tasks) + (tasks.length > 1 ? ` (${tasks.length - open.length}/${tasks.length})` : '') + (bag.length ? ' · 🎒 ' + bag.length : '');
+      pane.hidden = !tasks.length && !bag.length;
+      // A task not seen before (a door opened): the list blinks.
+      const fresh = tasks.some(t => !t.done && !asked.has(t.key));
+      tasks.forEach(t => asked.add(t.key));
+      if (fresh && !first) { pane.classList.remove('new'); void pane.offsetWidth; pane.classList.add('new'); }
+    };
+    const flip = () => { const on = pane.classList.toggle('open'); pane.setAttribute('aria-expanded', on); };
+    pane.onclick = flip;
+    pane.onkeydown = e => { if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); flip(); } };
+    addEventListener('keydown', e => { if (e.code === 'Tab' && !e.repeat && document.body.classList.contains('play') && !pane.hidden) { e.preventDefault(); flip(); } });
     const tick = () => {
       const r = window.RR_GAME;
       if (r) {
         const [taken, total, left, lives, state, far, way, , played] = r;
         const parts = reach ? ['🏁'] : race ? [`🏁 ${taken}/${total}`] : total > 0 ? [`💎 ${taken}/${total}`] : ruled ? [] : ['🛡'];
-        if (window.RR_SAY) { $('say').textContent = window.RR_SAY; $('say').hidden = false; clearTimeout(said); said = setTimeout(() => { $('say').hidden = true; }, 3500); window.RR_SAY = ''; }
+        talk(); board();
         // A race without a time limit: the time so far.
         if (race && left < 0) parts.push(`⏱ ${clock(played || 0)}`);
         if (left >= 0) parts.push(`<span class="${left < 15 ? 'low' : ''}">⏱ ${clock(left)}</span>`);
@@ -456,6 +525,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // (another app, the phone locked). The player program reads window.RR_PAUSE.
     const pause = on => {
       window.RR_PAUSE = on; $('pause').hidden = !on;
+      $('board').classList.toggle('open', on);
       if (on) { keys.clear(); stick = [0, 0]; knob.style.transform = ''; set(); $('pause').querySelector('button').focus(); }
     };
     $('hold').hidden = false;

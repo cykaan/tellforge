@@ -32,6 +32,10 @@ Ayar adları Türkçe, İngilizce ya da Ukraynaca yazılabilir. Türkçe harfli 
 Ne zaman: `aldı X`, `ulaştı X`, `hepsi`, `yakalandı`, `süre 60`, `devirdi 5`.
 Ne olur: `kazan`, `kaybet`, `can +1`, `süre +30`, `söyle yazı`, `göster X`, `gizle X`, `kovalayan +5`.
 
+Birisi konuşsun: `söyle Polis: Dur!` (başta: `süre 0`). Oyunda konuşanın adı üstte yazar; satırlar
+sırayla gelir, dokununca sıradakine geçer. Alınacak ve varılacak her şey ekranda **Görevler**
+listesinde, alınanlar **Çanta**da görünür (dokun ya da Tab).
+
 ## Modeller
 
 Sculta-TR (`.sculta`), kımıltı (`.kimilti`, biçim ve hareket birlikte) ya da başka bir
