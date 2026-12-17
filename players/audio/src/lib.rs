@@ -276,6 +276,42 @@ impl Audio {
         let _ = go();
     }
 
+    /// Notes one after another (`gap` seconds apart), straight to the ears (not from a place).
+    /// Game sounds (gems, being caught, the end) always play: they are few and they matter, so
+    /// they do not wait for room among the footsteps.
+    fn tune(&mut self, notes: &[f32], gap: f64, loud: f32, fall: f64) {
+        let t = self.ctx.current_time();
+        let out: AudioNode = self.out.clone().into();
+        for (k, f) in notes.iter().enumerate() {
+            let at = t + k as f64 * gap;
+            let _ = self.knock(at, *f, *f * 1.002, loud, fall, &out);
+            // A quieter octave above, for a bell-like ring.
+            let _ = self.knock(at, *f * 2.0, *f * 2.004, loud * 0.25, fall * 0.6, &out);
+        }
+    }
+
+    /// A gem taken: two quick rising notes.
+    pub fn chime(&mut self) {
+        self.tune(&[1318.5, 1760.0], 0.08, 0.16, 0.35);
+    }
+
+    /// Caught by a walker: a dull thump.
+    pub fn hurt(&mut self) {
+        let t = self.ctx.current_time();
+        let out: AudioNode = self.out.clone().into();
+        let _ = self.knock(t, 170.0, 55.0, 0.5, 0.3, &out);
+        let _ = self.burst(t, BiquadFilterType::Lowpass, 500.0, 0.7, 0.25, 0.2, &out);
+    }
+
+    /// The end of a game: rising notes when it is won, falling ones when it is lost.
+    pub fn end(&mut self, won: bool) {
+        if won {
+            self.tune(&[523.3, 659.3, 784.0, 1046.5], 0.12, 0.18, 0.6);
+        } else {
+            self.tune(&[392.0, 329.6, 261.6], 0.2, 0.18, 0.7);
+        }
+    }
+
     /// The sound clock, seconds.
     pub fn clock(&self) -> f64 {
         self.ctx.current_time()

@@ -12,6 +12,7 @@ mod hero;
 pub mod lamps;
 pub mod light;
 pub mod pieces;
+pub mod rules;
 pub mod sound;
 pub use hero::{Hero, Input, ground_speed};
 

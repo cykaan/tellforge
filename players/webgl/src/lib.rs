@@ -51,6 +51,8 @@ struct Config {
     /// Night (street lamps lit), and where the lamps stand: x, ground height, z for each.
     night: bool,
     lamps: Vec<f32>,
+    /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
+    goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
 }
 
 /// Night: the page's address over the recipe's.
@@ -112,6 +114,20 @@ fn game_config() -> Config {
                 let kind = rr_play::effects::Weather::named(&v.get(0).as_string()?)?;
                 Some((kind, v.get(1).as_f64().unwrap_or(1.0) as f32))
             })),
+            goal: get(&c, "goal").map(|g| {
+                let num = |k: &str| get(&g, k).and_then(|v| v.as_f64());
+                let gems = get(&g, "gems").map_or(Vec::new(), |v| {
+                    js_sys::Array::from(&v)
+                        .iter()
+                        .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+                        .collect()
+                });
+                (
+                    gems,
+                    num("time").map(|t| t as f32),
+                    num("lives").map(|l| l as u32),
+                )
+            }),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
@@ -166,6 +182,7 @@ fn game_config() -> Config {
         weather: weather_asked(None),
         night: night_asked(false),
         lamps: Vec::new(),
+        goal: None,
     }
 }
 
@@ -227,7 +244,7 @@ void main() {
     vec3 c = v_color * (around + 1.0 * d * lit * sun_colour + lamplight(n));
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(v_color.r, max(v_color.g, v_color.b)) > 1.0)
-        c = night > 0.5 ? v_color * 0.5 : v_color * 0.4 * (around + d * lit * sun_colour);
+        c = night > 0.5 ? v_color * 0.5 : v_color * (0.35 * (around + d * lit * sun_colour) + 0.12);
     float dist = length(v_world - eye) * fog;
     c = mix(c, sky_horizon, 1.0 - exp(-dist * dist));
     // Model colours are linear; the screen wants sRGB (wgpu does this step by itself).
@@ -357,6 +374,9 @@ struct App {
     /// Night, and the street lamps with their mesh.
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Part)>,
+    /// The game's rules and the gems' mesh, and what happened in the last step.
+    game: Option<(rr_play::rules::Game, Part)>,
+    events: rr_play::rules::Events,
 }
 
 fn now() -> f64 {
@@ -742,6 +762,29 @@ impl App {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
         };
+        let game = match (&cfg.goal, &hero) {
+            (Some((gems, time, lives)), Some(_)) => {
+                let game = rr_play::rules::Game::from_flat(gems, *time, *lives);
+                let part = Part {
+                    node: 0,
+                    count: 36,
+                    vbuf: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        &rr_play::effects::cube(rr_play::rules::GEM),
+                        GL::STATIC_DRAW,
+                    )?,
+                    inst: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        &vec![0.0; game.total().max(1) * 16],
+                        GL::DYNAMIC_DRAW,
+                    )?,
+                };
+                Some((game, part))
+            }
+            _ => None,
+        };
         gl.enable(GL::DEPTH_TEST);
         Ok(App {
             gl,
@@ -783,6 +826,8 @@ impl App {
             rain,
             night: cfg.night,
             lamps,
+            game,
+            events: Default::default(),
         })
     }
 
@@ -846,11 +891,21 @@ impl App {
             bind(gl, &part.vbuf, Some(&part.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
         }
-        if let Some((_, _, parts)) = &self.hero {
+        // The character blinks while it cannot be caught again.
+        let blink = !shadow
+            && self.game.as_ref().is_some_and(|g| g.0.safe())
+            && (now() / 100.0) as i64 % 2 == 0;
+        if let (Some((_, _, parts)), false) = (&self.hero, blink) {
             for part in parts {
                 bind(gl, &part.vbuf, Some(&part.inst));
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
             }
+        }
+        if let Some((game, part)) = &self.game
+            && game.left() > 0
+        {
+            bind(gl, &part.vbuf, Some(&part.inst));
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, game.left() as i32);
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {
@@ -872,6 +927,40 @@ impl App {
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
                 }
             }
+        }
+    }
+
+    /// The game's rules: gems taken, the clock, lives; their sounds; what the page shows.
+    fn play_rules(&mut self, dt: f32) {
+        let (Some((game, mesh)), Some((hero, ..))) = (&mut self.game, &self.hero) else {
+            return;
+        };
+        game.play(dt, hero, &self.others, &mut self.events);
+        if let Some(a) = &mut self.audio {
+            for _ in &self.events.taken {
+                a.chime();
+            }
+            if self.events.caught {
+                a.hurt();
+            }
+            if self.events.ended {
+                a.end(game.state == rr_play::rules::State::Won);
+            }
+        }
+        self.mats.clear();
+        game.instances(&mut self.mats);
+        if !self.mats.is_empty() {
+            self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
+            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(self.mats.as_slice()),
+            );
+        }
+        if let Some(w) = web_sys::window() {
+            let r = game.report(hero);
+            let _ =
+                js_sys::Reflect::set(&w, &"RR_GAME".into(), &js_sys::Float64Array::from(&r[..]));
         }
     }
 
@@ -966,6 +1055,7 @@ impl App {
             self.walkers.places(&mut self.others);
             hero.update(dt, &rr_play::Input::read(), ground, &self.others);
         }
+        self.play_rules(dt);
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {
             b.world.advance(dt);
