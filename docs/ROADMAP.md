@@ -72,7 +72,8 @@ first three bring "make the game you want" closest):
      (helmet, pack), hayalet (a sheet), haydut (bandana); `[bodies]` in a recipe
    - done: driving: get into any car (E or "🚗 Bin"), drive it anywhere walkable, run people
      down, get out beside it
-   - next: weapons, animals, flying; a car of a game's own model
+   - done: a pistol: "ateş" shoots the nearest one ahead (28 m), with a streak and a bang
+   - next: animals, flying; a car of a game's own model; weapons picked up as things
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.

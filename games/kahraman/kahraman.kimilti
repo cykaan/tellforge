@@ -9,11 +9,15 @@ sag_kol = box(0.13, 0.13, 0.35) | mat("mavi", color=(0.1, 0.35, 0.8)) | move(0, 
 sol_on_kol = box(0.11, 0.11, 0.32) | mat("gri", color=(0.6, 0.62, 0.66)) | move(0, 0.33, 1.04)
 sag_on_kol = box(0.11, 0.11, 0.32) | mat("gri", color=(0.6, 0.62, 0.66)) | move(0, -0.33, 1.04)
 kilic = box(0.8, 0.03, 0.07) | mat("celik", color=(0.8, 0.84, 0.9)) | move(0.45, -0.33, 0.92)
+tabanca = box(0.06, 0.05, 0.26) | mat("namlu", color=(0.12, 0.12, 0.14)) | move(0, 0.33, 0.76)
+kabza = box(0.12, 0.05, 0.06) | mat("namlu", color=(0.12, 0.12, 0.14)) | move(-0.05, 0.33, 0.86)
 
 --- hareket ---
 # Her klip ayrı bir hareket; oyuncu hareket ettikçe oyun uygun olanı seçer.
 figür govde: bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, kollar=sol_kol sag_kol, dirsekler=sol_on_kol sag_on_kol, kafa=kafa
 bağla kilic -> sag_on_kol
+bağla tabanca -> sol_on_kol
+bağla kabza -> sol_on_kol
 
 klip bekle, döngü
 süre 3
@@ -36,3 +40,6 @@ govde: yuvarlan, yerinde
 
 klip selam
 govde: selamla, sol
+
+klip ateş
+govde: ateş, sol
