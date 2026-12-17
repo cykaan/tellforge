@@ -16,6 +16,9 @@ pub const START_GRACE: f32 = 3.0;
 /// How fast chasers run, metres per second: faster than the character walks (1.3), slower than
 /// it runs (5.3), so running gets away.
 pub const CHASE: f32 = 2.8;
+/// A race without a clock is laid out as if it had this many seconds, so a good run takes about
+/// two minutes (70% of it).
+pub const RACE_FIT: f32 = 170.0;
 /// A gem's colour; above 1, so it glows at night (and looks like gold glass by day).
 pub const GEM: [f32; 3] = [2.0, 1.45, 0.15];
 
@@ -61,8 +64,13 @@ pub struct Game {
     /// Lives left, if walkers can catch the character.
     pub lives: Option<u32>,
     pub state: State,
+    /// A race: the gems are checkpoints, taken one after another in their order; only the next
+    /// one is shown.
+    pub ordered: bool,
     grace: f32,
     clock: f32,
+    /// Seconds played (the clock stops when the game ends).
+    played: f32,
 }
 
 impl Game {
@@ -74,8 +82,10 @@ impl Game {
             time,
             lives,
             state: State::Playing,
+            ordered: false,
             grace: if lives.is_some() { START_GRACE } else { 0.0 },
             clock: 0.0,
+            played: 0.0,
         }
     }
 
@@ -113,7 +123,12 @@ impl Game {
         if self.state != State::Playing {
             return;
         }
-        for (g, taken) in &mut self.gems {
+        self.played += dt;
+        let next = self.taken();
+        for (k, (g, taken)) in self.gems.iter_mut().enumerate() {
+            if self.ordered && k != next {
+                continue;
+            }
             let flat = Vec3::new(g.x - me.x, 0.0, g.z - me.z).length();
             if !*taken && flat < REACH && (g.y - me.y).abs() < 2.5 {
                 *taken = true;
@@ -153,15 +168,18 @@ impl Game {
         ev.ended = self.state != State::Playing;
     }
 
-    /// The nearest gem not yet taken: how far (metres) and which way, as an angle from the way
+    /// The nearest gem not yet taken (in a race, the next checkpoint): how far (metres) and which way, as an angle from the way
     /// the camera looks (`look`, along the ground; positive to the right).
     pub fn nearest(&self, me: Vec3, look: Vec3) -> Option<(f32, f32)> {
-        let g = self
-            .gems
-            .iter()
-            .filter(|g| !g.1)
-            .map(|g| g.0)
-            .min_by(|a, b| a.distance_squared(me).total_cmp(&b.distance_squared(me)))?;
+        let g = if self.ordered {
+            self.gems.get(self.taken())?.0
+        } else {
+            self.gems
+                .iter()
+                .filter(|g| !g.1)
+                .map(|g| g.0)
+                .min_by(|a, b| a.distance_squared(me).total_cmp(&b.distance_squared(me)))?
+        };
         let to = Vec3::new(g.x - me.x, 0.0, g.z - me.z);
         let look = Vec3::new(look.x, 0.0, look.z).normalize_or(Vec3::Z);
         let right = Vec3::new(-look.z, 0.0, look.x);
@@ -170,8 +188,9 @@ impl Game {
 
     /// Each gem not yet taken, turning and bobbing over the ground: its matrix (16 floats).
     pub fn instances(&self, out: &mut Vec<f32>) {
+        let next = self.taken();
         for (i, (g, taken)) in self.gems.iter().enumerate() {
-            if *taken {
+            if *taken || (self.ordered && i != next) {
                 continue;
             }
             let t = self.clock + i as f32 * 0.7;
@@ -195,8 +214,8 @@ impl Game {
     /// For the page: gems taken, gems in all, seconds left (-1: no clock), lives (-1: none), the
     /// state (0 playing, 1 won, 2 out of time, 3 caught), metres to the nearest gem (-1: none
     /// left), its way from where the camera looks (radians, positive to the right), and 1 while
-    /// the character cannot be caught.
-    pub fn report(&self, hero: &crate::Hero) -> [f64; 8] {
+    /// the character cannot be caught, and seconds played.
+    pub fn report(&self, hero: &crate::Hero) -> [f64; 9] {
         let me = Vec3::new(hero.pos[0], hero.y, hero.pos[1]);
         let (eye, at) = hero.camera();
         let (far, way) = self.nearest(me, at - eye).unwrap_or((-1.0, 0.0));
@@ -214,12 +233,14 @@ impl Game {
             far as f64,
             way as f64,
             if self.safe() { 1.0 } else { 0.0 },
+            self.played as f64,
         ]
     }
 
-    /// How many gems are drawn (those not yet taken).
+    /// How many gems are drawn: those not yet taken (in a race, only the next).
     pub fn left(&self) -> usize {
-        self.total() - self.taken()
+        let left = self.total() - self.taken();
+        if self.ordered { left.min(1) } else { left }
     }
 }
 
@@ -273,6 +294,24 @@ pub fn gem_run(start: [f32; 2], gems: &[[f32; 3]], run: f32) -> f32 {
         at = left.swap_remove(k);
     }
     way * 1.4 / run.max(0.5)
+}
+
+/// The gems in the order a good run takes them from `start`: each time the nearest one left
+/// (checkpoints for a race).
+pub fn tour(start: [f32; 2], gems: &[f32]) -> Vec<f32> {
+    let mut left: Vec<[f32; 3]> = gems.as_chunks::<3>().0.to_vec();
+    let mut at = start;
+    let mut out = Vec::with_capacity(gems.len());
+    while !left.is_empty() {
+        let d = |q: &[f32; 3]| (q[0] - at[0]).hypot(q[2] - at[1]);
+        let k = (0..left.len())
+            .min_by(|&a, &b| d(&left[a]).total_cmp(&d(&left[b])))
+            .expect("not empty");
+        let g = left.remove(k);
+        at = [g[0], g[2]];
+        out.extend(g);
+    }
+    out
 }
 
 /// Gems for a goal: over the whole map without a clock; with one, as near the start as needed
@@ -374,6 +413,29 @@ mod tests {
             g.step(2.5, Vec3::ZERO, &[[0.1, 0.0]], &mut ev);
         }
         assert_eq!(g.state, State::Caught);
+    }
+
+    #[test]
+    fn a_race_takes_checkpoints_in_order() {
+        let gems = tour(
+            [0.0, 0.0],
+            &[20.0, 0.0, 0.0, 10.0, 0.0, 0.0, 30.0, 0.0, 0.0],
+        );
+        assert_eq!(gems, [10.0, 0.0, 0.0, 20.0, 0.0, 0.0, 30.0, 0.0, 0.0]);
+        let mut g = Game::from_flat(&gems, None, None);
+        g.ordered = true;
+        let mut ev = Events::default();
+        assert_eq!(g.left(), 1);
+        // The third is passed first: it does not count yet.
+        g.step(1.0, Vec3::new(30.0, 0.0, 0.0), &[], &mut ev);
+        assert_eq!(g.taken(), 0);
+        for x in [10.0, 30.0, 20.0, 30.0] {
+            g.step(1.0, Vec3::new(x, 0.0, 0.0), &[], &mut ev);
+        }
+        assert_eq!(g.state, State::Won);
+        // Five seconds played; after the end the clock stands still.
+        g.step(1.0, Vec3::ZERO, &[], &mut ev);
+        assert_eq!(g.played, 5.0);
     }
 
     #[test]

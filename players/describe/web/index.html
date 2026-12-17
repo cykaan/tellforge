@@ -52,7 +52,7 @@ small{color:#8796ad}
 <button id="ai" hidden>Yapay zekâ anlasın (serbest anlatım)</button>
 <button id="go" disabled>Onayla ve oyna</button>
 <div id="msg"></div>
-<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar/sis/fırtına, robot ve araba sayısı ("çok", "az" da olur), kovalayanlar (zombi, polis), görev (taş topla, hedefe ulaş, hayatta kal), süre, can, kolay/zor. "Olmasın", "-sız" gibi olumsuzları ve Türkçe harfsiz yazımı da anlarım. Motorda olmayan bir şey istersen en yakınını koyar ve söylerim; anlamadığım kelimeleri gösteririm. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
+<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar/sis/fırtına, robot ve araba sayısı ("çok", "az" da olur), kovalayanlar (zombi, polis), görev (taş topla, hedefe ulaş, hayatta kal, yarış), süre, can, kolay/zor. "Olmasın", "-sız" gibi olumsuzları ve Türkçe harfsiz yazımı da anlarım. Motorda olmayan bir şey istersen en yakınını koyar ve söylerim; anlamadığım kelimeleri gösteririm. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
 </main>
 <script type="module">
 import init, { describe } from './describe.js';
@@ -64,6 +64,7 @@ const examples = [
   'Sakin bir sabah, 30 robot, karakterle gezeyim',
   'Kıyamet sonrası gece, zombiler kovalasın, yağmur olmasın',
   'Tepede 10 polis peşimde, 2 dakikada hedefe ulaş',
+  'Gece yağmurda 6 noktalı yarış',
 ];
 let plan = null;
 // What the AI made of a free description: the short form the translator reads, and what this
@@ -106,12 +107,12 @@ rule-based translator reads. The engine can ONLY set these things:
 - cars on the roads: "N araba" (0 to 60)
 - the viewer plays a character: "karakterle oyna"; or only watches: "izle"
 - chasers, robots that run after the character when it is near: "N zombi" (1 to 100)
-- a goal (needs a character), one of: "N taş topla" (1 to 40); "hedefe ulaş" (get to one place far away); "hayatta kal" (hold out till the clock ends)
+- a goal (needs a character), one of: "N taş topla" (1 to 40); "hedefe ulaş" (get to one place far away); "hayatta kal" (hold out till the clock ends); "yarış" (checkpoints one after another, "N nokta" for how many, best time kept)
 - optional time "N dakika" or "N saniye", optional lives "N can" (lives are lost by touching robots), "kolay" or "zor"
 Write the short form as comma-separated Turkish pieces in this order, e.g.:
 "tepe, gece, yoğun kar, 40 robot, 6 zombi, 10 araba, karakterle oyna, hedefe ulaş, 3 dakika, 3 can"
 Map what the person asks to the nearest of these (monsters, police, anyone chasing -> zombi; escaping to safety -> hedefe ulaş; a city at night with rain -> mahalle, gece, yağmur; collecting coins, gold, treasure -> taş). Use numbers in digits.
-Everything they ask that the engine cannot do (weapons, races, saving, other places, flying, ...) goes in "cannot", each as a short plain Turkish phrase, with no apology.
+Everything they ask that the engine cannot do (weapons, saving, other places, flying, ...) goes in "cannot", each as a short plain Turkish phrase, with no apology.
 Answer only JSON: {"short": "...", "cannot": ["..."]}
 
 The description:

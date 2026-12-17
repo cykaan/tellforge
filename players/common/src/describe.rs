@@ -41,6 +41,8 @@ pub struct Goal {
     pub seconds: Option<f32>,
     pub lives: Option<u32>,
     pub reach: bool,
+    /// A race: the gems are checkpoints taken in order.
+    pub ordered: bool,
 }
 
 /// A game, as understood from a description.
@@ -464,6 +466,7 @@ pub fn describe(text: &str) -> Plan {
         seconds: None,
         lives: None,
         reach: false,
+        ordered: false,
     };
     for (loose, i) in [false, true]
         .into_iter()
@@ -664,6 +667,9 @@ pub fn describe(text: &str) -> Plan {
                 "yıldız",
                 "coin",
                 "meyve",
+                "nokta",
+                "checkpoint",
+                "bayrak",
             ],
         ) || eq(word, &["para", "parayı", "paralar", "paraları"])
         {
@@ -680,7 +686,7 @@ pub fn describe(text: &str) -> Plan {
                 let g = p.goal.get_or_insert(new_goal(n));
                 g.collect = n;
                 gems_said = true;
-                if !is(word, &["taş"]) {
+                if !is(word, &["taş", "nokta", "checkpoint", "bayrak"]) {
                     notes.push("Toplanacak her şey taş olarak konur".into());
                 }
             }
@@ -791,17 +797,13 @@ pub fn describe(text: &str) -> Plan {
         g.collect = 1;
         g.reach = true;
     }
-    if race && p.goal.is_none() && !goal_off {
-        p.goal = Some(Goal {
-            seconds: Some(120.0),
-            ..new_goal(10)
-        });
-    }
-    if race {
-        notes.push("Yarış henüz yok; yerine süreye karşı taş toplama".into());
-        if let Some(g) = &mut p.goal {
-            g.seconds.get_or_insert(120.0);
+    // A race: checkpoints one after another (8 unless a number was given), against the best time.
+    if race && !goal_off && !reach {
+        let g = p.goal.get_or_insert(new_goal(8));
+        if !gems_said {
+            g.collect = 8;
         }
+        g.ordered = true;
     }
     if let Some(g) = &mut p.goal {
         if g.collect == 0 && !g.reach {
@@ -903,7 +905,12 @@ impl Plan {
         }
         if let Some(g) = self.goal {
             let hold = g.collect == 0 && !g.reach;
-            let mut s = if g.reach {
+            let mut s = if g.ordered {
+                format!(
+                    "Görev: {} kontrol noktasından sırayla geç (en iyi süren saklanır)",
+                    g.collect
+                )
+            } else if g.reach {
                 "Görev: uzaktaki hedefe ulaş (ok yolu gösterir)".to_string()
             } else if hold {
                 "Görev: dayan".to_string()
@@ -939,6 +946,7 @@ impl Plan {
             parts.push("gece");
         }
         parts.push(match (self.goal, self.base) {
+            (Some(g), _) if g.ordered => "yarış",
             (Some(g), _) if g.reach => "kaçış",
             (Some(g), _) if g.collect == 0 => "hayatta kal",
             (Some(_), _) => "taş avı",
@@ -975,11 +983,12 @@ impl Plan {
             Some(g) => {
                 let num = |v: Option<String>| v.unwrap_or_else(|| "null".into());
                 s += &format!(
-                    ",\"goal\":{{\"collect\":{},\"time\":{},\"lives\":{},\"reach\":{}}}",
+                    ",\"goal\":{{\"collect\":{},\"time\":{},\"lives\":{},\"reach\":{},\"ordered\":{}}}",
                     g.collect,
                     num(g.seconds.map(|t| format!("{t}"))),
                     num(g.lives.map(|l| format!("{l}"))),
-                    g.reach
+                    g.reach,
+                    g.ordered
                 );
             }
             None => s += ",\"goal\":null",
@@ -1023,7 +1032,8 @@ mod tests {
                 collect: 12,
                 seconds: Some(180.0),
                 lives: Some(3),
-                reach: false
+                reach: false,
+                ordered: false
             })
         );
         assert_eq!(p.name(), "Yağmurlu gece taş avı");
@@ -1074,7 +1084,8 @@ mod tests {
                 collect: 8,
                 seconds: Some(120.0),
                 lives: Some(3),
-                reach: false
+                reach: false,
+                ordered: false
             })
         );
         let p = describe("harabe, gündüz, hafif yağmur, 120 robot, izle");
@@ -1124,7 +1135,8 @@ mod tests {
                 collect: 12,
                 seconds: Some(180.0),
                 lives: Some(3),
-                reach: false
+                reach: false,
+                ordered: false
             })
         );
         let p = describe("YAĞMURR, arabaa 15, karakterr ile oynayım, kalabalık");
@@ -1169,9 +1181,20 @@ mod tests {
         assert!(p.unknown.is_empty(), "{:?}", p.unknown);
         let p = describe("sisli bir köyde yarış");
         assert_eq!(p.weather, Some(("rain", 0.4)));
-        assert_eq!(p.goal.map(|g| g.seconds), Some(Some(120.0)));
+        let g = p.goal.unwrap();
+        assert!(g.ordered && g.collect == 8 && g.seconds.is_none());
+        assert_eq!(p.name(), "Yağmurlu yarış");
         assert!(p.notes.iter().any(|n| n.starts_with("Köy haritası")));
-        assert!(p.notes.iter().any(|n| n.starts_with("Yarış")));
+        let g = describe("tepede 12 noktalı yarış, 3 dakika").goal.unwrap();
+        assert!(g.ordered && g.collect == 12 && g.seconds == Some(180.0));
+        let p = describe("Gece yağmurda 6 noktalı yarış");
+        assert!(p.night && p.goal.is_some_and(|g| g.ordered && g.collect == 6));
+        assert!(
+            p.notes.is_empty() && p.unknown.is_empty(),
+            "{:?} {:?}",
+            p.notes,
+            p.unknown
+        );
         let p = describe("fırtınalı bir gecede hayatta kal");
         assert_eq!(p.weather, Some(("rain", 1.0)));
         assert_eq!(p.goal.map(|g| (g.collect, g.lives)), Some((0, Some(3))));
@@ -1192,7 +1215,8 @@ mod tests {
                 collect: 0,
                 seconds: Some(120.0),
                 lives: Some(3),
-                reach: false
+                reach: false,
+                ordered: false
             })
         );
         assert_eq!(p.name(), "Hayatta kal");
@@ -1229,7 +1253,7 @@ mod tests {
         let s = describe("hafif kar, 30 robot, 8 taş topla").settings();
         assert!(s.contains("\"weather\":[\"snow\",0.4]") && s.contains("\"walkers\":30"));
         assert!(
-            s.contains("\"goal\":{\"collect\":8,\"time\":null,\"lives\":null,\"reach\":false}")
+            s.contains("\"goal\":{\"collect\":8,\"time\":null,\"lives\":null,\"reach\":false,\"ordered\":false}")
         );
     }
 }
