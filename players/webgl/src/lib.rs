@@ -439,6 +439,17 @@ const SHADOW_FS: &str = r#"#version 300 es
 precision mediump float;
 void main() {}"#;
 
+/// A pit's lid: drawn right after the map with no colour, it marks the depth over the pit as far
+/// away, so the pit drawn afterwards shows where the map's ground was.
+const LID_VS: &str = r#"#version 300 es
+layout(location=0) in vec3 pos;
+uniform mat4 view_proj;
+void main() { gl_Position = view_proj * vec4(pos, 1.0); }"#;
+
+const LID_FS: &str = r#"#version 300 es
+precision mediump float;
+void main() { gl_FragDepth = 1.0; }"#;
+
 /// The sky: one triangle over the whole screen, from the horizon colour up to the top colour, with
 /// a soft glow round the sun.
 const SKY_VS: &str = r#"#version 300 es
@@ -591,6 +602,9 @@ struct App {
     /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
     /// walkers and for the character.
     hills: (Part, u32),
+    /// The pits' lids (see `LID_VS`): their program and where its view goes, the mesh and how
+    /// many corners.
+    lids: (WebGlProgram, WebGlUniformLocation, WebGlBuffer, i32),
     lifts: [rr_play::built::Lifts; 2],
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
@@ -646,6 +660,8 @@ fn program(gl: &GL, vs: &str, fs: &str) -> Result<WebGlProgram, JsValue> {
 
 /// The most walls, and the most houses, drawn.
 const BUILT_MOST: usize = 400;
+/// Room for the pits' lids (numbers: 64 pits).
+const LIDS_MOST: usize = 64 * 40 * 27;
 
 fn upload(gl: &GL, target: u32, data: &[f32], usage: u32) -> Result<WebGlBuffer, JsValue> {
     let b = gl.create_buffer().ok_or("no buffer")?;
@@ -1308,6 +1324,17 @@ impl App {
                 )?,
             })
         };
+        let lprog = program(&gl, LID_VS, LID_FS)?;
+        let lids = (
+            place(&lprog, "view_proj")?,
+            upload(
+                &gl,
+                GL::ARRAY_BUFFER,
+                &vec![0.0; LIDS_MOST],
+                GL::DYNAMIC_DRAW,
+            )?,
+        );
+        let lids = (lprog, lids.0, lids.1, 0);
         let hills = Part {
             node: 0,
             count: 0,
@@ -1380,6 +1407,7 @@ impl App {
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
+            lids,
             lifts: Default::default(),
             mark_cap,
             script,
@@ -1505,6 +1533,17 @@ impl App {
         for &(first, count) in &self.runs[usize::from(!shadow)] {
             self.drew(u64::from(count) / 3);
             gl.draw_arrays(GL::TRIANGLES, first as i32, count as i32);
+        }
+        // Pits: the map's ground over them is marked far away, so they show through it.
+        if !shadow && self.lids.3 > 0 {
+            gl.use_program(Some(&self.lids.0));
+            gl.color_mask(false, false, false, false);
+            gl.depth_func(GL::ALWAYS);
+            bind(gl, &self.lids.2, None);
+            gl.draw_arrays(GL::TRIANGLES, 0, self.lids.3);
+            gl.depth_func(GL::LESS);
+            gl.color_mask(true, true, true, true);
+            gl.use_program(Some(&self.main.prog));
         }
         // Walkers near the camera in full (they also cast shadows), the rest plainly.
         let (near, all) = (self.walkers.shaded(), self.walkers.drawn());
@@ -1804,6 +1843,17 @@ impl App {
                 GL::ARRAY_BUFFER,
                 0,
                 &js_sys::Float32Array::from(mesh),
+            );
+        }
+        let lid = rr_play::built::pit_lids(&self.built);
+        let lid = &lid[..lid.len().min(LIDS_MOST) / 27 * 27];
+        self.lids.3 = (lid.len() / 9) as i32;
+        if !lid.is_empty() {
+            self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&self.lids.2));
+            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(lid),
             );
         }
         // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
@@ -2370,6 +2420,11 @@ impl App {
         if let (true, Some((lamps, _))) = (self.night, &self.lamps) {
             let lit = lamps.nearest(at);
             gl.uniform4fv_with_f32_array(Some(&self.main.lamps), lit.as_flattened());
+        }
+        if self.lids.3 > 0 {
+            gl.use_program(Some(&self.lids.0));
+            gl.uniform_matrix4fv_with_f32_array(Some(&self.lids.1), false, &vp.to_cols_array());
+            gl.use_program(Some(&self.main.prog));
         }
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.tex));

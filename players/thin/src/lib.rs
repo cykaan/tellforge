@@ -28,6 +28,8 @@ struct Effect {
 
 /// The most walls, and the most houses, drawn.
 const BUILT_MOST: usize = 400;
+/// Room for the pits' lids (numbers: 64 pits).
+const LIDS_MOST: usize = 64 * 40 * 27;
 
 /// A mesh (`vertices`) with room for `most` copies.
 fn effect_from(device: &wgpu::Device, vertices: &[f32], most: usize) -> Effect {
@@ -490,6 +492,13 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return vec4<f32>(c, 1.0);
 }
 
+// A pit's lid: drawn right after the map, no colour, its depth as far away as can be, so the pit
+// drawn afterwards shows where the map's ground was.
+@vertex fn vs_lid(v: VIn) -> @builtin(position) vec4<f32> {
+    return g.view_proj * vec4<f32>(v.pos, 1.0);
+}
+@fragment fn fs_lid() -> @builtin(frag_depth) f32 { return 1.0; }
+
 // The sun's view: depth only, for the shadow map.
 @vertex fn vs_shadow(v: VIn) -> @builtin(position) vec4<f32> {
     let m = placed(v);
@@ -627,6 +636,8 @@ struct App {
     /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
     /// walkers and for the character.
     hills: (Effect, u32),
+    /// The pits' lids: their pipeline, mesh and how many corners.
+    lids: (wgpu::RenderPipeline, wgpu::Buffer, u32),
     lifts: [rr_play::built::Lifts; 2],
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
@@ -1183,6 +1194,34 @@ impl App {
             multiview_mask: None,
             cache: None,
         });
+        let lid_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("pit lids"),
+            layout: Some(&pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_lid"),
+                compilation_options: Default::default(),
+                buffers: &buffers,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_lid"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format,
+                    blend: None,
+                    write_mask: wgpu::ColorWrites::empty(),
+                })],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: depth_state(true, wgpu::CompareFunction::Always, Default::default()),
+            multisample: many,
+            multiview_mask: None,
+            cache: None,
+        });
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky"),
             layout: Some(&pl),
@@ -1384,6 +1423,12 @@ impl App {
             },
             _ => None,
         };
+        let lid_buf = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pit lids"),
+            size: (LIDS_MOST * 4) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let hills = Effect {
             vbuf: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("hills"),
@@ -1462,6 +1507,7 @@ impl App {
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
+            lids: (lid_pipeline, lid_buf, 0),
             lifts: Default::default(),
             mark_cap,
             script,
@@ -1497,6 +1543,13 @@ impl App {
         for &(first, count) in &self.runs[usize::from(!shadow)] {
             self.drew(u64::from(count) / 3);
             pass.draw(first..first + count, 0..1);
+        }
+        // Pits: the map's ground over them is marked far away, so they show through it.
+        if !shadow && self.lids.2 > 0 {
+            pass.set_pipeline(&self.lids.0);
+            pass.set_vertex_buffer(0, self.lids.1.slice(..));
+            pass.draw(0..self.lids.2, 0..1);
+            pass.set_pipeline(&self.pipeline);
         }
         // Walkers near the camera in full (they also cast shadows), the rest plainly.
         let (near, all) = (self.walkers.shaded() as u32, self.walkers.drawn() as u32);
@@ -1795,6 +1848,13 @@ impl App {
         if !mesh.is_empty() {
             self.queue
                 .write_buffer(&self.hills.0.vbuf, 0, bytemuck::cast_slice(mesh));
+        }
+        let lid = rr_play::built::pit_lids(&self.built);
+        let lid = &lid[..lid.len().min(LIDS_MOST) / 27 * 27];
+        self.lids.2 = (lid.len() / 9) as u32;
+        if !lid.is_empty() {
+            self.queue
+                .write_buffer(&self.lids.1, 0, bytemuck::cast_slice(lid));
         }
         // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
         if let Some(g) = self.walkers.ground_mut() {

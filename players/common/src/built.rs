@@ -7,7 +7,9 @@
 //! far out as the second, and the ground is lifted under it so it can be walked up. A tree or a
 //! rock stands at the first point (one tap), the height its size. A pond is water round the first
 //! point as far out as the second; a river runs from the first point to the second. No one walks
-//! into water, except over a road laid across it (a bridge).
+//! into water, except over a road laid across it (a bridge). A pit sinks round the first point as
+//! far out as the second: the ground is lowered under it, and the players hide the map's ground
+//! over it (see `pit_lids`).
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -52,6 +54,7 @@ pub enum Kind {
     Rock,
     Pond,
     River,
+    Pit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -81,6 +84,7 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 5 => Kind::Rock,
                 6 => Kind::Pond,
                 7 => Kind::River,
+                8 => Kind::Pit,
                 _ => return None,
             };
             Some(Piece {
@@ -124,7 +128,9 @@ impl Piece {
                 )
             }
             // Hills, trees and rocks are meshes of their own (see `shape_mesh`); no matrix.
-            Kind::Hill | Kind::Tree | Kind::Rock | Kind::Pond | Kind::River => Mat4::IDENTITY,
+            Kind::Hill | Kind::Tree | Kind::Rock | Kind::Pond | Kind::River | Kind::Pit => {
+                Mat4::IDENTITY
+            }
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -197,7 +203,7 @@ impl Piece {
         let (ax, az) = (self.a.x, self.a.z);
         let (bx, bz) = (self.b[0], self.b[1]);
         match self.kind {
-            Kind::Road | Kind::Hill => Vec::new(),
+            Kind::Road | Kind::Hill | Kind::Pit => Vec::new(),
             Kind::Pond | Kind::River => self.rects_among(&[]),
             Kind::Tree | Kind::Rock => {
                 let r = if self.kind == Kind::Tree {
@@ -231,13 +237,42 @@ impl Piece {
 
 impl Piece {
     /// A hill's middle (x, z), radius and height (kept gentle enough to walk up).
+    /// A pit is a hill going down: its height is below 0.
     pub fn hill(&self) -> Option<([f32; 2], f32, f32)> {
-        (self.kind == Kind::Hill).then(|| {
+        matches!(self.kind, Kind::Hill | Kind::Pit).then(|| {
             let r = (self.b[0] - self.a.x).hypot(self.b[1] - self.a.z).max(2.0);
-            ([self.a.x, self.a.z], r, self.height.min(r * STEEPEST))
+            let h = self.height.min(r * STEEPEST);
+            (
+                [self.a.x, self.a.z],
+                r,
+                if self.kind == Kind::Pit { -h } else { h },
+            )
         })
     }
 }
+
+/// The tops of the pits: a disk over each, just over the ground, as corners (position, normal,
+/// colour: nine numbers each). The players draw these right after the map, marking the depth there
+/// as far away, so the map's ground over a pit is drawn over by the pit itself.
+pub fn pit_lids(pieces: &[Piece]) -> Vec<f32> {
+    let mut v = Vec::new();
+    for p in pieces.iter().filter(|p| p.kind == Kind::Pit) {
+        let Some((c, r, _)) = p.hill() else { continue };
+        let mid = Vec3::new(c[0], p.a.y + 0.05, c[1]);
+        let n = 40;
+        for i in 0..n {
+            let at = |k: usize| {
+                let a = std::f32::consts::TAU * k as f32 / n as f32;
+                mid + Vec3::new(a.cos() * r, 0.0, a.sin() * r)
+            };
+            tri(&mut v, mid, at(i + 1), at(i), [0.0; 3]);
+        }
+    }
+    v
+}
+
+/// A pit's earth.
+pub const EARTH: [f32; 3] = [0.36, 0.3, 0.2];
 
 /// How high a hill is `d` metres from its middle: smooth, flat at the top and at its foot.
 fn rise(d: f32, r: f32, h: f32) -> f32 {
@@ -410,7 +445,11 @@ pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
             let slope = -h * 0.5 * k * (k * d).sin();
             let n = Vec3::new(-slope * dx, 1.0, -slope * dz).normalize();
             (
-                [c[0] + d * dx, p.a.y + rise(d, r, h) + 0.01, c[1] + d * dz],
+                [
+                    c[0] + d * dx,
+                    p.a.y + rise(d, r, h) + 0.01 * h.signum(),
+                    c[1] + d * dz,
+                ],
                 n.to_array(),
             )
         };
@@ -422,10 +461,11 @@ pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
                     at(ring + 1, side + 1),
                     at(ring, side + 1),
                 ];
+                let colour = if h < 0.0 { EARTH } else { HILL };
                 for i in [0, 2, 1, 0, 3, 2] {
                     v.extend(q[i].0);
                     v.extend(q[i].1);
-                    v.extend(HILL);
+                    v.extend(colour);
                 }
             }
         }
@@ -467,9 +507,12 @@ impl Lifts {
                     let i = z as usize * g.w + x as usize;
                     let p = g.centre(i);
                     let up = rise((p[0] - c[0]).hypot(p[1] - c[1]), r, h);
-                    if up > 0.0 && !g.heights[i].is_nan() {
+                    if up != 0.0 && !g.heights[i].is_nan() {
+                        // The biggest change wins where hills and pits overlap.
                         let e = add.entry(i).or_insert(0.0);
-                        *e = e.max(up);
+                        if up.abs() > e.abs() {
+                            *e = up;
+                        }
                     }
                 }
             }
@@ -588,6 +631,26 @@ mod tests {
         );
         let m = shape_mesh(&w, SHAPE_FLOATS);
         assert!(m.chunks(9).all(|c| c[4] > 0.99), "water faces up");
+        // A pit: the ground lowered, its earth below the ground, a lid over it.
+        let pit = parse(&[8.0, 10.0, 0.0, 10.0, 22.0, 10.0, 3.0]);
+        let (_, r, h) = pit[0].hill().unwrap();
+        assert!((r - 12.0).abs() < 1e-4 && (h + 3.0).abs() < 1e-4, "{r} {h}");
+        let mut g2 = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 30,
+            h: 30,
+            max_step: 0.4,
+            heights: vec![0.0; 900],
+        };
+        Lifts::default().apply(&mut g2, &pit);
+        assert!((g2.heights[10 * 30 + 10] + 3.0).abs() < 1e-4);
+        let m = shape_mesh(&pit, SHAPE_FLOATS);
+        let low = m.chunks(9).map(|c| c[1]).fold(0.0f32, f32::min);
+        assert!((low + 3.01).abs() < 0.05, "{low}");
+        let lid = pit_lids(&pit);
+        assert_eq!(lid.len(), 40 * 27);
+        assert!(lid.chunks(9).all(|c| (c[1] - 0.05).abs() < 1e-4));
         // A wall turned along z.
         let w = parse(&[0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 3.0])[0];
         let end = w.matrix().transform_point3(Vec3::new(0.5, 0.0, 0.0));
