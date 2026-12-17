@@ -72,8 +72,18 @@ struct Config {
     /// Night (street lamps lit), and where the lamps stand: x, ground height, z for each.
     night: bool,
     lamps: Vec<f32>,
+    /// Edges smoothed (on unless the recipe or the page says otherwise).
+    smooth: bool,
     /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
     goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
+}
+
+/// Smooth edges: the recipe's, unless the page's address says `rough`.
+fn smooth_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::smooth_asked(&hash, recipe)
 }
 
 /// Night: the page's address over the recipe's.
@@ -150,6 +160,7 @@ fn game_config() -> Config {
                 )
             }),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
+            smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -202,6 +213,7 @@ fn game_config() -> Config {
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
+        smooth: smooth_asked(true),
         lamps: Vec::new(),
         goal: None,
     }
@@ -345,6 +357,8 @@ struct App {
     shadow_bind: wgpu::BindGroup,
     shadow: wgpu::TextureView,
     depth: wgpu::TextureView,
+    /// Where the picture is drawn when edges are smoothed (`None`: straight onto the screen).
+    msaa: Option<wgpu::TextureView>,
     map: (wgpu::Buffer, u32),
     pieces: rr_play::pieces::Pieces,
     /// Runs of the map's corners to draw this frame: in the sun's view, in the camera's.
@@ -399,7 +413,34 @@ fn now() -> f64 {
     web_sys::window().unwrap().performance().unwrap().now()
 }
 
-fn depth_view(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
+/// The picture with `samples` samples a pixel, to draw into when edges are smoothed (it is resolved
+/// into the screen's picture at the end of the pass).
+fn msaa_view(
+    device: &wgpu::Device,
+    format: wgpu::TextureFormat,
+    w: u32,
+    h: u32,
+    samples: u32,
+) -> wgpu::TextureView {
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            label: Some("smooth edges"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: samples,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        })
+        .create_view(&Default::default())
+}
+
+fn depth_view(device: &wgpu::Device, w: u32, h: u32, samples: u32) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: None,
@@ -409,7 +450,7 @@ fn depth_view(device: &wgpu::Device, w: u32, h: u32) -> wgpu::TextureView {
                 depth_or_array_layers: 1,
             },
             mip_level_count: 1,
-            sample_count: 1,
+            sample_count: samples,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Depth32Float,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
@@ -761,6 +802,25 @@ impl App {
                 attributes: &iattrs,
             }),
         ];
+        // Smooth edges: four samples a pixel, where the device can draw them.
+        let samples = if cfg.smooth
+            && adapter
+                .get_texture_format_features(format)
+                .flags
+                .sample_count_supported(4)
+            && adapter
+                .get_texture_format_features(wgpu::TextureFormat::Depth32Float)
+                .flags
+                .sample_count_supported(4)
+        {
+            4
+        } else {
+            1
+        };
+        let many = wgpu::MultisampleState {
+            count: samples,
+            ..Default::default()
+        };
         let depth_state = |write, compare, bias| {
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
@@ -790,7 +850,7 @@ impl App {
                 ..Default::default()
             },
             depth_stencil: depth_state(true, wgpu::CompareFunction::Less, Default::default()),
-            multisample: Default::default(),
+            multisample: many,
             multiview_mask: None,
             cache: None,
         });
@@ -811,7 +871,7 @@ impl App {
             }),
             primitive: Default::default(),
             depth_stencil: depth_state(false, wgpu::CompareFunction::LessEqual, Default::default()),
-            multisample: Default::default(),
+            multisample: many,
             multiview_mask: None,
             cache: None,
         });
@@ -842,7 +902,8 @@ impl App {
             multiview_mask: None,
             cache: None,
         });
-        let depth = depth_view(&device, w, h);
+        let depth = depth_view(&device, w, h, samples);
+        let msaa = (samples > 1).then(|| msaa_view(&device, format, w, h, samples));
         let effects = rr_play::effects::Effects::new(
             cfg.weather.map(|w| w.0),
             cfg.weather.map_or(0.0, |w| w.1),
@@ -909,6 +970,7 @@ impl App {
             shadow_bind,
             shadow,
             depth,
+            msaa,
             map: (map_buf, verts.len() as u32),
             pieces,
             runs: [Vec::new(), Vec::new()],
@@ -1254,9 +1316,9 @@ impl App {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
+                    view: self.msaa.as_ref().unwrap_or(&view),
                     depth_slice: None,
-                    resolve_target: None,
+                    resolve_target: self.msaa.as_ref().map(|_| &view),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,

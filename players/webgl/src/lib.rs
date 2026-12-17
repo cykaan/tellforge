@@ -51,8 +51,18 @@ struct Config {
     /// Night (street lamps lit), and where the lamps stand: x, ground height, z for each.
     night: bool,
     lamps: Vec<f32>,
+    /// Edges smoothed (on unless the recipe or the page says otherwise).
+    smooth: bool,
     /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
     goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
+}
+
+/// Smooth edges: the recipe's, unless the page's address says `rough`.
+fn smooth_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::smooth_asked(&hash, recipe)
 }
 
 /// Night: the page's address over the recipe's.
@@ -129,6 +139,7 @@ fn game_config() -> Config {
                 )
             }),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
+            smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -181,6 +192,7 @@ fn game_config() -> Config {
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
+        smooth: smooth_asked(true),
         lamps: Vec::new(),
         goal: None,
     }
@@ -462,9 +474,10 @@ impl App {
         let height = (canvas.client_height().max(1) as f64 * dpr) as u32;
         canvas.set_width(width);
         canvas.set_height(height);
-        // Same as wgpu's WebGL context: no edge smoothing (antialias), so the measurement is fair.
+        let cfg = game_config();
+        // Smooth edges: the browser's own multisampling of the page's picture.
         let opts = js_sys::Object::new();
-        js_sys::Reflect::set(&opts, &"antialias".into(), &false.into())?;
+        js_sys::Reflect::set(&opts, &"antialias".into(), &cfg.smooth.into())?;
         let gl: GL = canvas
             .get_context_with_context_options("webgl2", &opts)?
             .ok_or("WebGL2 is not available")?
@@ -488,7 +501,6 @@ impl App {
         }
         let map_buf = upload(&gl, GL::ARRAY_BUFFER, &verts, GL::STATIC_DRAW)?;
 
-        let cfg = game_config();
         // A game can have a player and nobody else.
         let walker = if cfg.walkers > 0 {
             let file = fetch("walker.rra").await?;
