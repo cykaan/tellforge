@@ -589,6 +589,30 @@ impl Lifts {
     }
 }
 
+/// How deep the water is at (x, z) for a swimmer: 0 on dry ground, up to `SWIM_DEPTH`.
+pub fn water_depth(pieces: &[Piece], x: f32, z: f32) -> f32 {
+    pieces
+        .iter()
+        .filter(|p| is_water(p))
+        .map(|p| -p.change_at(x, z, pieces))
+        .fold(0.0, f32::max)
+}
+
+/// How the body of someone at `feet`, facing `yaw` (from +z towards +x), is turned to swim in
+/// water `depth` deep: tipped forward round the waist, flat in deep water, upright where it is
+/// shallow (wading).
+pub fn swim_tilt(feet: Vec3, yaw: f32, depth: f32) -> Mat4 {
+    let k = ((depth - 0.4) / 0.5).clamp(0.0, 1.0);
+    if k <= 0.0 {
+        return Mat4::IDENTITY;
+    }
+    let right = Vec3::new(yaw.cos(), 0.0, -yaw.sin());
+    let waist = feet + Vec3::Y * 0.95;
+    Mat4::from_translation(waist)
+        * Mat4::from_axis_angle(right, k * 1.25)
+        * Mat4::from_translation(-waist)
+}
+
 /// Whether a piece is water (the character swims in it; walkers keep out).
 pub fn is_water(p: &Piece) -> bool {
     matches!(p.kind, Kind::Pond | Kind::River)
@@ -720,6 +744,16 @@ mod tests {
                 assert!((at(x, z) - at(x, z + 1)).abs() <= 0.4);
             }
         }
+        assert!((water_depth(&w, 30.0, 0.0) - SWIM_DEPTH).abs() < 1e-4);
+        assert_eq!(water_depth(&w, 40.0, 0.0), 0.0, "on the bridge");
+        assert_eq!(
+            swim_tilt(Vec3::ZERO, 0.0, 0.2),
+            Mat4::IDENTITY,
+            "wading upright"
+        );
+        // Deep: facing +z, the head goes forward, towards +z, and down.
+        let head = swim_tilt(Vec3::ZERO, 0.0, 1.0).transform_point3(Vec3::Y * 1.7);
+        assert!(head.z > 0.6 && head.y < 1.3, "{head}");
         let mut g4 = g3.clone();
         g4.heights.iter_mut().for_each(|h| *h = 0.0);
         Lifts::default().apply(&mut g4, &w, false);
