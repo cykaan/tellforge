@@ -108,6 +108,9 @@ struct Config {
     chasers_at: Vec<[f32; 2]>,
     /// What the chasers are ("zombi", "polis"...), for how they look.
     chaser_look: Option<String>,
+    /// How many walkers are animals (the last ones), and which (a body's name).
+    animals: usize,
+    animal: Option<String>,
     /// The names of the character's actions, and whether the game has music.
     actions: Vec<String>,
     music: bool,
@@ -216,6 +219,10 @@ fn game_config() -> Config {
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chasers: get(&c, "chasers").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chaser_look: get(&c, "chaser_look").and_then(|v| v.as_string()),
+            animals: get(&c, "animals")
+                .and_then(|v| v.as_f64())
+                .map_or(0, |n| n as usize),
+            animal: get(&c, "animal").and_then(|v| v.as_string()),
             chasers_at: get(&c, "chasers_at")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -313,6 +320,8 @@ fn game_config() -> Config {
         chasers: 0,
         chasers_at: Vec::new(),
         chaser_look: None,
+        animals: 0,
+        animal: None,
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
@@ -749,6 +758,18 @@ impl App {
             }
             _ => None,
         };
+        // Animals walking about, when the game has a body for them.
+        let animal_body = match cfg
+            .bodies
+            .iter()
+            .position(|b| Some(b) == cfg.animal.as_ref())
+        {
+            Some(k) if cfg.animals > 0 => match fetch(&format!("body-{k}.rra")).await {
+                Ok(f) => rr_format::decode_model(&f).ok(),
+                Err(_) => None,
+            },
+            _ => None,
+        };
         let n = cfg.walkers;
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
@@ -769,6 +790,9 @@ impl App {
                 }
                 if let Some(b) = &chaser_body {
                     w.chaser_body(b);
+                }
+                if let Some(b) = &animal_body {
+                    w.animal_body(b, cfg.animals);
                 }
                 w
             }
@@ -865,6 +889,10 @@ impl App {
         };
         // The chasers' own body is drawn after the walkers' parts.
         let walker = match &chaser_body {
+            Some(b) => rr_play::join_parts(walker, b),
+            None => walker,
+        };
+        let walker = match &animal_body {
             Some(b) => rr_play::join_parts(walker, b),
             None => walker,
         };
@@ -1492,7 +1520,7 @@ impl App {
             .others
             .iter()
             .enumerate()
-            .filter(|(i, _)| !in_car && !self.walkers.is_down(*i))
+            .filter(|(i, _)| !in_car && !self.walkers.is_down(*i) && !self.walkers.is_animal(*i))
             .map(|(_, p)| *p)
             .collect();
         game.play(dt, hero, &catchers, &mut self.events);
@@ -1821,6 +1849,7 @@ impl App {
                 let mut hits = 0;
                 for (k, w) in self.others.iter().enumerate() {
                     if !self.walkers.is_down(k)
+                        && !self.walkers.is_animal(k)
                         && let Some(way) = t.runs_over(i, *w)
                     {
                         self.walkers.knock(k, way, 2.0 + c.speed.abs() * 0.3);
@@ -1857,7 +1886,20 @@ impl App {
                     && s.lands(dt)
                 {
                     let blow = s.blow;
-                    let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &self.others);
+                    // Animals are never struck: they keep out of the way.
+                    let targets: Vec<[f32; 2]> = self
+                        .others
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| {
+                            if self.walkers.is_animal(i) {
+                                [f32::MAX; 2]
+                            } else {
+                                *p
+                            }
+                        })
+                        .collect();
+                    let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &targets);
                     // A shot shows its streak, to whoever it hit or as far as it goes.
                     if blow.shot {
                         let from = Vec3::new(hero.pos[0], hero.y + 1.3, hero.pos[1]);

@@ -73,7 +73,10 @@ first three bring "make the game you want" closest):
    - done: driving: get into any car (E or "🚗 Bin"), drive it anywhere walkable, run people
      down, get out beside it
    - done: a pistol: "ateş" shoots the nearest one ahead (28 m), with a streak and a bang
-   - next: animals, flying; a car of a game's own model; weapons picked up as things
+   - done: animals: dogs and cats walk about among the people (they catch no one and are never
+     struck)
+   - next: flying; a car of a game's own model; weapons picked up as things; a dog that follows
+     the character
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.
