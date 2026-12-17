@@ -47,6 +47,8 @@ struct Config {
     spots: Vec<[f32; 2]>,
     /// Rules of the game's own (see `rr_play::script`), as the factory wrote them.
     script: Option<String>,
+    /// Walls and houses built in the editor (see `rr_play::built`), seven numbers each.
+    built: Vec<f32>,
     /// Names of things drawn as models of their own (`look-N.bin`, by number).
     looks: Vec<String>,
     /// Walking models for chasers by what they are (`body-N.rra`, N its place here).
@@ -226,6 +228,12 @@ fn game_config() -> Config {
                     .collect()
             }),
             script: get(&c, "script").and_then(|v| v.as_string()),
+            built: get(&c, "built").map_or(Vec::new(), |v| {
+                js_sys::Array::from(&v)
+                    .iter()
+                    .map(|v| v.as_f64().unwrap_or(f64::NAN) as f32)
+                    .collect()
+            }),
             bodies: get(&c, "bodies").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -282,6 +290,7 @@ fn game_config() -> Config {
         boxes: None,
         spots: Vec::new(),
         script: None,
+        built: Vec::new(),
         looks: Vec::new(),
         bodies: Vec::new(),
         speed: None,
@@ -570,6 +579,15 @@ struct App {
     /// Marks over the chasers' heads, and how many there are this frame.
     marks: Option<Part>,
     mark_count: usize,
+    /// Walls and houses built in the editor: the pieces, a cube mesh for each kind (walls,
+    /// houses) with how many of each are drawn, how many pieces block the ground already, and the
+    /// page's count of changes last read.
+    built: Vec<rr_play::built::Piece>,
+    built_parts: [Part; 2],
+    built_counts: [usize; 2],
+    built_blocked: usize,
+    built_seen: f64,
+    built_cfg: Vec<f32>,
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
     /// how many of each are drawn.
@@ -621,6 +639,9 @@ fn program(gl: &GL, vs: &str, fs: &str) -> Result<WebGlProgram, JsValue> {
     }
     Ok(p)
 }
+
+/// The most walls, and the most houses, drawn.
+const BUILT_MOST: usize = 400;
 
 fn upload(gl: &GL, target: u32, data: &[f32], usage: u32) -> Result<WebGlBuffer, JsValue> {
     let b = gl.create_buffer().ok_or("no buffer")?;
@@ -1265,6 +1286,28 @@ impl App {
             },
             _ => None,
         };
+        let built_part = |colour: [f32; 3]| -> Result<Part, JsValue> {
+            Ok(Part {
+                node: 0,
+                count: 36,
+                vbuf: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &rr_play::effects::cube(colour),
+                    GL::STATIC_DRAW,
+                )?,
+                inst: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &vec![0.0; BUILT_MOST * 16],
+                    GL::DYNAMIC_DRAW,
+                )?,
+            })
+        };
+        let built_parts = [
+            built_part(rr_play::built::WALL)?,
+            built_part(rr_play::built::HOUSE)?,
+        ];
         Ok(App {
             gl,
             width,
@@ -1309,6 +1352,12 @@ impl App {
             game,
             marks,
             mark_count: 0,
+            built: Vec::new(),
+            built_parts,
+            built_counts: [0; 2],
+            built_blocked: 0,
+            built_seen: -1.0,
+            built_cfg: cfg.built.clone(),
             mark_cap,
             script,
             knocked_now: 0,
@@ -1486,6 +1535,13 @@ impl App {
                     self.drew(12 * n as u64);
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
                 }
+            }
+        }
+        for (part, &n) in self.built_parts.iter().zip(&self.built_counts) {
+            if n > 0 {
+                bind(gl, &part.vbuf, Some(&part.inst));
+                self.drew(12 * n as u64);
+                gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
             }
         }
         #[cfg(feature = "physics")]
@@ -1678,6 +1734,80 @@ impl App {
 
     /// Places shown as models are solid: the ground under their walls is taken, for the walkers
     /// and the character (once each, when they first show).
+    /// Walls and houses built in the editor: from the game's settings at first, then from the
+    /// page's `RR_BUILT` whenever its count of changes (`RR_BUILT_V`) moves on. New pieces block
+    /// the ground the character walks on (in a game, not while editing).
+    fn read_built(&mut self) {
+        let mut flat = None;
+        if self.built_seen < 0.0 {
+            self.built_seen = 0.0;
+            flat = Some(self.built_cfg.clone());
+        }
+        if let Some(w) = web_sys::window() {
+            let v = js_sys::Reflect::get(&w, &"RR_BUILT_V".into())
+                .ok()
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0);
+            if v != self.built_seen {
+                self.built_seen = v;
+                flat = js_sys::Reflect::get(&w, &"RR_BUILT".into())
+                    .ok()
+                    .filter(js_sys::Array::is_array)
+                    .map(|a| {
+                        js_sys::Array::from(&a)
+                            .iter()
+                            .map(|v| v.as_f64().unwrap_or(f64::NAN) as f32)
+                            .collect()
+                    });
+            }
+        }
+        let Some(flat) = flat else {
+            return;
+        };
+        self.built = rr_play::built::parse(&flat);
+        self.built_blocked = self.built_blocked.min(self.built.len());
+        for (k, kind) in [rr_play::built::Kind::Wall, rr_play::built::Kind::House]
+            .into_iter()
+            .enumerate()
+        {
+            let mats: Vec<f32> = self
+                .built
+                .iter()
+                .filter(|p| p.kind == kind)
+                .take(BUILT_MOST)
+                .flat_map(|p| p.matrix().to_cols_array())
+                .collect();
+            self.built_counts[k] = mats.len() / 16;
+            if !mats.is_empty() {
+                self.gl
+                    .bind_buffer(GL::ARRAY_BUFFER, Some(&self.built_parts[k].inst));
+                self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                    GL::ARRAY_BUFFER,
+                    0,
+                    &js_sys::Float32Array::from(&mats[..]),
+                );
+            }
+        }
+        if let Some((_, ground, _)) = &mut self.hero {
+            let rects: Vec<[f32; 4]> = self.built[self.built_blocked..]
+                .iter()
+                .flat_map(|p| p.rects())
+                .collect();
+            self.built_blocked = self.built.len();
+            if !rects.is_empty() {
+                self.walkers.block(&rects);
+                let cells: usize = rects
+                    .iter()
+                    .map(|r| ground.block([r[0], r[1]], [r[2], r[3]]))
+                    .sum();
+                log(&format!(
+                    "rr-built pieces={} cells={cells}",
+                    self.built.len()
+                ));
+            }
+        }
+    }
+
     fn block_solids(&mut self) {
         let Some((sc, ..)) = &self.script else {
             return;
@@ -2105,6 +2235,7 @@ impl App {
         self.prof.lap(Stage::Crowd, now());
         self.play_rules(dt);
         self.block_solids();
+        self.read_built();
         self.prof.lap(Stage::Rules, now());
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {

@@ -89,7 +89,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #zoom button{min-width:44px;background:rgba(10,16,28,.75)}
 #marks i{position:absolute;transform:translate(-50%,-100%);font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
 #marks i.held{background:#ff6a1a;transform:translate(-50%,-110%) scale(1.15)}
-#marks i.person{border-color:#c58bff}
+#marks i.person{border-color:#c58bff}#marks i.piece{border-color:#b9a78f}
 #tools .del{background:#5a1f24;border-color:#b3434d}
 #marks i.zone{border-color:#2fd6c3}#marks i.item{border-color:#f5c02a}#marks i.start{border-color:#ff6a1a}#marks i.gem{border-color:#ffd84a}#marks i.chaser{border-color:#ff3b30}
 .editing #hud{display:none}
@@ -174,6 +174,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     lock: n => pick3(`🔒 Kilit: ${n}`, `🔒 Lock: ${n}`, `🔒 Замок: ${n}`), lockNone: pick3('yok', 'none', 'немає'),
     locked2: (a, b) => pick3(`${a} artık ${b} ister.`, `The ${a} now needs the ${b}.`, `${a}: тепер потрібно ${b}.`),
     unlocked: a => pick3(`${a} kilitsiz.`, `The ${a} is not locked.`, `${a}: без замка.`),
+    wall: pick3('🧱 Duvar', '🧱 Wall', '🧱 Стіна'), house: pick3('🏠 Ev', '🏠 House', '🏠 Будинок'),
+    floors: n => pick3(`Kat: ${n}`, `Floors: ${n}`, `Поверхів: ${n}`),
+    wallSay: pick3('Duvarın bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the wall, then the other.', 'Торкнись одного кінця стіни, потім іншого.'),
+    houseSay: pick3('Evin bir köşesine dokun, sonra karşı köşesine.', 'Tap one corner of the house, then the opposite one.', 'Торкнись одного кута будинку, потім протилежного.'),
+    second: pick3('Şimdi öbür uca dokun.', 'Now tap the other end.', 'Тепер торкнись іншого кінця.'),
+    built: (w, n) => pick3(`${w ? 'Duvar' : 'Ev'} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${w ? 'Wall' : 'House'} built (${n}). Go on, or pick something else.`, `${w ? 'Стіну' : 'Будинок'} збудовано (${n}). Продовжуй або вибери інше.`),
+    piece: w => pick3(w ? 'duvar' : 'ev', w ? 'wall' : 'house', w ? 'стіна' : 'будинок'),
     saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
     again: pick3('Tekrar oyna', 'Play again', 'Грати знову'),
     paused: pick3('Duraklatıldı', 'Paused', 'Пауза'),
@@ -598,6 +605,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const gems = (plan.goal && plan.goal.gems ? plan.goal.gems : []).reduce((a, v, i, all) => (i % 3 ? a : [...a, all.slice(i, i + 3)]), []);
     const chasers = (plan.chasers_at || []).map(p => [p[0], 0, p[1]]);
     const GEM = { name: 'taş', kind: 'gem' }, CHASER = { name: 'kovalayan', kind: 'chaser' };
+    // Walls and houses built on the map: two taps each (a wall's ends, a house's corners).
+    const WALL = { name: 'duvar', kind: 'wall' }, HOUSE = { name: 'ev', kind: 'house' };
+    const pieces = [];
+    for (let i = 0; i + 7 <= (plan.built || []).length; i += 7) {
+      const f = plan.built.slice(i, i + 7);
+      pieces.push({ kind: f[0], a: [f[1], f[2], f[3]], b: [f[4], f[5]], h: f[6] });
+    }
+    const FLOORS = [1, 2, 3, 5, 10];
+    let floors = 2, first = null, sent = '';
+    const flat = () => pieces.flatMap(p => [p.kind, ...p.a, ...p.b, p.h]);
     const undo = [];
     let pick = start, waiting = false, ruling = false, choosing = null;
     const say = t => { $('edit-say').textContent = t; };
@@ -666,6 +683,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           things.forEach(x => { if (x.needs === t.name) x.needs = null; });
           undo.push(() => { things.splice(at, 0, t); rules.splice(0, rules.length, ...keptRules); keptNeeds.forEach((v, x) => { x.needs = v; }); });
           pick = start; say(L.deleted(N(t.name))); tools();
+        });
+        del.className = 'del'; box.append(del);
+      }
+      box.append(button(L.wall + (pieces.some(p => p.kind === 0) ? ' ' + pieces.filter(p => p.kind === 0).length : ''), () => { pick = WALL; first = null; say(L.wallSay); tools(); }, pick === WALL));
+      box.append(button(L.house + (pieces.some(p => p.kind === 1) ? ' ' + pieces.filter(p => p.kind === 1).length : ''), () => { pick = HOUSE; first = null; say(L.houseSay); tools(); }, pick === HOUSE));
+      if (pick === HOUSE) box.append(button(L.floors(floors), () => { floors = FLOORS[(FLOORS.indexOf(floors) + 1) % FLOORS.length]; tools(); }));
+      if (pieces.includes(pick)) {
+        const p = pick, at = pieces.indexOf(p), name = L.piece(p.kind === 0) + ' ' + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1);
+        const del = button('🗑 ' + L.del + name, () => {
+          pieces.splice(at, 1); undo.push(() => pieces.splice(at, 0, p));
+          pick = start; say(L.deleted(name)); tools();
         });
         del.className = 'del'; box.append(del);
       }
@@ -766,6 +794,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (goal.lives == null) goal.lives = 3;
       }
       next.goal = goal;
+      next.built = pieces.length ? flat() : null;
       if (player) next.player = [...player.slice(0, 4), start.at ? start.at[0] : player[4], start.at ? start.at[2] : player[5], ...player.slice(6)];
       location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(next));
     };
@@ -880,7 +909,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         waiting = false;
         if (got[3]) {
           const at = [got[0], got[1], got[2]];
-          if (pick === GEM || pick === CHASER) {
+          if (pick === WALL || pick === HOUSE) {
+            if (!first) { first = at; say(L.second); return; }
+            const p = { kind: pick === WALL ? 0 : 1, a: first, b: [at[0], at[2]], h: pick === WALL ? 3 : 1 + 3.2 * floors };
+            first = null;
+            if (Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]) < 0.5) { say(L.second); first = p.a; return; }
+            pieces.push(p); undo.push(() => pieces.splice(pieces.indexOf(p), 1));
+            say(L.built(p.kind === 0, pieces.filter(x => x.kind === p.kind).length));
+          } else if (pick === GEM || pick === CHASER) {
             const list = pick === GEM ? gems : chasers;
             list.push(at); undo.push(() => list.pop());
             say(L.put(pick === GEM, list.length));
@@ -905,7 +941,20 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           ...[start, ...things].map(t => ({ ...t, ...own(t) })),
           ...gems.map((at, i) => ({ name: '💎' + (i + 1), kind: 'gem', at, ...listed(gems, i) })),
           ...chasers.map((at, i) => ({ name: '👹' + (i + 1), kind: 'chaser', at, ...listed(chasers, i) })),
+          // A piece is moved whole: both its points go along.
+          ...pieces.map((p, i) => {
+            const mid = () => [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
+            const m = mid();
+            return {
+              name: (p.kind === 0 ? '🧱' : '🏠') + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + p.h, m[2]], obj: p, get: mid,
+              set: at => { const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2]; p.a = [p.a[0] + dx, at[1], p.a[2] + dz]; p.b = [p.b[0] + dx, p.b[1] + dz]; },
+            };
+          }),
+          ...(first ? [{ name: '•', kind: 'start', at: first, get: () => first, set: () => {} }] : []),
         ];
+        // The player draws what is built: told again only when it changed.
+        const f = JSON.stringify(flat());
+        if (f !== sent) { sent = f; window.RR_BUILT = flat(); window.RR_BUILT_V = (window.RR_BUILT_V || 0) + 1; }
         const els = [];
         for (const t of all) {
           if (!t.at) continue;
