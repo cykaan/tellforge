@@ -32,6 +32,10 @@ Setting names can be written in English, Turkish or Ukrainian. A full example:
 When: `took X`, `reached X`, `all`, `caught`, `after 60`, `knocked 5`.
 Then: `win`, `lose`, `lives +1`, `time +30`, `say text`, `show X`, `hide X`, `chasers +5`.
 
+Someone speaking: `say Polis: Stop!` (at the start: `after 0`). In the game the speaker's name is
+shown above the line; lines come one after another, and a tap goes to the next. Everything to take
+or reach shows on screen as a **Tasks** list, and what was taken in the **Bag** (tap it, or Tab).
+
 Inside the game things keep Turkish names (key is `anahtar`, door `kapı`: see `things/`).
 
 ## Models

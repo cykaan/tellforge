@@ -210,6 +210,151 @@ fn words(text: &str) -> Vec<Word> {
     out
 }
 
+/// Words that say someone speaks: "polis "Dur!" desin", "the cop says "Stop!"", "поліцейський
+/// каже "Стій!"".
+fn speaks(w: &str) -> bool {
+    let w = w.to_lowercase();
+    [
+        "desin",
+        "der",
+        "diye",
+        "diyor",
+        "demeli",
+        "söyle",
+        "bağır",
+        "yazsın",
+        "say",
+        "shout",
+        "yell",
+        "said",
+        "tell",
+        "каж",
+        "скаж",
+        "крич",
+        "крикн",
+        "говор",
+    ]
+    .iter()
+    .any(|v| w.starts_with(v))
+}
+
+/// Lines in quotes, taken out of a told game before it is read: each becomes a word `qqN`, and
+/// who says it (the word before a colon or a "says", or the one after an English "says") goes
+/// with it. Gives the text left and the lines, each with who says it.
+pub fn quotes(text: &str) -> (String, Vec<(Option<String>, String)>) {
+    let mut out = String::new();
+    let mut lines: Vec<(Option<String>, String)> = Vec::new();
+    let mut rest = text;
+    let word_end = |s: &str| -> Option<(usize, String)> {
+        // The last word of `s` (after trimming spaces): where it starts, and it.
+        let t = s.trim_end();
+        let start = t
+            .char_indices()
+            .rev()
+            .take_while(|(_, c)| c.is_alphanumeric() || "'’".contains(*c))
+            .last()
+            .map(|(i, _)| i)?;
+        Some((start, t[start..].to_string()))
+    };
+    let word_start = |s: &str| -> Option<(usize, String)> {
+        // The first word of `s`: it, and where it ends.
+        let lead = s.len() - s.trim_start().len();
+        let t = &s[lead..];
+        let len: usize = t
+            .chars()
+            .take_while(|c| c.is_alphanumeric() || "'’".contains(*c))
+            .map(char::len_utf8)
+            .sum();
+        (len > 0).then(|| (lead + len, t[..len].to_string()))
+    };
+    let close = |o: char| match o {
+        '“' => '”',
+        '«' => '»',
+        '„' => '“',
+        c => c,
+    };
+    while let Some((open, o)) = rest.char_indices().find(|(_, c)| "\"“«„".contains(*c)) {
+        let inner = &rest[open + o.len_utf8()..];
+        let Some(end) = inner.find(close(o)) else {
+            break;
+        };
+        let said: String = inner[..end]
+            .chars()
+            .map(|c| if c == ';' || c == '\n' { ',' } else { c })
+            .collect::<String>()
+            .trim()
+            .to_string();
+        let after = &inner[end + close(o).len_utf8()..];
+        let mut before = &rest[..open];
+        let mut tail = after;
+        let mut who: Option<String> = None;
+        // "polis: "Dur!"" and "the cop says "Stop!"".
+        let b = before.trim_end();
+        if let Some(c) = b.strip_suffix(':') {
+            if let Some((i, w)) = word_end(c) {
+                who = Some(w);
+                before = &c[..i];
+            }
+        } else if let Some((i, v)) = word_end(b)
+            && speaks(&v)
+        {
+            if let Some((j, w)) = word_end(&b[..i]) {
+                who = Some(w);
+                before = &b[..j];
+            } else {
+                before = &b[..i];
+            }
+        }
+        // ""Dur!" desin", and the English ""Stop!" says the cop".
+        if let Some((n, v)) = word_start(tail)
+            && speaks(&v)
+        {
+            tail = &tail[n..];
+            if who.is_none() {
+                match word_end(before) {
+                    Some((i, w)) if !speaks(&w) => {
+                        who = Some(w);
+                        before = &before[..i];
+                    }
+                    _ => {
+                        let mut t = tail;
+                        if let Some((n, a)) = word_start(t)
+                            && ["the", "a", "an"].contains(&a.to_lowercase().as_str())
+                        {
+                            t = &t[n..];
+                        }
+                        if let Some((n, w)) = word_start(t) {
+                            who = Some(w);
+                            tail = &t[n..];
+                        }
+                    }
+                }
+            }
+        }
+        out.push_str(before);
+        // A line ending its sentence ends its part too, said with a stop after it or not.
+        let stop = if said.ends_with(['.', '!', '?', '…']) { "." } else { "" };
+        out.push_str(&format!(" qq{}{stop} ", lines.len()));
+        if !said.is_empty() {
+            lines.push((who.map(|w| title(&w)), said));
+        } else {
+            lines.push((None, String::new()));
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    (out, lines)
+}
+
+/// The line a word stands for, if it is a `qqN` put in by `quotes`.
+fn quote_of(w: &Word) -> Option<usize> {
+    w.raw
+        .trim_start_matches(crate::lang::UNKNOWN)
+        .strip_prefix("qq")?
+        .parse()
+        .ok()
+}
+
 /// Whether two short runs of letters differ by at most one mistake (a letter changed, missing or
 /// extra, or two letters swapped).
 fn close(a: &[char], b: &[char]) -> bool {
@@ -553,7 +698,11 @@ fn is_when(w: &Word) -> bool {
 /// Reads the story in a description: things to take and places to reach, and what happens when
 /// one is taken or reached ("anahtarı bulunca kapı açılsın, kapıya varınca kazanayım"). The words
 /// it uses are marked used.
-fn story(w: &[Word], used: &mut [bool]) -> (Vec<Told>, Vec<ToldRule>) {
+fn story(
+    w: &[Word],
+    used: &mut [bool],
+    lines: &[(Option<String>, String)],
+) -> (Vec<Told>, Vec<ToldRule>) {
     let mut things: Vec<Told> = Vec::new();
     let mut rules: Vec<ToldRule> = Vec::new();
     let add = |things: &mut Vec<Told>, name: &str, zone: bool| {
@@ -619,8 +768,28 @@ fn story(w: &[Word], used: &mut [bool]) -> (Vec<Told>, Vec<ToldRule>) {
                 });
                 rule = Some(rules.len() - 1);
             }
-        } else if !named.is_empty() || idx.iter().any(|&i| is_effect(&w[i])) {
+        } else if !named.is_empty()
+            || idx
+                .iter()
+                .any(|&i| is_effect(&w[i]) || quote_of(&w[i]).is_some())
+        {
             rule = last;
+        }
+        // A line said before any rule: said at the start.
+        if rule.is_none() && idx.iter().any(|&i| quote_of(&w[i]).is_some()) {
+            for &i in &idx {
+                if eq(
+                    &w[i],
+                    &["başta", "başlangıçta", "önce", "ilk", "başında", "girişte"],
+                ) {
+                    used[i] = true;
+                }
+            }
+            rules.push(ToldRule {
+                when: "süre 0".into(),
+                then: Vec::new(),
+            });
+            rule = Some(rules.len() - 1);
         }
         let Some(r) = rule else {
             continue;
@@ -650,7 +819,15 @@ fn story(w: &[Word], used: &mut [bool]) -> (Vec<Told>, Vec<ToldRule>) {
             .any(|&i| eq(&w[i], &["can", "canım", "canı", "hak"]));
         for &i in &rest {
             let x = &w[i];
-            let did = if is(x, &["aç", "görün", "göster", "belir", "ortaya"]) {
+            let did = if let Some(q) = quote_of(x) {
+                if let Some((who, said)) = lines.get(q).filter(|l| !l.1.is_empty()) {
+                    then.push(match who {
+                        Some(n) => format!("söyle {n}: {said}"),
+                        None => format!("söyle {said}"),
+                    });
+                }
+                true
+            } else if is(x, &["aç", "görün", "göster", "belir", "ortaya"]) {
                 shows
             } else if is(x, &["kazan", "bitir"]) && !life {
                 then.push("kazan".into());
@@ -753,6 +930,12 @@ fn title(s: &str) -> String {
 
 /// Understands a description of a game.
 pub fn describe(text: &str) -> Plan {
+    let (text, lines) = quotes(text);
+    read(&text, &lines)
+}
+
+/// A game told in Turkish, its quoted lines taken out already.
+fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
     let w = words(text);
     let mut p = Plan::default();
     let mut used = vec![false; w.len()];
@@ -781,7 +964,7 @@ pub fn describe(text: &str) -> Plan {
         .find(|(stem, _)| x.text.starts_with(&fold(stem)))
         .map(|(_, look)| *look)
     });
-    let (things, rules) = story(&w, &mut used);
+    let (things, rules) = story(&w, &mut used, lines);
     let ruled = !things.is_empty();
     p.things = things;
     p.rules = rules;
@@ -1280,6 +1463,7 @@ fn told_when(w: &str, l: Lang) -> String {
                 Lang::Uk => format!("коли дійдеш до: {n}"),
             }
         }
+        Some(("süre", "0")) => l.pick("başta", "at the start", "на початку").into(),
         _ if w == "hepsi" => l
             .pick(
                 "hepsi alınınca",
@@ -1319,6 +1503,18 @@ fn told_do(d: &str, l: Lang) -> String {
                 Lang::Tr => format!("{n} saniye eklenir"),
                 Lang::En => format!("{n} seconds are added"),
                 Lang::Uk => format!("додається {n} секунд"),
+            }
+        }
+        Some(("söyle", t))
+            if t.split_once(": ").is_some_and(|(n, _)| {
+                n.chars().count() <= 24 && !n.chars().any(|c| c.is_ascii_digit())
+            }) =>
+        {
+            let (n, said) = t.split_once(": ").unwrap_or_default();
+            match l {
+                Lang::Tr => format!("{n} der ki: “{said}”"),
+                Lang::En => format!("{n} says: “{said}”"),
+                Lang::Uk => format!("{n} каже: «{said}»"),
             }
         }
         Some(("söyle", t)) => format!(
@@ -1408,7 +1604,8 @@ pub fn describe_in(text: &str, lang: Option<Lang>) -> (Plan, Lang) {
     if lang == Lang::Tr {
         return (describe(text), lang);
     }
-    let mut p = describe(&to_turkish(text, lang));
+    let (text, lines) = quotes(text);
+    let mut p = read(&to_turkish(&text, lang), &lines);
     p.unknown = p
         .unknown
         .iter()
@@ -2240,6 +2437,70 @@ mod tests {
         let script = crate::script::Script::parse(&text.replace("\\n", "\n")).unwrap();
         assert_eq!((script.things.len(), script.rules.len()), (2, 2));
         assert_eq!(script.things[0].far, Some(200.0));
+    }
+
+    #[test]
+    fn quoted_lines_are_said_by_whoever_says_them() {
+        let p = describe(
+            "Başta komutan \"Anahtarı bul, kapıdan kaç!\" desin. Anahtarı alınca kapı açılsın ve polis: \"Dur! Kımıldama!\" Kapıya varınca kazan",
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        assert_eq!(p.rules[0].when, "süre 0");
+        assert_eq!(
+            p.rules[0].then,
+            ["söyle Komutan: Anahtarı bul, kapıdan kaç!"]
+        );
+        let key = p.rules.iter().find(|r| r.when == "aldı anahtar").unwrap();
+        assert!(
+            key.then
+                .contains(&"söyle Polis: Dur! Kımıldama!".to_string()),
+            "{key:?}"
+        );
+        assert!(
+            !key.then.iter().any(|t| t.starts_with("kovalayan")),
+            "the police only speak"
+        );
+        assert!(
+            p.summary()
+                .iter()
+                .any(|l| l.contains("Komutan der ki: “Anahtarı bul"))
+        );
+        // The players' rules read it.
+        let set = p.settings();
+        assert!(set.contains("söyle Komutan: Anahtarı bul, kapıdan kaç!"));
+        // English, both ways round, and Ukrainian.
+        let (p, _) = describe_in(
+            "Find the key. When you take the key, the door opens and the cop says \"Stop!\". \"Run!\" shouts the captain.",
+            Some(Lang::En),
+        );
+        let said: Vec<&String> = p
+            .rules
+            .iter()
+            .flat_map(|r| &r.then)
+            .filter(|t| t.starts_with("söyle"))
+            .collect();
+        assert!(said.contains(&&"söyle Cop: Stop!".to_string()), "{said:?}");
+        assert!(
+            said.contains(&&"söyle Captain: Run!".to_string()),
+            "{said:?}"
+        );
+        let (p, _) = describe_in(
+            "Візьми ключ. Коли візьмеш ключ, поліцейський каже «Стій!»",
+            Some(Lang::Uk),
+        );
+        assert!(
+            p.rules
+                .iter()
+                .flat_map(|r| &r.then)
+                .any(|t| t == "söyle Поліцейський: Стій!"),
+            "{:?}",
+            p.rules
+        );
+        assert!(
+            p.summary_in(Lang::Uk)
+                .iter()
+                .any(|l| l.contains("Поліцейський каже: «Стій!»"))
+        );
     }
 
     #[test]

@@ -104,6 +104,28 @@ pub struct Script {
     pub rules: Vec<Rule>,
     clock: f32,
     knocked: u32,
+    /// The things taken, in the order they were taken: the character's bag.
+    pub bag: Vec<String>,
+}
+
+/// What a task asks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ask {
+    /// Take a thing.
+    Take,
+    /// Reach a place.
+    Reach,
+    /// Take everything there is to take.
+    All,
+}
+
+/// One line of the game's task list, made from its rules.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Task {
+    pub ask: Ask,
+    /// The thing or place (empty for `All`).
+    pub name: String,
+    pub done: bool,
 }
 
 /// The first word of `s` and the rest.
@@ -290,6 +312,7 @@ impl Script {
                     Kind::Item => {
                         t.taken = true;
                         took.push(t.name.clone());
+                        self.bag.push(t.name.clone());
                     }
                     Kind::Zone => reached.push(t.name.clone()),
                 }
@@ -329,6 +352,55 @@ impl Script {
                 _ => {}
             }
         }
+    }
+
+    /// The game's task list, made from what its rules wait for, in their order: things to take,
+    /// places to reach, everything to take. A task about a thing still hidden is not listed until
+    /// the thing shows (so a new task appears when a door opens).
+    pub fn tasks(&self) -> Vec<Task> {
+        let mut out: Vec<Task> = Vec::new();
+        for r in &self.rules {
+            let (ask, name) = match &r.when {
+                When::Took(n) => (Ask::Take, n.as_str()),
+                When::Reached(n) => (Ask::Reach, n.as_str()),
+                When::All => (Ask::All, ""),
+                _ => continue,
+            };
+            let thing = self.things.iter().find(|t| t.name == name);
+            let done = r.fired || thing.is_some_and(|t| t.taken);
+            if !done && thing.is_some_and(|t| !t.shown) {
+                continue;
+            }
+            match out.iter_mut().find(|t| t.ask == ask && t.name == name) {
+                Some(t) => t.done |= done,
+                None => out.push(Task {
+                    ask,
+                    name: name.to_string(),
+                    done,
+                }),
+            }
+        }
+        out
+    }
+
+    /// The bag and the task list as lines of text for the page, `b NAME` and `t take|reach|all
+    /// 0|1 NAME`: the same text while nothing changes, so the page is told only on a change.
+    pub fn board(&self) -> String {
+        let mut s = String::new();
+        for b in &self.bag {
+            s.push_str("b ");
+            s.push_str(b);
+            s.push('\n');
+        }
+        for t in self.tasks() {
+            let ask = match t.ask {
+                Ask::Take => "take",
+                Ask::Reach => "reach",
+                Ask::All => "all",
+            };
+            s.push_str(&format!("t {ask} {} {}\n", t.done as u8, t.name));
+        }
+        s
     }
 
     /// How many things of `kind` are drawn: shown and not taken.
@@ -598,6 +670,26 @@ mod tests {
         s.step(0.1, Vec3::new(10.0, 0.0, 0.0), &Seen::default(), &mut todo);
         assert!(s.model_at(0).is_none(), "taken");
         assert!(s.model_at(1).is_some(), "shown");
+    }
+
+    #[test]
+    fn bag_and_tasks_follow_the_game() {
+        let mut s = Script::parse(
+            "thing anahtar item 10 0 0 shown\nthing kapı zone -10 0 0 hidden\n\
+             rule took anahtar => show kapı; say Polis: Dur!\nrule reached kapı => win\nrule after 5 => say Acele",
+        )
+        .unwrap();
+        // The door is hidden: only the key is asked for.
+        assert_eq!(s.board(), "t take 0 anahtar\n");
+        let mut todo = Vec::new();
+        s.step(0.1, Vec3::new(10.0, 0.0, 0.0), &Seen::default(), &mut todo);
+        assert_eq!(s.bag, ["anahtar"]);
+        assert_eq!(s.board(), "b anahtar\nt take 1 anahtar\nt reach 0 kapı\n");
+        let before = s.board();
+        s.step(0.1, Vec3::new(0.0, 0.0, 0.0), &Seen::default(), &mut todo);
+        assert_eq!(s.board(), before, "nothing changed");
+        s.step(0.1, Vec3::new(-10.0, 0.0, 0.0), &Seen::default(), &mut todo);
+        assert!(s.board().ends_with("t reach 1 kapı\n"));
     }
 
     #[test]
