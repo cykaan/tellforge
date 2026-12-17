@@ -68,8 +68,9 @@ first three bring "make the game you want" closest):
    - done: told chasers dressed by what they are (zombi green, polis blue, asker olive, hayalet
      pale, haydut red), in descriptions and recipes (`chaser_look`)
    - done: choosing a model in the editor ("+ Eşya" and "+ Yer" open the list of 21 models)
-   - next: chasers with a body of their own (not only clothes);
-     driving, weapons, animals, flying
+   - done: chasers with a body of their own: zombi (arms out in front), polis (cap, badge), asker
+     (helmet, pack), hayalet (a sheet), haydut (bandana); `[bodies]` in a recipe
+   - next: driving, weapons, animals, flying
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.

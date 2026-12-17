@@ -49,3 +49,11 @@ liman = "../../things/liman.sculta"
 istasyon = "../../things/istasyon.sculta"
 meydan = "../../things/meydan.sculta"
 "tapınak" = "../../things/tapinak.sculta"
+
+# Chasers told as one of these walk in its body.
+[bodies]
+zombi = "../../bodies/zombi.kimilti"
+polis = "../../bodies/polis.kimilti"
+asker = "../../bodies/asker.kimilti"
+hayalet = "../../bodies/hayalet.kimilti"
+haydut = "../../bodies/haydut.kimilti"

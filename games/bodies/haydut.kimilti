@@ -1,0 +1,21 @@
+# Haydut: koyu kırmızı gömlek, kara pantolon, kırmızı yüz bandanası, kara bere
+govde = box(0.32, 0.5, 0.7) | mat("gomlek", color=(0.55, 0.08, 0.08)) | move(-3, 0, 1.2)
+kafa = sphere(0.2) | mat("ten", color=(0.85, 0.68, 0.55)) | move(-3, 0, 1.78)
+bandana = box(0.2, 0.42, 0.14) | mat("bandana", color=(0.85, 0.1, 0.08)) | move(-2.9, 0, 1.7)
+bere = box(0.38, 0.38, 0.14) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, 0, 1.95)
+sol_uyluk = box(0.18, 0.18, 0.45) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, 0.14, 0.625)
+sag_uyluk = box(0.18, 0.18, 0.45) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, -0.14, 0.625)
+sol_baldir = box(0.16, 0.16, 0.4) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, 0.14, 0.2)
+sag_baldir = box(0.16, 0.16, 0.4) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, -0.14, 0.2)
+sol_kol = box(0.13, 0.13, 0.35) | mat("gomlek", color=(0.55, 0.08, 0.08)) | move(-3, 0.33, 1.375)
+sag_kol = box(0.13, 0.13, 0.35) | mat("gomlek", color=(0.55, 0.08, 0.08)) | move(-3, -0.33, 1.375)
+sol_on_kol = box(0.11, 0.11, 0.32) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, 0.33, 1.04)
+sag_on_kol = box(0.11, 0.11, 0.32) | mat("kara", color=(0.06, 0.06, 0.07)) | move(-3, -0.33, 1.04)
+
+--- hareket ---
+
+bağla kafa -> govde
+bağla bandana -> kafa
+bağla bere -> kafa
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, kollar=sol_kol sag_kol, dirsekler=sol_on_kol sag_on_kol

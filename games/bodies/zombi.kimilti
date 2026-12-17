@@ -1,0 +1,27 @@
+# Zombi: kollar önde uzanmış, yeşil tenli, yırtık gömlekli
+govde = box(0.32, 0.5, 0.7) | mat("gomlek", color=(0.34, 0.42, 0.3)) | move(-3, 0, 1.2)
+yirtik = box(0.33, 0.3, 0.12) | mat("ten", color=(0.42, 0.62, 0.34)) | move(-3, 0.08, 0.92)
+kafa = sphere(0.2) | mat("ten", color=(0.42, 0.62, 0.34)) | move(-2.92, 0, 1.76)
+sol_goz = box(0.03, 0.05, 0.05) | mat("goz", color=(1.6, 0.1, 0.05)) | move(-2.74, 0.07, 1.8)
+sag_goz = box(0.03, 0.05, 0.05) | mat("goz", color=(1.6, 0.1, 0.05)) | move(-2.74, -0.07, 1.8)
+sol_uyluk = box(0.18, 0.18, 0.45) | mat("pantolon", color=(0.28, 0.22, 0.18)) | move(-3, 0.14, 0.625)
+sag_uyluk = box(0.18, 0.18, 0.45) | mat("pantolon", color=(0.28, 0.22, 0.18)) | move(-3, -0.14, 0.625)
+sol_baldir = box(0.16, 0.16, 0.4) | mat("ten", color=(0.42, 0.62, 0.34)) | move(-3, 0.14, 0.2)
+sag_baldir = box(0.16, 0.16, 0.4) | mat("ten", color=(0.42, 0.62, 0.34)) | move(-3, -0.14, 0.2)
+sol_kol = box(0.46, 0.13, 0.13) | mat("gomlek", color=(0.34, 0.42, 0.3)) | move(-2.78, 0.33, 1.45)
+sag_kol = box(0.46, 0.13, 0.13) | mat("gomlek", color=(0.34, 0.42, 0.3)) | move(-2.78, -0.33, 1.45)
+sol_el = box(0.16, 0.11, 0.11) | mat("ten", color=(0.42, 0.62, 0.34)) | move(-2.47, 0.33, 1.45)
+sag_el = box(0.16, 0.11, 0.11) | mat("ten", color=(0.42, 0.62, 0.34)) | move(-2.47, -0.33, 1.45)
+
+--- hareket ---
+
+bağla kafa -> govde
+bağla sol_goz -> govde
+bağla sag_goz -> govde
+bağla yirtik -> govde
+bağla sol_kol -> govde
+bağla sag_kol -> govde
+bağla sol_el -> sol_kol
+bağla sag_el -> sag_kol
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, adım=0.6, açı=18

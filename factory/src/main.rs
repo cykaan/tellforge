@@ -55,6 +55,10 @@ struct Recipe {
     /// thing of that name, placed by the recipe or told on the "anlat" page, is drawn as it.
     #[serde(default)]
     looks: std::collections::BTreeMap<String, PathBuf>,
+    /// Walking models for chasers by what they are ("zombi", "polis", "asker", "hayalet",
+    /// "haydut"): chasers dressed as one (`chaser_look`, or told on the "anlat" page) walk in it.
+    #[serde(default)]
+    bodies: std::collections::BTreeMap<String, PathBuf>,
 }
 
 /// A thing of the game's own, placed by the factory.
@@ -592,6 +596,30 @@ fn load(path: &Path) -> Result<Recipe, String> {
             return Err(format!(
                 "looks: {name}: a model is a .sculta, .kimilti or .glb file"
             ));
+        }
+    }
+    for (name, file) in &r.bodies {
+        if rr_play::chaser_look(name).is_none() {
+            return Err(format!(
+                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet or haydut"
+            ));
+        }
+        if !dir.join(file).is_file() {
+            return Err(format!(
+                "bodies: {name}: {} not found",
+                dir.join(file).display()
+            ));
+        }
+        if !file
+            .extension()
+            .is_some_and(|e| e == "kimilti" || e == "glb")
+        {
+            return Err(format!(
+                "bodies: {name}: a walking model is a .kimilti or .glb file"
+            ));
+        }
+        if r.crowd.is_empty() {
+            return Err("bodies: they need a [[crowd]]".into());
         }
     }
     for c in &r.crowd {
@@ -1652,6 +1680,32 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         }
     }
 
+    // 4a. Bodies for chasers, by what they are; files go by number.
+    let mut body_names = Vec::new();
+    for (k, (name, file)) in r.bodies.iter().enumerate() {
+        let mut m = model(&format!("body {name}"), file)?;
+        if let Some(c) = m.clips.first_mut() {
+            c.looped = true;
+            m.show = rr_format::Show {
+                steps: vec![rr_format::Step {
+                    clip: 0,
+                    seconds: c.seconds,
+                }],
+                again: true,
+                blend: 0.0,
+            };
+            m.clips.truncate(1);
+        }
+        files.push((
+            leak(format!("body-{k}.rra.gz")),
+            gzip(&rr_format::encode_model(&m)),
+        ));
+        body_names.push(json_str(name));
+    }
+    if !body_names.is_empty() {
+        hero += &format!(",\"bodies\":[{}]", body_names.join(","));
+    }
+
     // 4b. Models for things, by name: each baked whole as it stands, drawn where the thing is.
     let mut looks: Vec<(String, PathBuf)> = r
         .looks
@@ -2096,6 +2150,15 @@ mod tests {
         fs::write(dir.join("a"), "").unwrap();
         fs::write(dir.join("k.png"), "").unwrap();
         let f = dir.join("recipe.toml");
+        for (body, says) in [
+            ("ejder = 'a'", "zombi, polis"),
+            ("zombi = 'yok.kimilti'", "not found"),
+            ("zombi = 'k.png'", ".kimilti or .glb"),
+        ] {
+            fs::write(&f, format!("name='x'\n[map]\nosm='a'\n[bodies]\n{body}")).unwrap();
+            let e = load(&f).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
         for (look, says) in [
             ("'yok.sculta'", "not found"),
             ("'k.png'", ".sculta, .kimilti or .glb"),
