@@ -46,7 +46,24 @@ Coast, forest, village, city centre, each with tags, so a description picks the 
 ## Engine gaps (against Unity and Unreal)
 
 - done (2026-12-17): walkers that look different, game controllers, pausing
-- next: saving progress and settings, a menu, textures, bigger maps loaded in pieces
+
+What Unity and Unreal let people do that Rustreal does not yet, in the order we take them (the
+first three bring "make the game you want" closest):
+
+1. **Rules of your own** (in progress): "when this happens, do that" blocks: things to take
+   and places to reach, named by the game; when one is taken or reached, or after a while, or when
+   caught, show or hide things, say something, add lives or time, send chasers, win or lose. In
+   recipes first, then from plain Turkish.
+2. **An editor**: put things, goals and chasers on the map by tapping, instead of only where the
+   factory puts them.
+3. **Any model**: a model made in Sculta-TR and moved in kımıltı used as a character or a thing in
+   the game; driving, weapons, animals, flying come with it.
+4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
+5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
+   another.
+6. **Looks**: textures, better light and shadow.
+7. **Playing together**: several players in one game (needs a server: to be decided).
+8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
 
 ## Later
 

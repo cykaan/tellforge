@@ -1,0 +1,51 @@
+# Rules of the game's own: find the key far away; it opens the door, and the crowd comes after you.
+# Reach the door to win. Knocking five walkers down gives a life back.
+name = "Anahtar ve kapı"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "autumn"
+
+[player]
+model = "../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 60
+spacing = 12
+
+[goal]
+collect = 0       # nothing but the rules below
+time = 180
+lives = 3
+
+[[thing]]
+name = "anahtar"
+kind = "eşya"     # taken when you come near
+at = "uzak"
+
+[[thing]]
+name = "kapı"
+kind = "bölge"    # a place you reach
+at = "orta"
+hidden = true     # shown by a rule
+
+[[rule]]
+when = "aldı anahtar"
+then = ["göster kapı", "söyle Anahtarı buldun! Kapı açıldı ama peşindeler!", "kovalayan +8"]
+
+[[rule]]
+when = "ulaştı kapı"
+then = ["kazan"]
+
+[[rule]]
+when = "devirdi 5"
+then = ["can +1", "söyle Beş robot devirdin: bir can kazandın"]
+
+[[rule]]
+when = "süre 120"
+then = ["söyle Bir dakika kaldı!"]

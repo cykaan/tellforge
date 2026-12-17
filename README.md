@@ -48,6 +48,16 @@ lives = 3                    # optional: walkers who touch the character take on
 # collect = 0 with a time: hold out till it runs out; reach = true: get to one place far away
 # ordered = true: a race, the gems are checkpoints taken in order (the page keeps the best time)
 
+[[thing]]                    # optional, needs [player]: things of the game's own
+name = "anahtar"
+kind = "eşya"                # eşya/item: taken when near; bölge/zone: a place reached
+at = "uzak"                  # yakın/near 30 m, orta/middle 80 m, uzak/far 200 m, or metres
+# hidden = true              # shown by a rule
+
+[[rule]]                     # when this happens, do that (once); see players/common/src/script.rs
+when = "aldı anahtar"        # aldı X, ulaştı X, hepsi, yakalandı, süre N, devirdi N
+then = ["göster kapı", "söyle Kapı açıldı!", "kovalayan +8"]  # kazan, kaybet, can ±N, süre ±N, göster/gizle X, söyle ..., kovalayan ±N
+
 [traffic]                    # optional: cars on the map's roads
 cars = 14
 
@@ -113,6 +123,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
 - `players/common/src/traffic.rs`: cars on the roads, stopping for people and each other
 - `players/common/src/prof.rs`: where a frame's time goes (the "Ölçüm" panel)
+- `players/common/src/script.rs`: rules of a game's own, "when this happens, do that"
 - `players/common/src/strike.rs`: the character's kicks and swings knock walkers down
 - `players/common/src/stumble.rs`: the character cannot pass through walkers, and falls when it runs
   into one
@@ -158,6 +169,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 26: races](docs/measurements/2026-12-17-race.md)
 - [Measurement 27: the character's actions land](docs/measurements/2026-12-17-hits.md)
 - [Measurement 28: crowds that differ, game controllers, pausing](docs/measurements/2026-12-17-variety-pad-pause.md)
+- [Measurement 29: rules of the game's own](docs/measurements/2026-12-17-rule-blocks.md)
 
 ## Data in the example games
 

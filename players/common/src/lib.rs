@@ -15,6 +15,7 @@ pub mod light;
 pub mod pieces;
 pub mod prof;
 pub mod rules;
+pub mod script;
 pub mod sound;
 pub mod strike;
 pub mod stumble;
@@ -441,6 +442,15 @@ impl Walkers {
             if let (Some(a), true) = (away, count > 0) {
                 o.crowd.far_first(a);
             }
+        }
+    }
+
+    /// `n` more chasers (fewer if `n` is below 0), at the speed chasers run.
+    pub fn add_chasers(&mut self, n: i32) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            let now = o.crowd.chasers as i32;
+            o.crowd.chasers = (now + n).clamp(0, o.crowd.walkers.len() as i32) as usize;
+            o.crowd.chase_speed = rules::CHASE;
         }
     }
 
