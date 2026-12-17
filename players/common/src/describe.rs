@@ -52,6 +52,10 @@ pub struct Plan {
     /// Someone to play as.
     pub player: bool,
     pub goal: Option<Goal>,
+    /// What was asked that the engine cannot do yet, and what it does instead (plain Turkish).
+    pub notes: Vec<String>,
+    /// Words it did not understand, as written.
+    pub unknown: Vec<String>,
 }
 
 impl Default for Plan {
@@ -64,51 +68,215 @@ impl Default for Plan {
             cars: 0,
             player: false,
             goal: None,
+            notes: Vec::new(),
+            unknown: Vec::new(),
         }
     }
 }
 
-/// Lower case the Turkish way (I to ı, İ to i), letters and digits only, split into words.
-fn words(text: &str) -> Vec<String> {
-    let lower: String = text
-        .chars()
-        .map(|c| match c {
+/// Lower case the Turkish way (I to ı, İ to i), then Turkish letters as their plain look-alikes
+/// (ç c, ğ g, ı i, ö o, ş s, ü u) and doubled letters as one: "YAĞMURR" and "yagmur" read the same.
+pub fn fold(s: &str) -> String {
+    let mut out = String::new();
+    let mut last = None;
+    for c in s.chars() {
+        let c = match c {
             'I' => 'ı',
             'İ' => 'i',
             c => c.to_lowercase().next().unwrap_or(c),
-        })
-        .collect();
-    lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .map(str::to_string)
-        .collect()
+        };
+        let c = match c {
+            'ç' => 'c',
+            'ğ' => 'g',
+            'ı' => 'i',
+            'ö' => 'o',
+            'ş' => 's',
+            'ü' => 'u',
+            'â' => 'a',
+            'î' => 'i',
+            'û' => 'u',
+            c => c,
+        };
+        if c.is_alphabetic() && last == Some(c) {
+            continue;
+        }
+        last = Some(c);
+        out.push(c);
+    }
+    out
+}
+
+/// A word of a description: folded, as written (in lower case), and which part of the sentence
+/// it is in (parts end at punctuation and at "ve", "ama"...), so "yağmur olmasın" turns off the
+/// rain and nothing else said elsewhere.
+struct Word {
+    text: String,
+    raw: String,
+    part: usize,
+}
+
+fn words(text: &str) -> Vec<Word> {
+    let mut out = Vec::new();
+    let mut part = 0;
+    let mut cur = String::new();
+    let push = |cur: &mut String, part: &mut usize, out: &mut Vec<Word>| {
+        if cur.is_empty() {
+            return;
+        }
+        let text = fold(cur);
+        let joins = ["ve", "ama", "fakat", "ancak", "veya", "ya"].contains(&text.as_str());
+        if joins {
+            *part += 1;
+        }
+        let raw = cur
+            .chars()
+            .map(|c| match c {
+                'I' => 'ı',
+                'İ' => 'i',
+                c => c.to_lowercase().next().unwrap_or(c),
+            })
+            .collect();
+        out.push(Word {
+            text,
+            raw,
+            part: *part,
+        });
+        if joins {
+            *part += 1;
+        }
+        cur.clear();
+    };
+    for c in text.chars() {
+        if c.is_alphanumeric() {
+            cur.push(c);
+        } else {
+            push(&mut cur, &mut part, &mut out);
+            if ",.;:!?\n".contains(c) {
+                part += 1;
+            }
+        }
+    }
+    push(&mut cur, &mut part, &mut out);
+    out
+}
+
+/// Whether two short runs of letters differ by at most one mistake (a letter changed, missing or
+/// extra, or two letters swapped).
+fn close(a: &[char], b: &[char]) -> bool {
+    if a.len().abs_diff(b.len()) > 1 {
+        return false;
+    }
+    let (mut i, mut j, mut edits) = (0, 0, 0);
+    while i < a.len() && j < b.len() {
+        if a[i] == b[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        edits += 1;
+        if edits > 1 {
+            return false;
+        }
+        // Two letters swapped ("yamgur") count as one mistake.
+        if a.get(i + 1) == Some(&b[j]) && b.get(j + 1) == Some(&a[i]) {
+            i += 2;
+            j += 2;
+            continue;
+        }
+        match a.len().cmp(&b.len()) {
+            std::cmp::Ordering::Greater => i += 1,
+            std::cmp::Ordering::Less => j += 1,
+            std::cmp::Ordering::Equal => {
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    edits + (a.len() - i) + (b.len() - j) <= 1
+}
+
+thread_local! {
+    /// Whether `is` also takes words with one letter wrong: only on a second look at the words
+    /// nothing matched as written, so "kalabalık" is not taken for "kasaba".
+    static LOOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether a word is one of these stems with a Turkish ending ("araba" matches "arabalar"), and,
+/// on the second look, with one letter wrong when the stem is long enough ("yamgur").
+fn is(w: &Word, stems: &[&str]) -> bool {
+    stems.iter().any(|s| {
+        let stem = fold(s);
+        if w.text.starts_with(&stem) {
+            return true;
+        }
+        let st: Vec<char> = stem.chars().collect();
+        if !LOOSE.get() || st.len() < 6 {
+            return false;
+        }
+        let wc: Vec<char> = w.text.chars().collect();
+        (st.len() - 1..=st.len() + 1).any(|n| n <= wc.len() && close(&wc[..n], &st))
+    })
+}
+
+/// Whether a word is exactly one of these (short words, where a prefix would catch too much).
+fn eq(w: &Word, list: &[&str]) -> bool {
+    list.iter().any(|s| w.text == fold(s))
+}
+
+/// A word that says "not" for its part of the sentence: "yok", "olmasın", "istemiyorum", "yağmasın".
+fn says_not(w: &Word) -> bool {
+    eq(
+        w,
+        &[
+            "yok",
+            "değil",
+            "istemem",
+            "istemiyorum",
+            "olmasın",
+            "olmayan",
+            "olmayacak",
+            "hiç",
+            "hariç",
+        ],
+    ) || [
+        "masin", "mesin", "miyor", "mayan", "meyen", "mayacak", "meyecek", "mayin", "meyin",
+    ]
+    .iter()
+    .any(|e| w.text.ends_with(e))
+        || w.text.contains("miyor")
+}
+
+/// A word with "-sız/-siz/-suz/-süz" ("arabasız", "yağmursuz"): "not" for itself only.
+fn without(w: &Word) -> bool {
+    w.text.chars().count() > 5 && (w.text.ends_with("siz") || w.text.ends_with("suz"))
 }
 
 /// A number written as digits or as Turkish words ("on iki", "yüz"), starting at `words[i]`:
 /// its value and how many words it took.
-fn number_at(words: &[String], i: usize) -> Option<(usize, usize)> {
+fn number_at(words: &[Word], i: usize) -> Option<(usize, usize)> {
     let w = words.get(i)?;
-    if let Ok(n) = w.parse::<usize>() {
+    if let Ok(n) = w.text.parse::<usize>() {
         return Some((n, 1));
     }
-    let unit = |w: &str| {
+    let unit = |w: &Word| {
         let ones = [
             "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz",
         ];
-        ones.iter().position(|o| w == *o).map(|k| k + 1)
+        ones.iter().position(|o| w.text == fold(o)).map(|k| k + 1)
     };
-    let ten = |w: &str| {
+    let ten = |w: &Word| {
         let tens = [
             "on", "yirmi", "otuz", "kırk", "elli", "altmış", "yetmiş", "seksen", "doksan",
         ];
-        tens.iter().position(|t| w == *t).map(|k| (k + 1) * 10)
+        tens.iter()
+            .position(|t| w.text == fold(t))
+            .map(|k| (k + 1) * 10)
     };
-    if w == "yüz" {
+    if w.text == "yuz" {
         return Some((100, 1));
     }
     if let Some(t) = ten(w) {
-        return match words.get(i + 1).and_then(|n| unit(n)) {
+        return match words.get(i + 1).and_then(unit) {
             Some(u) => Some((t + u, 2)),
             None => Some((t, 1)),
         };
@@ -116,9 +284,18 @@ fn number_at(words: &[String], i: usize) -> Option<(usize, usize)> {
     unit(w).map(|u| (u, 1))
 }
 
-/// The number just before the word at `i` (the longest one ending there: "on iki taş" is 12), or
-/// with one word in between ("12 altın taş").
-fn number_before(words: &[String], i: usize) -> Option<usize> {
+/// How much is said just before the word at `i`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Much {
+    Num(usize),
+    Many,
+    Few,
+}
+
+/// How much is said just before the word at `i`: a number (the longest one ending there: "on iki
+/// taş" is 12), or "çok"/"az"; with one word in between too ("12 altın taş", "çok fazla araba").
+/// Marks the words it used.
+fn much(words: &[Word], i: usize, used: &mut [bool]) -> Option<Much> {
     for gap in [0, 1] {
         for back in (1..=3).rev() {
             let Some(start) = i.checked_sub(back + gap) else {
@@ -127,143 +304,500 @@ fn number_before(words: &[String], i: usize) -> Option<usize> {
             if let Some((n, len)) = number_at(words, start)
                 && start + len + gap == i
             {
-                return Some(n);
+                used[start..start + len].iter_mut().for_each(|u| *u = true);
+                return Some(Much::Num(n));
             }
+        }
+        let Some(k) = i.checked_sub(1 + gap) else {
+            continue;
+        };
+        let w = &words[k];
+        let said = if eq(w, &["çok", "bol", "birçok", "sayısız", "fazla", "dolu"]) {
+            Some(Much::Many)
+        } else if eq(w, &["az", "biraz", "birkaç", "tek"]) {
+            Some(Much::Few)
+        } else {
+            None
+        };
+        if said.is_some() {
+            used[k] = true;
+            return said;
         }
     }
     None
 }
 
-/// Whether a word is one of these stems with a Turkish ending ("araba" matches "arabalar").
-fn is(word: &str, stems: &[&str]) -> bool {
-    stems.iter().any(|s| word.starts_with(s))
-}
+/// Words that carry no setting ("bir", "olsun", "istiyorum"...): not listed as not understood.
+const PLAIN: &[&str] = &[
+    "bir",
+    "ve",
+    "ile",
+    "da",
+    "de",
+    "ki",
+    "bu",
+    "şu",
+    "o",
+    "olsun",
+    "olsa",
+    "olacak",
+    "olan",
+    "var",
+    "ben",
+    "beni",
+    "bana",
+    "benim",
+    "sen",
+    "oyun",
+    "oyunu",
+    "oyunda",
+    "içinde",
+    "gibi",
+    "için",
+    "her",
+    "yer",
+    "yerde",
+    "şekilde",
+    "tane",
+    "adet",
+    "kadar",
+    "en",
+    "daha",
+    "ama",
+    "fakat",
+    "ancak",
+    "ya",
+    "veya",
+    "hem",
+    "mi",
+    "mı",
+    "ne",
+    "nasıl",
+    "olarak",
+    "sonra",
+    "önce",
+    "iken",
+    "istiyorum",
+    "isterim",
+    "istiyom",
+    "yap",
+    "yapalım",
+    "lütfen",
+    "bolca",
+    "ayrıca",
+    "sadece",
+    "tüm",
+    "bütün",
+    "hepsi",
+    "şey",
+    "şeyler",
+    "olmalı",
+    "olur",
+    "sokaklarda",
+    "sokakta",
+    "yollarda",
+    "etrafta",
+    "çevrede",
+    "harita",
+    "haritada",
+    "hava",
+    "havada",
+    "havası",
+    "bir",
+    "oyunum",
+    "yerine",
+    "dolaşan",
+    "yürüyen",
+    "gezen",
+    "olan",
+    "içinde",
+    "orada",
+    "burada",
+    "beraber",
+    "sonrası",
+    "gelsin",
+    "olsun",
+    "birlikte",
+    "sürede",
+    "süre",
+    "süresi",
+    "içerisinde",
+    "zaman",
+    "zamanda",
+    "toplam",
+];
 
 /// Understands a description of a game.
 pub fn describe(text: &str) -> Plan {
     let w = words(text);
     let mut p = Plan::default();
-    let mut weather_amount = 0.7;
+    let mut used = vec![false; w.len()];
+    let parts = w.last().map_or(0, |l| l.part + 1);
+    let mut not_part = vec![false; parts];
     for (i, word) in w.iter().enumerate() {
-        let word = word.as_str();
-        // The map.
-        if is(word, &["tepe", "yokuş", "malatya", "dağ"]) {
-            p.base = Base::Tepe;
+        if says_not(word) {
+            not_part[word.part] = true;
+            used[i] = true;
         }
-        if is(word, &["harabe", "yıkık", "kıyamet", "enkaz"]) {
-            p.base = Base::Harabe;
+    }
+    let mut notes: Vec<String> = Vec::new();
+    let mut base: Option<Base> = None;
+    let (mut heavy, mut light, mut foggy) = (false, false, false);
+    let (mut player_off, mut goal_off) = (false, false);
+    let (mut threat, mut survive, mut race) = (false, false, false);
+    let (mut short, mut long, mut easy, mut hard) = (false, false, false, false);
+    let new_goal = |collect| Goal {
+        collect,
+        seconds: None,
+        lives: None,
+    };
+    for (loose, i) in [false, true]
+        .into_iter()
+        .flat_map(|l| (0..w.len()).map(move |i| (l, i)))
+    {
+        let word = &w[i];
+        LOOSE.set(loose);
+        if used[i] {
+            continue;
+        }
+        let not = not_part[word.part] || without(word);
+        let hit = &mut true;
+        // The map.
+        if is(word, &["tepe", "yokuş", "malatya", "yamaç"]) || eq(word, &["dağ", "dağda", "dağlık"])
+        {
+            base = Some(Base::Tepe);
+        } else if is(
+            word,
+            &[
+                "harabe",
+                "yıkık",
+                "kıyamet",
+                "enkaz",
+                "savaş",
+                "terk",
+                "yıkıntı",
+                "apokalips",
+            ],
+        ) {
+            base = Some(Base::Harabe);
+        } else if is(
+            word,
+            &[
+                "mahalle", "şehir", "kasaba", "sokak", "cadde", "merkez", "kent",
+            ],
+        ) {
+            base.get_or_insert(Base::Mahalle);
+        } else if let Some(name) = if is(word, &["orman"]) {
+            Some("Orman")
+        } else if is(word, &["sahil", "deniz", "plaj", "kumsal"]) {
+            Some("Sahil")
+        } else if eq(word, &["çöl", "çölde", "çölün"]) {
+            Some("Çöl")
+        } else if eq(word, &["köy", "köyde", "köyden", "köye", "köyün"]) {
+            Some("Köy")
+        } else {
+            None
+        } {
+            base.get_or_insert(Base::Mahalle);
+            notes.push(format!("{name} haritası henüz yok; yerine mahalle"));
         }
         // Day or night.
-        if is(word, &["gece", "akşam", "karanlık"]) {
-            p.night = true;
-        }
-        if is(word, &["gündüz", "sabah", "öğle"]) {
-            p.night = false;
+        else if is(word, &["gece", "akşam", "karanlık"]) {
+            p.night = !not;
+        } else if is(word, &["gündüz", "sabah", "öğle", "aydınlık"]) {
+            p.night = not;
         }
         // The weather ("kar" but not "karakter", "karanlık", "karşı").
-        if is(word, &["yağmur", "sağanak"]) {
-            p.weather = Some(("rain", 0.0));
-        }
-        if word == "kar" || word == "karı" || is(word, &["karlı", "karla", "kardan", "tipi"]) {
-            p.weather = Some(("snow", 0.0));
-        }
-        if is(word, &["hafif", "çisenti", "biraz"]) {
-            weather_amount = 0.4;
-        }
-        if is(
+        else if is(word, &["yağmur", "sağanak"]) {
+            if not {
+                p.weather = None;
+            } else {
+                p.weather = Some(("rain", 0.0));
+                heavy |= is(word, &["sağanak"]);
+            }
+        } else if eq(
             word,
-            &["şiddetli", "sağanak", "yoğun", "bol", "tipi", "fırtına"],
-        ) {
-            weather_amount = 1.0;
-        }
-        if is(word, &["güneş", "açık"]) && p.weather.is_none() {
-            weather_amount = 0.7;
+            &[
+                "kar", "karı", "karla", "karda", "kış", "kışın", "kışta", "karsız",
+            ],
+        ) || is(word, &["karlı", "kardan", "tipi"])
+        {
+            if not {
+                p.weather = None;
+            } else {
+                p.weather = Some(("snow", 0.0));
+                heavy |= is(word, &["tipi"]);
+            }
+        } else if eq(word, &["sis", "sisli", "pus", "puslu"]) {
+            if !not {
+                p.weather.get_or_insert(("rain", 0.0));
+                foggy = true;
+                notes.push("Sis henüz yok; yerine hafif yağmur (hava puslanır)".into());
+            }
+        } else if is(word, &["fırtına"]) {
+            if !not {
+                p.weather.get_or_insert(("rain", 0.0));
+                heavy = true;
+            }
+        } else if is(word, &["güneş", "açık"]) {
+            if !not {
+                p.weather = None;
+            }
+        } else if eq(word, &["hafif", "çisenti", "serpiştir", "serpiştiriyor"]) {
+            light = true;
+        } else if is(word, &["şiddetli", "yoğun"]) {
+            heavy = true;
         }
         // People.
-        if is(word, &["robot", "kişi", "insan", "yaya", "adam"])
-            && let Some(n) = number_before(&w, i)
+        else if is(
+            word,
+            &[
+                "robot", "kişi", "insan", "yaya", "adam", "kadın", "çocuk", "nüfus",
+            ],
+        ) {
+            p.walkers = if not {
+                1
+            } else {
+                match much(&w, i, &mut used) {
+                    Some(Much::Num(n)) => n,
+                    Some(Much::Many) => 200,
+                    Some(Much::Few) => 20,
+                    None => p.walkers,
+                }
+            };
+        } else if is(
+            word,
+            &[
+                "zombi", "canavar", "düşman", "polis", "hayalet", "yaratık", "asker", "haydut",
+                "katil", "kovala",
+            ],
+        ) {
+            if !not {
+                threat = true;
+                p.walkers = match much(&w, i, &mut used) {
+                    Some(Much::Num(n)) => n,
+                    Some(Much::Few) => 60,
+                    _ => p.walkers.max(250),
+                };
+                notes.push(
+                    "Kovalayan düşman henüz yok; yerine kalabalık robot (değersen can gider)"
+                        .into(),
+                );
+            }
+        } else if is(word, &["kalabal", "izdiham"]) {
+            p.walkers = if not { 15 } else { p.walkers.max(250) };
+        } else if is(word, &["tenha", "ıssız", "sessiz", "sakin"]) || eq(word, &["boş", "bomboş"])
         {
-            p.walkers = n;
-        }
-        if is(word, &["kalabal"]) {
-            p.walkers = p.walkers.max(250);
-        }
-        if is(word, &["tenha", "ıssız", "sessiz", "sakin"]) {
             p.walkers = 15;
         }
         // Cars.
-        if is(word, &["araba", "araç", "otomobil"]) {
-            p.cars = number_before(&w, i).unwrap_or(12);
-        }
-        if is(word, &["trafik"]) && p.cars == 0 {
-            p.cars = 20;
-        }
-        if is(word, &["arabasız", "trafiksiz", "araçsız"]) {
-            p.cars = 0;
-        }
-        // Someone to play as.
-        if is(word, &["oyna", "karakter", "kahraman", "kontrol", "yönet"]) {
-            p.player = true;
-        }
-        // The goal: gems, a clock, lives.
-        if is(
+        else if is(word, &["araba", "araç", "otomobil", "taşıt"]) {
+            p.cars = if not {
+                0
+            } else {
+                match much(&w, i, &mut used) {
+                    Some(Much::Num(n)) => n,
+                    Some(Much::Many) => 40,
+                    Some(Much::Few) => 5,
+                    None => 12,
+                }
+            };
+        } else if is(word, &["trafik"]) {
+            p.cars = if not { 0 } else { p.cars.max(20) };
+        } else if eq(
             word,
-            &["taş", "elmas", "altın", "hazine", "mücevher", "jeton"],
+            &[
+                "sür",
+                "süreyim",
+                "sürelim",
+                "sürmek",
+                "sürebileyim",
+                "sürmeli",
+            ],
         ) {
-            let n = number_before(&w, i).unwrap_or(10);
-            p.goal = Some(Goal {
-                collect: n,
-                ..p.goal.unwrap_or(Goal {
-                    collect: n,
-                    seconds: None,
-                    lives: None,
-                })
-            });
+            notes.push("Araba sürmek henüz yok; arabalar yollarda kendileri gider".into());
         }
-        if is(word, &["topla", "bul"]) && p.goal.is_none() {
-            p.goal = Some(Goal {
-                collect: 10,
-                seconds: None,
-                lives: None,
-            });
+        // Someone to play as, or only watching.
+        else if is(
+            word,
+            &[
+                "oyna",
+                "karakter",
+                "kahraman",
+                "kontrol",
+                "yönet",
+                "gezeyim",
+                "dolaşayım",
+            ],
+        ) {
+            p.player = !not;
+            player_off = not;
+        } else if is(word, &["izle", "seyret"]) {
+            // Watching is the default.
         }
-        let clock = if is(word, &["dakika", "dk"]) {
+        // The goal: things to collect, a clock, lives.
+        else if is(
+            word,
+            &[
+                "taş",
+                "elmas",
+                "altın",
+                "hazine",
+                "mücevher",
+                "jeton",
+                "erzak",
+                "yemek",
+                "anahtar",
+                "yıldız",
+                "coin",
+                "meyve",
+            ],
+        ) || eq(word, &["para", "parayı", "paralar", "paraları"])
+        {
+            if not {
+                p.goal = None;
+                goal_off = true;
+            } else {
+                let n = match much(&w, i, &mut used) {
+                    Some(Much::Num(n)) => n,
+                    Some(Much::Many) => 25,
+                    Some(Much::Few) => 5,
+                    None => p.goal.map_or(10, |g| g.collect),
+                };
+                let g = p.goal.get_or_insert(new_goal(n));
+                g.collect = n;
+                if !is(word, &["taş"]) {
+                    notes.push("Toplanacak her şey taş olarak konur".into());
+                }
+            }
+        } else if is(word, &["topla", "biriktir"]) || eq(word, &["bul", "bulayım", "bulmak"]) {
+            if !not && !goal_off {
+                p.goal.get_or_insert(new_goal(10));
+            }
+        } else if let Some(unit) = if is(word, &["dakika"]) || eq(word, &["dk", "dak"]) {
             Some(60.0)
-        } else if is(word, &["saniye", "sn"]) {
+        } else if is(word, &["saniye"]) || eq(word, &["sn", "san"]) {
             Some(1.0)
         } else {
             None
-        };
-        if let (Some(unit), Some(n)) = (clock, number_before(&w, i)) {
-            let g = p.goal.get_or_insert(Goal {
-                collect: 10,
-                seconds: None,
-                lives: None,
-            });
-            g.seconds = Some(n as f32 * unit);
-        }
-        if (word == "can" || is(word, &["canım", "canı", "canla", "hak"]))
-            && let Some(n) = number_before(&w, i)
+        } {
+            if let Some(Much::Num(n)) = much(&w, i, &mut used) {
+                let g = p.goal.get_or_insert(new_goal(10));
+                g.seconds = Some(n as f32 * unit);
+            } else {
+                *hit = false;
+            }
+        } else if eq(
+            word,
+            &["can", "canı", "canım", "canla", "hak", "hakkı", "hakkım"],
+        ) {
+            if let Some(Much::Num(n)) = much(&w, i, &mut used) {
+                let g = p.goal.get_or_insert(new_goal(10));
+                g.lives = Some(n as u32);
+            } else {
+                *hit = false;
+            }
+        } else if is(word, &["yakalan", "dokunma", "çarpma", "değme"]) {
+            threat = true;
+        } else if is(word, &["hayatta", "dayan", "kurtul", "kaçış"])
+            || eq(word, &["kaç", "kaçayım", "kaçmak", "kaçmalı"])
         {
-            let g = p.goal.get_or_insert(Goal {
-                collect: 10,
-                seconds: None,
-                lives: None,
-            });
-            g.lives = Some(n as u32);
+            survive = true;
+        } else if is(word, &["yarış", "parkur"]) {
+            race = true;
+        } else if eq(word, &["kısa"]) {
+            short = true;
+        } else if eq(word, &["uzun"]) {
+            long = true;
+        } else if is(word, &["kolay", "basit", "rahat"]) {
+            easy = true;
+        } else if eq(word, &["zor", "zorlu", "çetin", "imkansız", "imkânsız"]) {
+            hard = true;
         }
-        if is(word, &["yakalan", "kaç", "dokunma", "çarpma"])
-            && let Some(g) = &mut p.goal
-            && g.lives.is_none()
+        // Asked for, but not in the engine yet.
+        else if let Some(n) = if is(word, &["silah", "tüfek", "tabanca", "kılıç", "bıçak"])
+            || eq(word, &["ateş", "ateşle", "vur", "vurayım"])
         {
-            g.lives = Some(3);
+            Some("Silah henüz yok; karakterin tekme ve savurma hareketleri var")
+        } else if is(word, &["köpek", "kedi", "hayvan"]) {
+            Some("Hayvanlar henüz yok")
+        } else if is(word, &["arkadaş", "online", "oyunculu"]) {
+            Some("Birden çok oyuncu henüz yok")
+        } else if is(word, &["kaydet", "kayıt"]) {
+            Some("Kaydetme henüz yok")
+        } else if is(word, &["uçak", "helikopter", "uçmak", "uçayım"]) {
+            Some("Uçmak henüz yok")
+        } else {
+            None
+        } {
+            notes.push(n.into());
+        } else {
+            *hit = false;
         }
+        if *hit {
+            used[i] = true;
+        }
+    }
+
+    LOOSE.set(false);
+    // What the words together mean.
+    if let Some(b) = base {
+        p.base = b;
     }
     if let Some((kind, _)) = p.weather {
-        p.weather = Some((kind, weather_amount));
+        let amount = if heavy {
+            1.0
+        } else if light || foggy {
+            0.4
+        } else {
+            0.7
+        };
+        p.weather = Some((kind, amount));
+    }
+    if p.weather.is_none() {
+        // Fog turned into rain, and the rain turned off again: no word about fog.
+        notes.retain(|n| !n.starts_with("Sis"));
+    }
+    if (survive || race) && p.goal.is_none() && !goal_off {
+        p.goal = Some(Goal {
+            collect: 10,
+            seconds: Some(120.0),
+            lives: survive.then_some(3),
+        });
+    }
+    if survive {
+        notes.push("Hayatta kalma oyunu henüz yok; yerine robotlara değmeden taş toplama".into());
+    }
+    if race {
+        notes.push("Yarış henüz yok; yerine süreye karşı taş toplama".into());
+        if let Some(g) = &mut p.goal {
+            g.seconds.get_or_insert(120.0);
+        }
+    }
+    if let Some(g) = &mut p.goal {
+        if threat {
+            g.lives.get_or_insert(3);
+        }
+        if g.seconds.is_none() && (short || long) {
+            g.seconds = Some(if short { 60.0 } else { 300.0 });
+        }
+        if easy {
+            g.lives.get_or_insert(5);
+            g.seconds = g.seconds.map(|s| s * 1.5);
+        }
+        if hard {
+            g.lives.get_or_insert(1);
+            g.seconds = g.seconds.map(|s| s * 0.75);
+            p.walkers = p.walkers.max(150);
+        }
     }
     if p.goal.is_some() {
-        p.player = true;
+        if player_off {
+            p.goal = None;
+            notes.push("Oynanan karakter olmadan görev olamaz; görev kaldırıldı".into());
+        } else {
+            p.player = true;
+        }
     }
     // Within what the engine and the maps allow.
     p.walkers = p.walkers.clamp(1, 400);
@@ -272,6 +806,19 @@ pub fn describe(text: &str) -> Plan {
         g.collect = g.collect.clamp(1, 40);
         g.seconds = g.seconds.map(|s| s.clamp(20.0, 1800.0));
         g.lives = g.lives.map(|l| l.clamp(1, 9));
+    }
+    for n in notes {
+        if !p.notes.contains(&n) {
+            p.notes.push(n);
+        }
+    }
+    for (k, word) in w.iter().enumerate() {
+        let plain = PLAIN.iter().any(|s| fold(s) == word.text)
+            || word.text.chars().any(|c| c.is_ascii_digit())
+            || number_at(&w, k).is_some();
+        if !used[k] && !plain && word.text.chars().count() > 1 && !p.unknown.contains(&word.raw) {
+            p.unknown.push(word.raw.clone());
+        }
     }
     p
 }
@@ -390,11 +937,17 @@ mod tests {
     #[test]
     fn numbers_in_digits_and_words() {
         let w = words("on iki taş, 25 araba, yüz robot, üç dakika");
+        let w: Vec<Word> = w;
         assert_eq!(number_at(&w, 0), Some((12, 2)));
         assert_eq!(number_at(&w, 3), Some((25, 1)));
         assert_eq!(number_at(&w, 5), Some((100, 1)));
         assert_eq!(number_at(&w, 7), Some((3, 1)));
-        assert_eq!(words("IŞIK İzmir"), vec!["ışık", "izmir"]);
+        let w = words("IŞIK İzmir, yağmurr");
+        assert_eq!(
+            w.iter().map(|w| w.text.as_str()).collect::<Vec<_>>(),
+            ["isik", "izmir", "yagmur"]
+        );
+        assert_eq!((w[0].raw.as_str(), w[1].part, w[2].part), ("ışık", 0, 1));
     }
 
     #[test]
@@ -434,8 +987,16 @@ mod tests {
         // "karakter" is not snow, "karanlık" is night.
         let p = describe("karanlıkta karakterle oyna");
         assert!(p.weather.is_none() && p.night && p.player);
-        // Nothing understood: the default town.
-        assert_eq!(describe("merhaba"), Plan::default());
+        // Nothing understood: the default town, and the word it did not know.
+        let p = describe("merhaba");
+        assert_eq!(p.unknown, ["merhaba"]);
+        assert_eq!(
+            Plan {
+                unknown: Vec::new(),
+                ..p
+            },
+            Plan::default()
+        );
     }
 
     #[test]
@@ -462,6 +1023,91 @@ mod tests {
         assert!(!p.night && !p.player && p.cars == 0 && p.walkers == 120);
         let p = describe("mahalle, gündüz, açık hava, 60 robot");
         assert!(p.weather.is_none());
+    }
+
+    #[test]
+    fn not_turns_things_off() {
+        let p = describe("gece olsun ama yağmur olmasın, arabasız, 10 taş topla");
+        assert!(p.night && p.weather.is_none() && p.cars == 0);
+        assert_eq!(p.goal.map(|g| g.collect), Some(10));
+        let p = describe("karlı bir tepe, trafik istemiyorum");
+        assert_eq!((p.base, p.cars), (Base::Tepe, 0));
+        assert_eq!(p.weather, Some(("snow", 0.7)));
+        let p = describe("kar yağmasın, gündüz değil");
+        assert!(p.weather.is_none() && p.night);
+        let p = describe("karakter olmasın, 5 taş topla");
+        assert!(!p.player && p.goal.is_none() && !p.notes.is_empty());
+        // "-sız" is "not" for its own word only.
+        let p = describe("yağmursuz gece, 20 robot");
+        assert!(p.weather.is_none() && p.night && p.walkers == 20);
+    }
+
+    #[test]
+    fn plain_letters_and_small_typos() {
+        let p = describe("gece yagmur yagsin, 3 dakikada on iki tas topla, uc canim olsun");
+        assert!(p.night);
+        assert_eq!(p.weather, Some(("rain", 0.7)));
+        assert_eq!(
+            p.goal,
+            Some(Goal {
+                collect: 12,
+                seconds: Some(180.0),
+                lives: Some(3)
+            })
+        );
+        let p = describe("YAĞMURR, arabaa 15, karakterr ile oynayım, kalabalık");
+        assert_eq!(p.weather.map(|w| w.0), Some("rain"));
+        assert!(p.player && p.walkers == 250);
+        let p = describe("yamgur ve karkater");
+        assert_eq!(p.weather.map(|w| w.0), Some("rain"));
+        assert!(p.player);
+        // One letter off is only taken when nothing matched as written.
+        assert_eq!(describe("kalabalık").base, Base::Mahalle);
+        assert!(describe("kalabalık").notes.is_empty());
+    }
+
+    #[test]
+    fn amount_words() {
+        let p = describe("çok araba, az robot, kısa sürede birkaç taş");
+        assert_eq!((p.cars, p.walkers), (40, 20));
+        assert_eq!(
+            p.goal.map(|g| (g.collect, g.seconds)),
+            Some((5, Some(60.0)))
+        );
+        let easy = describe("kolay olsun, 2 dakikada 10 taş").goal.unwrap();
+        assert_eq!((easy.lives, easy.seconds), (Some(5), Some(180.0)));
+        let p = describe("zor olsun, 2 dakikada 10 taş");
+        assert_eq!(
+            p.goal.map(|g| (g.lives, g.seconds)),
+            Some((Some(1), Some(90.0)))
+        );
+        assert_eq!(p.walkers, 150);
+    }
+
+    #[test]
+    fn the_closest_thing_and_what_is_missing() {
+        let p = describe(
+            "Kıyamet sonrası gece, zombiler beni kovalasın, silahım olsun, 10 erzak toplayayım",
+        );
+        assert_eq!(p.base, Base::Harabe);
+        assert!(p.night && p.player && p.walkers == 250);
+        assert_eq!(p.goal.map(|g| (g.collect, g.lives)), Some((10, Some(3))));
+        assert!(p.notes.iter().any(|n| n.starts_with("Kovalayan")));
+        assert!(p.notes.iter().any(|n| n.starts_with("Silah")));
+        assert!(p.notes.iter().any(|n| n.contains("taş olarak")));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let p = describe("sisli bir köyde yarış");
+        assert_eq!(p.weather, Some(("rain", 0.4)));
+        assert_eq!(p.goal.map(|g| g.seconds), Some(Some(120.0)));
+        assert!(p.notes.iter().any(|n| n.starts_with("Köy haritası")));
+        assert!(p.notes.iter().any(|n| n.starts_with("Yarış")));
+        let p = describe("fırtınalı bir gecede hayatta kal");
+        assert_eq!(p.weather, Some(("rain", 1.0)));
+        assert_eq!(p.goal.map(|g| g.lives), Some(Some(3)));
+        // Words it does not know are listed as written.
+        let p = describe("uzaylılar gelsin, gece olsun");
+        assert!(p.night);
+        assert_eq!(p.unknown, ["uzaylılar"]);
     }
 
     #[test]

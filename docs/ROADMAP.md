@@ -1,0 +1,53 @@
+# Roadmap
+
+What comes next, in order. Done steps stay listed with their date; details are in
+[measurement 23](measurements/2026-12-17-describe.md). The aim: whatever someone describes, the engine builds the closest game it
+can, without depending on an AI. An AI may help with free descriptions (the "anlat" page already can,
+inside claude.ai), but it only rewrites them for the same rule-based translator, so the translator
+decides what is built.
+
+## 1. A sturdier translator (done, 2026-12-17)
+
+- Negatives: "yağmur olmasın", "arabasız", "karakter istemiyorum" turn things off, not on.
+- Writing without Turkish letters and small typos: "yagmur", "arabaa", "karakterr".
+- Amount words: "çok araba", "az robot", "kısa süre", "kolay", "zor".
+- Words it did not understand are shown under the summary, so missing words can be added.
+
+## 2. The closest thing: a table of ideas (done, 2026-12-17)
+
+What is asked for but missing is mapped to the nearest thing the engine has, and the page says so:
+
+- zombies, monsters, police → a crowd; touching them costs a life
+- gold, coins, supplies, keys → gems
+- village, forest, coast, desert → the nearest map built in advance
+- fog → light rain (the haze thickens); storm → heavy rain
+- a race → collecting against the clock; survival → collecting while keeping clear of the crowd
+- what has no stand-in yet (weapons, animals, flying, saving, playing with friends) is listed as
+  "not yet"
+
+## 3. New kinds of games (next)
+
+Rules in `players/common/src/rules.rs`, apart from the character's own code:
+
+- chasers: some walkers come after the player (zombies, police, "run")
+- reach a place: "get there", "escape"
+- survive: "hold out for 2 minutes"
+- races: checkpoints and a best time
+
+## 4. A summary that can be changed
+
+Each line of the summary can be tapped and changed (map, day or night, weather, numbers with a
+slider), so a misunderstanding is one tap away from fixed.
+
+## 5. More maps built in advance
+
+Coast, forest, village, city centre, each with tags, so a description picks the closest one.
+
+## Later
+
+- Pick one player (WebGL2 or wgpu) after phone measurements, and settle defaults (shadows, smooth
+  edges).
+- kımıltı sit, stand and fall clips.
+- Several players in one game (needs a server: to be decided).
+- Hosting games as installable apps (only with approval; going public is postponed).
+- A live recipe editor.
