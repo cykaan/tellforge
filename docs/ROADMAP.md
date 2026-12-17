@@ -64,7 +64,10 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      lifted under them for walkers and the character
    - step 6 (done 2026-12-17): trees (one tap), groves of seven, rocks (three sizes), in the way
      in the game
-   - next: pits (lowering the ground: the ground's mesh has to be cut); water (a pond, a river)
+   - step 7 (done 2026-12-17): ponds and rivers, no one walks into them, a road across a river
+     is a bridge
+   - next: pits (lowering the ground: the ground's mesh has to be cut); water that moves and
+     shines; swimming
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
 C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.

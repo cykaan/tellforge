@@ -5,7 +5,9 @@
 //! A wall goes from the first point to the second, and so does a road (painted on the ground, not
 //! in the way); a house fills the rectangle between them; a hill rises round the first point, as
 //! far out as the second, and the ground is lifted under it so it can be walked up. A tree or a
-//! rock stands at the first point (one tap), the height its size.
+//! rock stands at the first point (one tap), the height its size. A pond is water round the first
+//! point as far out as the second; a river runs from the first point to the second. No one walks
+//! into water, except over a road laid across it (a bridge).
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -27,6 +29,9 @@ pub const SHAPE_FLOATS: usize = 27 * 40_000;
 pub const BARK: [f32; 3] = [0.42, 0.29, 0.18];
 pub const LEAVES: [f32; 3] = [0.1, 0.3, 0.1];
 pub const STONE: [f32; 3] = [0.5, 0.49, 0.46];
+/// Water, and how wide a river is (metres).
+pub const WATER: [f32; 3] = [0.16, 0.36, 0.55];
+pub const RIVER_WIDTH: f32 = 8.0;
 /// A hill's grass.
 pub const HILL: [f32; 3] = [0.33, 0.52, 0.26];
 /// A hill is at most this steep: its height to its radius (gentle enough to walk up).
@@ -45,6 +50,8 @@ pub enum Kind {
     Hill,
     Tree,
     Rock,
+    Pond,
+    River,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -72,6 +79,8 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 3 => Kind::Hill,
                 4 => Kind::Tree,
                 5 => Kind::Rock,
+                6 => Kind::Pond,
+                7 => Kind::River,
                 _ => return None,
             };
             Some(Piece {
@@ -115,7 +124,7 @@ impl Piece {
                 )
             }
             // Hills, trees and rocks are meshes of their own (see `shape_mesh`); no matrix.
-            Kind::Hill | Kind::Tree | Kind::Rock => Mat4::IDENTITY,
+            Kind::Hill | Kind::Tree | Kind::Rock | Kind::Pond | Kind::River => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -128,12 +137,68 @@ impl Piece {
         }
     }
 
+    /// The ground it stands on, as rectangles (x0, z0, x1, z1) no one can walk into, with the
+    /// other pieces of the map in view: water is crossed where a road lies over it.
+    pub fn rects_among(&self, all: &[Piece]) -> Vec<[f32; 4]> {
+        let water = |x: f32, z: f32| -> bool {
+            !all.iter()
+                .any(|r| r.kind == Kind::Road && r.near_road(x, z))
+        };
+        let (ax, az) = (self.a.x, self.a.z);
+        let (bx, bz) = (self.b[0], self.b[1]);
+        let mut out = Vec::new();
+        match self.kind {
+            Kind::Pond => {
+                let r = (bx - ax).hypot(bz - az).max(2.0);
+                let steps = (2.0 * r).ceil() as i32;
+                for i in 0..=steps {
+                    for j in 0..=steps {
+                        let (x, z) = (ax - r + i as f32, az - r + j as f32);
+                        if (x - ax).hypot(z - az) <= r && water(x, z) {
+                            out.push([x - 0.5, z - 0.5, x + 0.5, z + 0.5]);
+                        }
+                    }
+                }
+            }
+            Kind::River => {
+                let len = (bx - ax).hypot(bz - az).max(0.1);
+                let (dx, dz) = ((bx - ax) / len, (bz - az) / len);
+                let half = RIVER_WIDTH / 2.0;
+                let mut t = 0.0;
+                while t <= len {
+                    let mut w = -half;
+                    while w <= half {
+                        let (x, z) = (ax + dx * t - dz * w, az + dz * t + dx * w);
+                        if water(x, z) {
+                            out.push([x - 0.5, z - 0.5, x + 0.5, z + 0.5]);
+                        }
+                        w += 0.8;
+                    }
+                    t += 0.8;
+                }
+            }
+            _ => out = self.rects(),
+        }
+        out
+    }
+
+    /// Whether a point is on this road (with a metre to spare at its sides).
+    fn near_road(&self, x: f32, z: f32) -> bool {
+        let (ax, az) = (self.a.x, self.a.z);
+        let (bx, bz) = (self.b[0], self.b[1]);
+        let (vx, vz) = (bx - ax, bz - az);
+        let len2 = (vx * vx + vz * vz).max(1e-6);
+        let t = (((x - ax) * vx + (z - az) * vz) / len2).clamp(0.0, 1.0);
+        (x - ax - vx * t).hypot(z - az - vz * t) <= ROAD_WIDTH / 2.0 + 1.0
+    }
+
     /// The ground it stands on, as rectangles (x0, z0, x1, z1) no one can walk into.
     pub fn rects(&self) -> Vec<[f32; 4]> {
         let (ax, az) = (self.a.x, self.a.z);
         let (bx, bz) = (self.b[0], self.b[1]);
         match self.kind {
             Kind::Road | Kind::Hill => Vec::new(),
+            Kind::Pond | Kind::River => self.rects_among(&[]),
             Kind::Tree | Kind::Rock => {
                 let r = if self.kind == Kind::Tree {
                     0.4
@@ -294,6 +359,31 @@ fn rock(v: &mut Vec<f32>, at: Vec3, size: f32) {
     }
 }
 
+/// A pond (a round sheet of water) or a river (a long one), just over the ground and under roads.
+fn water(v: &mut Vec<f32>, p: &Piece) {
+    let y = p.a.y + 0.03;
+    let (ax, az) = (p.a.x, p.a.z);
+    let (bx, bz) = (p.b[0], p.b[1]);
+    if p.kind == Kind::Pond {
+        let r = (bx - ax).hypot(bz - az).max(2.0);
+        let c = Vec3::new(ax, y, az);
+        let n = 40;
+        for i in 0..n {
+            let at = |k: usize| {
+                let a = std::f32::consts::TAU * k as f32 / n as f32;
+                c + Vec3::new(a.cos() * r, 0.0, a.sin() * r)
+            };
+            tri(v, c, at(i + 1), at(i), WATER);
+        }
+    } else {
+        let len = (bx - ax).hypot(bz - az).max(0.1);
+        let side = Vec3::new(-(bz - az) / len, 0.0, (bx - ax) / len) * (RIVER_WIDTH / 2.0);
+        let (a, b) = (Vec3::new(ax, y, az), Vec3::new(bx, y, bz));
+        tri(v, a - side, b + side, b - side, WATER);
+        tri(v, a - side, a + side, b + side, WATER);
+    }
+}
+
 /// The hills, trees and rocks among `pieces` as one mesh, in the map's own terms: position,
 /// normal, colour for each corner (nine numbers), three corners a triangle; at most `most`
 /// numbers (whole triangles).
@@ -305,6 +395,7 @@ pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
         match p.kind {
             Kind::Tree => tree(&mut v, p.a, p.height),
             Kind::Rock => rock(&mut v, p.a, p.height),
+            Kind::Pond | Kind::River => water(&mut v, p),
             _ => {}
         }
         let Some((c, r, h)) = p.hill() else {
@@ -400,7 +491,7 @@ mod tests {
         let p = parse(&[
             0.0, 0.0, 1.0, 0.0, 10.0, 0.0, 3.0, // a wall along x
             1.0, 20.0, 0.0, 20.0, 30.0, 28.0, 6.0, // a house
-            7.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, // unknown: left out
+            99.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, // unknown: left out
             0.0, 0.0, // not a whole piece
         ]);
         assert_eq!(p.len(), 2);
@@ -475,6 +566,28 @@ mod tests {
             "nothing deep under the ground"
         );
         assert!(shape_mesh(&more, 30).len() == 27, "cut to whole triangles");
+        // Water: a pond blocks round it, a river along it, but not where a road crosses (a
+        // bridge); both are drawn facing up.
+        let w = parse(&[
+            6.0, 0.0, 0.0, 0.0, 5.0, 0.0, 1.0, // a pond 5 m round
+            7.0, 20.0, 0.0, 0.0, 60.0, 0.0, 1.0, // a river along x
+            2.0, 40.0, 0.0, -10.0, 40.0, 10.0, 0.1, // a road across it
+        ]);
+        let pond = w[0].rects_among(&w);
+        assert!(pond.iter().any(|r| r[0] <= 0.0 && 0.0 <= r[2]));
+        assert!(!pond.iter().any(|r| r[0] > 5.6), "only round the pond");
+        let river = w[1].rects_among(&w);
+        assert!(
+            river
+                .iter()
+                .any(|r| r[0] <= 30.0 && 30.0 <= r[2] && r[1] <= 0.0 && 0.0 <= r[3])
+        );
+        assert!(
+            !river.iter().any(|r| r[0] <= 40.0 && 40.0 <= r[2]),
+            "the bridge stays open"
+        );
+        let m = shape_mesh(&w, SHAPE_FLOATS);
+        assert!(m.chunks(9).all(|c| c[4] > 0.99), "water faces up");
         // A wall turned along z.
         let w = parse(&[0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 3.0])[0];
         let end = w.matrix().transform_point3(Vec3::new(0.5, 0.0, 0.0));
