@@ -47,6 +47,14 @@ liman = "../../things/liman.sculta"
 istasyon = "../../things/istasyon.sculta"
 meydan = "../../things/meydan.sculta"
 "tapınak" = "../../things/tapinak.sculta"
+# People to talk to stand in a body of their own.
+"bekçi" = "../../bodies/polis.kimilti"
+komutan = "../../bodies/asker.kimilti"
+"satıcı" = "../../mahalle/walker.kimilti"
+"büyücü" = "../../mahalle/walker.kimilti"
+"köylü" = "../../mahalle/walker.kimilti"
+doktor = "../../mahalle/walker.kimilti"
+"yaşlı" = "../../mahalle/walker.kimilti"
 
 # Chasers told as one of these walk in its body.
 [bodies]

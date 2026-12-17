@@ -111,6 +111,28 @@ struct Thing {
     /// What it looks like: a Sculta-TR, kımıltı or `.glb` model (else a gem or a glowing post).
     #[serde(alias = "модель")]
     model: Option<PathBuf>,
+    /// A thing that must be in the bag first: a door that needs its key.
+    #[serde(alias = "gerekli", alias = "ister", alias = "потрібно")]
+    needs: Option<String>,
+    /// For someone to talk to (kind "person"): what they say when the character walks up, one
+    /// line or several.
+    #[serde(default, deserialize_with = "one_or_many")]
+    #[serde(alias = "der", alias = "söyler", alias = "каже")]
+    says: Vec<String>,
+}
+
+/// A line or a list of lines.
+fn one_or_many<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Lines {
+        One(String),
+        Many(Vec<String>),
+    }
+    Ok(match Lines::deserialize(d)? {
+        Lines::One(l) => vec![l],
+        Lines::Many(l) => l,
+    })
 }
 
 fn item() -> String {
@@ -126,11 +148,21 @@ impl Thing {
         match self.kind.to_lowercase().as_str() {
             "item" | "eşya" | "esya" => Ok("item"),
             "zone" | "bölge" | "bolge" | "yer" => Ok("zone"),
+            k if self.person_kind(k) => Ok("zone"),
             k => Err(format!(
-                "thing {}: kind is item (eşya) or zone (bölge), not {k:?}",
+                "thing {}: kind is item (eşya), zone (bölge) or person (kişi), not {k:?}",
                 self.name
             )),
         }
+    }
+
+    fn person_kind(&self, k: &str) -> bool {
+        ["person", "kişi", "kisi", "людина", "персонаж"].contains(&k)
+    }
+
+    /// Someone to talk to.
+    fn person(&self) -> bool {
+        self.person_kind(&self.kind.to_lowercase())
     }
 
     /// Metres from the start, along the ground.
@@ -171,14 +203,37 @@ fn script_text(things: &[Thing], rules: &[Rule], places: &[[f32; 3]]) -> Result<
     let mut out = String::new();
     for (t, p) in things.iter().zip(places) {
         out += &format!(
-            "thing {} {} {:.2} {:.2} {:.2} {}\n",
+            "thing {} {} {:.2} {:.2} {:.2} {}{}{}\n",
             t.name,
             t.kind()?,
             p[0],
             p[1],
             p[2],
-            if t.hidden { "hidden" } else { "shown" }
+            if t.hidden { "hidden" } else { "shown" },
+            if t.person() { " person" } else { "" },
+            t.needs
+                .as_ref()
+                .map(|n| format!(" needs {n}"))
+                .unwrap_or_default()
         );
+    }
+    // What someone says when the character walks up to them.
+    for t in things.iter().filter(|t| !t.says.is_empty()) {
+        if !t.person() {
+            return Err(format!(
+                "thing {}: says is for a person (kind = \"kişi\")",
+                t.name
+            ));
+        }
+        if t.says
+            .iter()
+            .any(|l| l.contains(';') || l.contains("=>") || l.contains('\n'))
+        {
+            return Err(format!("thing {}: no ; or => inside what is said", t.name));
+        }
+        let who = rr_play::describe::title(&t.name);
+        let said: Vec<String> = t.says.iter().map(|l| format!("say {who}: {l}")).collect();
+        out += &format!("rule reached {} => {}\n", t.name, said.join("; "));
     }
     for r in rules {
         if r.when.contains("=>") || r.then.iter().any(|d| d.contains(';') || d.contains("=>")) {
@@ -2675,6 +2730,35 @@ mod tests {
             assert_eq!(r.crowd[0].chasers, 5);
             assert_eq!(r.crowd[0].chaser_look.as_deref(), Some("zombi"), "{text}");
         }
+    }
+
+    #[test]
+    fn people_say_their_lines_and_doors_need_keys() {
+        let text = "name='a'\n[map]\nosm='a'\n\
+            [[esya]]\nad='imam'\ntur='kişi'\nder=['Selam.', 'Anahtar doğuda.']\n\
+            [[esya]]\nad='kapı'\ntur='bölge'\ngerekli='anahtar'\n\
+            [[esya]]\nad='anahtar'\n\
+            [[kural]]\nne_zaman='ulaştı kapı'\nyap=['kazan']";
+        let r: Recipe = toml::from_str(text).unwrap();
+        let s = script_text(&r.thing, &r.rule, &[[0.0; 3]; 3]).unwrap();
+        assert!(
+            s.contains("thing imam zone 0.00 0.00 0.00 shown person\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("thing kapı zone 0.00 0.00 0.00 shown needs anahtar\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("rule reached imam => say İmam: Selam.; say İmam: Anahtar doğuda.\n"),
+            "{s}"
+        );
+        let sc = rr_play::script::Script::parse(&s).unwrap();
+        assert!(sc.things[0].person);
+        // Only a person says things.
+        let bad: Recipe =
+            toml::from_str("name='a'\n[map]\nosm='a'\n[[thing]]\nname='kapı'\nsays='x'").unwrap();
+        assert!(script_text(&bad.thing, &bad.rule, &[[0.0; 3]]).is_err());
     }
 
     #[test]

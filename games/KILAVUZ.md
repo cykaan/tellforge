@@ -36,6 +36,10 @@ Birisi konuşsun: `söyle Polis: Dur!` (başta: `süre 0`). Oyunda konuşanın a
 sırayla gelir, dokununca sıradakine geçer. Alınacak ve varılacak her şey ekranda **Görevler**
 listesinde, alınanlar **Çanta**da görünür (dokun ya da Tab).
 
+Konuşulacak biri: `tur = "kişi"`, `der = ["Selam yolcu.", "Anahtar doğuda."]` (yanına yürüyünce
+söyler; `ulaştı bekçi` kuralı da onunla konuşunca olur). Kilitli kapı: `gerekli = "anahtar"`
+(anahtar çantada değilse kapıya varmak sayılmaz, oyuncuya ne eksik olduğu söylenir).
+
 ## Modeller
 
 Sculta-TR (`.sculta`), kımıltı (`.kimilti`, biçim ve hareket birlikte) ya da başka bir

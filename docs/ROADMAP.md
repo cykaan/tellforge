@@ -86,8 +86,10 @@ first three bring "make the game you want" closest):
 4. **On-screen interface** (begun 2026-12-17):
    - done: a task list made from the rules, a bag of things taken, dialogue lines with the
      speaker's name, read in turn; quoted lines in a told game become dialogue
-   - next: menus (a start screen, settings), using what is in the bag, talking to someone by
-     walking up to them
+   - done: places that need a thing from the bag (a locked door), people to talk to by walking
+     up to them, in recipes and told games
+   - next: menus (a start screen, settings), giving a thing to someone, answers to choose in a
+     talk
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.
 6. **Looks**: textures, better light and shadow.

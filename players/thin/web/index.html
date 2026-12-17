@@ -151,6 +151,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     'meydan': ['square', 'площа'], 'tapınak': ['temple', 'храм'], 'insan': ['person', 'людина'], 'tavşan': ['rabbit', 'кролик'],
     'köpek': ['dog', 'собака'], 'kedi': ['cat', 'кіт'], 'başlangıç': ['start', 'старт'], 'taş': ['gem', 'камінець'],
     'kovalayan': ['chaser', 'переслідувач'],
+    'bekçi': ['guard', 'охоронець'], 'satıcı': ['merchant', 'торговець'], 'komutan': ['commander', 'командир'],
+    'büyücü': ['wizard', 'чарівник'], 'köylü': ['villager', 'селянин'], 'doktor': ['doctor', 'лікар'], 'yaşlı': ['elder', 'старець'],
     // The character's moves (the names of its clips).
     'savur': ['swing', 'замах'], 'tekme': ['kick', 'удар'], 'takla': ['roll', 'перекид'], 'ateş': ['shoot', 'постріл'],
     'selam': ['wave', 'привіт'], 'zıpla': ['leap', 'стрибок'],
@@ -184,6 +186,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     take: n => pick3(`Al: ${n}`, `Take: ${n}`, `Візьми: ${n}`),
     reach: n => pick3(`Ulaş: ${n}`, `Reach: ${n}`, `Дійди: ${n}`),
     takeAll: pick3('Hepsini topla', 'Take everything', 'Збери все'),
+    talk: n => pick3(`Konuş: ${n}`, `Talk to: ${n}`, `Поговори: ${n}`),
+    locked: (at, need) => pick3(`${at} kilitli: önce ${need} lazım`, `The ${at} is locked: you need the ${need} first`, `${at[0].toUpperCase() + at.slice(1)} замкнено: спершу потрібно ${need}`),
     gemsOf: (a, b) => pick3(`${a} / ${b} taş`, `${a} / ${b} gems`, `${a} / ${b} камінців`),
     up: pick3('▲ Yüksel', '▲ Up', '▲ Вгору'), down: pick3('▼ Alçal', '▼ Down', '▼ Вниз'),
     drive: pick3('Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in', 'Drive: W/↑ gas · S/↓ brake, reverse · A D/← → steer · Shift faster · E get out', 'Кермуй: W/↑ газ · S/↓ гальмо, назад · A D/← → кермо · Shift швидше · E вийти'),
@@ -342,10 +346,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       clearTimeout(said); said = null;
       const q = window.RR_SAYS;
       if (!q || !q.length) { sayBox.hidden = true; return; }
-      const line = String(q.shift());
+      let line = String(q.shift());
+      // Said by the engine for the page to word: "\u0001locked kapı anahtar".
+      const lock = /^\u0001locked (\S+) (\S+)$/.exec(line);
+      if (lock) line = L.locked(N(lock[1]), N(lock[2]));
       const who = /^([^:\d]{1,24}):\s+(.+)$/.exec(line);
       sayBox.innerHTML = '';
-      if (who) { const n = document.createElement('small'); n.textContent = who[1]; sayBox.append(n, who[2]); }
+      if (who) {
+        // A person of the game ("Bekçi") said in the page's language.
+        const tr = who[1].replace(/^İ/, 'i').replace(/^I/, 'ı').toLowerCase(), n = NAMES[tr] ? N(tr) : who[1];
+        const el = document.createElement('small'); el.textContent = n; sayBox.append(el, who[2]);
+      }
       else sayBox.textContent = line;
       sayBox.hidden = false;
       said = setTimeout(next, Math.min(7000, 2200 + 55 * line.length));
@@ -365,7 +376,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (l.startsWith('b ')) bag.push(N(l.slice(2)));
         else if (l.startsWith('t ')) {
           const [, ask, done, ...name] = l.split(' '), n = N(name.join(' '));
-          tasks.push({ key: ask + ' ' + name.join(' '), done: done === '1', text: ask === 'take' ? L.take(n) : ask === 'reach' ? L.reach(n) : L.takeAll });
+          tasks.push({ key: ask + ' ' + name.join(' '), done: done === '1', text: ask === 'take' ? L.take(n) : ask === 'reach' ? L.reach(n) : ask === 'talk' ? L.talk(n) : L.takeAll });
         }
       }
       const ul = pane.querySelector('ul'); ul.innerHTML = '';

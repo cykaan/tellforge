@@ -54,6 +54,15 @@ pub struct Thing {
     /// How near (metres, along the ground) the character must come to take or reach it: from its
     /// edge for a model, so a tower is reached at its door, not in its middle.
     pub near: f32,
+    /// A thing that must be in the bag first: a door needs its key. Without it the character is
+    /// told what is missing, once each time it comes near.
+    pub needs: Option<String>,
+    /// Someone to talk to: a place reached by walking up to them (its task reads "talk to").
+    pub person: bool,
+    /// Told already that something is missing, until the character walks away.
+    told: bool,
+    /// A person talked to already (the arrow no longer points at them).
+    met: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +85,9 @@ pub enum Do {
     Show(String),
     Hide(String),
     Chasers(i32),
+    /// The character came to a thing that needs another not in its bag: the thing, and what it
+    /// needs. Said on the screen in the page's language.
+    Locked(String, String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -117,6 +129,8 @@ pub enum Ask {
     Reach,
     /// Take everything there is to take.
     All,
+    /// Talk to someone.
+    Talk,
 }
 
 /// One line of the game's task list, made from its rules.
@@ -201,7 +215,23 @@ impl Script {
             let (head, rest) = split(line);
             match head {
                 "thing" => {
-                    let p: Vec<&str> = rest.split_whitespace().collect();
+                    let mut p: Vec<&str> = rest.split_whitespace().collect();
+                    // After the rest: "person", "needs X".
+                    let mut needs = None;
+                    let mut person = false;
+                    loop {
+                        match p[..] {
+                            [.., "needs", n] => {
+                                needs = Some(n.to_string());
+                                p.truncate(p.len() - 2);
+                            }
+                            [.., "person"] => {
+                                person = true;
+                                p.pop();
+                            }
+                            _ => break,
+                        }
+                    }
                     let n = |v: &str| v.parse::<f32>().map_err(|_| format!("thing: {line:?}"));
                     // Not placed yet: "@metres" instead of x y z.
                     let (name, kind, at, far, show) = match p[..] {
@@ -230,6 +260,10 @@ impl Script {
                         taken: false,
                         looked: false,
                         near: NEAR,
+                        needs,
+                        person,
+                        told: false,
+                        met: false,
                     });
                 }
                 "rule" => {
@@ -291,6 +325,14 @@ impl Script {
                 return Err(format!("a rule names {n:?}, but there is no such thing"));
             }
         }
+        for t in &self.things {
+            if let Some(n) = t.needs.as_ref().filter(|n| !known(n)) {
+                return Err(format!(
+                    "{:?} needs {n:?}, but there is no such thing",
+                    t.name
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -302,19 +344,33 @@ impl Script {
         self.knocked += seen.knocked;
         let mut took: Vec<String> = Vec::new();
         let mut reached: Vec<String> = Vec::new();
+        let bag = self.bag.clone();
         for t in &mut self.things {
             if !t.shown || t.taken {
                 continue;
             }
             let flat = Vec3::new(t.at.x - me.x, 0.0, t.at.z - me.z).length();
+            if flat > t.near + 2.0 {
+                t.told = false;
+            }
             if flat < t.near && (t.at.y - me.y).abs() < 2.5 {
+                if let Some(n) = t.needs.as_ref().filter(|n| !bag.contains(n)) {
+                    if !t.told {
+                        t.told = true;
+                        out.push(Do::Locked(t.name.clone(), n.clone()));
+                    }
+                    continue;
+                }
                 match t.kind {
                     Kind::Item => {
                         t.taken = true;
                         took.push(t.name.clone());
                         self.bag.push(t.name.clone());
                     }
-                    Kind::Zone => reached.push(t.name.clone()),
+                    Kind::Zone => {
+                        t.met |= t.person;
+                        reached.push(t.name.clone());
+                    }
                 }
             }
         }
@@ -367,9 +423,24 @@ impl Script {
                 _ => continue,
             };
             let thing = self.things.iter().find(|t| t.name == name);
+            let ask = if thing.is_some_and(|t| t.person) {
+                Ask::Talk
+            } else {
+                ask
+            };
             let done = r.fired || thing.is_some_and(|t| t.taken);
             if !done && thing.is_some_and(|t| !t.shown) {
                 continue;
+            }
+            // What a place needs is taken first: a task before it.
+            if let Some(n) = thing.and_then(|t| t.needs.as_ref())
+                && !out.iter().any(|t| t.ask == Ask::Take && &t.name == n)
+            {
+                out.push(Task {
+                    ask: Ask::Take,
+                    name: n.clone(),
+                    done: self.bag.contains(n),
+                });
             }
             match out.iter_mut().find(|t| t.ask == ask && t.name == name) {
                 Some(t) => t.done |= done,
@@ -397,6 +468,7 @@ impl Script {
                 Ask::Take => "take",
                 Ask::Reach => "reach",
                 Ask::All => "all",
+                Ask::Talk => "talk",
             };
             s.push_str(&format!("t {ask} {} {}\n", t.done as u8, t.name));
         }
@@ -478,7 +550,7 @@ impl Script {
         let t = self
             .things
             .iter()
-            .filter(|t| t.shown && !t.taken)
+            .filter(|t| t.shown && !t.taken && !t.met)
             .min_by(|a, b| {
                 a.at.distance_squared(me)
                     .total_cmp(&b.at.distance_squared(me))
@@ -509,6 +581,7 @@ pub fn apply(
             Do::Time(t) => game.time = Some((game.time.unwrap_or(0.0) + t).max(0.0)),
             Do::Say(t) => said.push(t.clone()),
             Do::Chasers(n) => walkers.add_chasers(*n),
+            Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
             Do::Show(_) | Do::Hide(_) => {}
         }
     }
@@ -690,6 +763,40 @@ mod tests {
         assert_eq!(s.board(), before, "nothing changed");
         s.step(0.1, Vec3::new(-10.0, 0.0, 0.0), &Seen::default(), &mut todo);
         assert!(s.board().ends_with("t reach 1 kapı\n"));
+    }
+
+    #[test]
+    fn a_door_needs_its_key_and_a_person_talks() {
+        let mut s = Script::parse(
+            "thing anahtar item 10 0 0 shown\nthing kapı zone -10 0 0 shown needs anahtar\n\
+             thing bekçi zone 0 0 10 shown person\n\
+             rule reached kapı => win\nrule reached bekçi => say Bekçi: Anahtar doğuda.",
+        )
+        .unwrap();
+        assert!(s.things[2].person && s.things[1].needs.as_deref() == Some("anahtar"));
+        assert_eq!(
+            s.board(),
+            "t take 0 anahtar\nt reach 0 kapı\nt talk 0 bekçi\n"
+        );
+        let mut todo = Vec::new();
+        let at = |x, z| Vec3::new(x, 0.0, z);
+        // At the door without the key: told once, not won.
+        s.step(0.1, at(-10.0, 0.0), &Seen::default(), &mut todo);
+        assert_eq!(todo, [Do::Locked("kapı".into(), "anahtar".into())]);
+        s.step(0.1, at(-10.0, 0.0), &Seen::default(), &mut todo);
+        assert!(todo.is_empty(), "told once while standing there");
+        // Away and back: told again.
+        s.step(0.1, at(0.0, 0.0), &Seen::default(), &mut todo);
+        s.step(0.1, at(-10.0, 0.0), &Seen::default(), &mut todo);
+        assert_eq!(todo.len(), 1);
+        // The guard talks.
+        s.step(0.1, at(0.0, 10.0), &Seen::default(), &mut todo);
+        assert_eq!(todo, [Do::Say("Bekçi: Anahtar doğuda.".into())]);
+        // With the key, the door lets you through.
+        s.step(0.1, at(10.0, 0.0), &Seen::default(), &mut todo);
+        s.step(0.1, at(-10.0, 0.0), &Seen::default(), &mut todo);
+        assert_eq!(todo, [Do::Win]);
+        assert!(Script::parse("thing kapı zone 0 0 0 shown needs yok").is_err());
     }
 
     #[test]
