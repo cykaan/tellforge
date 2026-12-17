@@ -43,6 +43,11 @@ slider), so a misunderstanding is one tap away from fixed.
 
 Coast, forest, village, city centre, each with tags, so a description picks the closest one.
 
+## Engine gaps (against Unity and Unreal)
+
+- done (2026-12-17): walkers that look different, game controllers, pausing
+- next: saving progress and settings, a menu, textures, bigger maps loaded in pieces
+
 ## Later
 
 - Pick one player (WebGL2 or wgpu) after phone measurements, and settle defaults (shadows, smooth

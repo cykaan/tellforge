@@ -157,6 +157,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 25: chasers stand out, walkers drawn where they are](docs/measurements/2026-12-17-marks.md)
 - [Measurement 26: races](docs/measurements/2026-12-17-race.md)
 - [Measurement 27: the character's actions land](docs/measurements/2026-12-17-hits.md)
+- [Measurement 28: crowds that differ, game controllers, pausing](docs/measurements/2026-12-17-variety-pad-pause.md)
 
 ## Data in the example games
 

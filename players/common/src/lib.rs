@@ -23,6 +23,19 @@ pub use hero::{Hero, Input, ground_speed};
 
 pub use rr_anim::Rig;
 
+/// Whether the page has paused the game (`window.RR_PAUSE` set): time stands still, orders are not
+/// taken.
+#[cfg(target_arch = "wasm32")]
+pub fn paused() -> bool {
+    js_sys::Reflect::get(&js_sys::global(), &"RR_PAUSE".into()).is_ok_and(|v| v.is_truthy())
+}
+
+/// Outside the browser there is no page to pause the game.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn paused() -> bool {
+    false
+}
+
 /// A camera's view (for `Mat4::look_at_rh`): from far, the whole map seen from the south and above;
 /// from near, behind and above `follow` (a place and the way it faces), looking where it goes.
 pub fn camera(map_lo: Vec3, map_hi: Vec3, follow: Option<(Vec3, f32)>, near: bool) -> (Vec3, Vec3) {
@@ -293,6 +306,22 @@ struct OwnWay {
     /// from its root (kımıltı's walker stands 3 m from it), and the walker is placed so that the
     /// body, not the root, is where the crowd has it.
     centre: Vec3,
+}
+
+/// How walker `i` looks different from the others, the same every time: a turn of its clothes'
+/// colour round the colour wheel (0 to 1; only strong colours change, not skin or grey), how
+/// much lighter its dark clothes are (0: as made), and its size (about 0.93 to 1.07).
+pub fn look(i: usize) -> [f32; 3] {
+    const HUES: [f32; 8] = [0.0, 0.08, 0.3, 0.45, 0.55, 0.62, 0.75, 0.9];
+    const DARK: [f32; 4] = [0.0, 1.5, 4.0, 7.0];
+    let mut z = (i as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^= z >> 31;
+    let hue = HUES[(z & 7) as usize];
+    let dark = DARK[((z >> 3) & 3) as usize];
+    let size = 0.93 + 0.14 * ((z >> 8) & 0xff) as f32 / 255.0;
+    [hue, dark, size]
 }
 
 /// The colour of the mark over a chaser's head; above 1, so it glows at night.
@@ -591,9 +620,9 @@ impl Walkers {
                     // Keep the animation's lean and bob, swap its heading and place for the walk's.
                     let turn = Quat::from_rotation_y(w.yaw - yaw_of(r * o.facing));
                     let place = Mat4::from_scale_rotation_translation(
-                        s,
+                        s * look(i)[2],
                         turn * r,
-                        Vec3::new(w.pos[0], w.y + t.y, w.pos[1]),
+                        Vec3::new(w.pos[0], w.y + t.y * look(i)[2], w.pos[1]),
                     );
                     // The body, not the root, where the crowd has the walker.
                     let mut to_place = place * Mat4::from_translation(-o.centre) * anim.inverse();
@@ -704,7 +733,13 @@ impl Walkers {
             }
             Mode::OwnWay(_) => {
                 for &i in &self.drawn {
-                    out.extend(self.mats[i as usize * n + node].to_cols_array());
+                    let mut m = self.mats[i as usize * n + node].to_cols_array();
+                    // Each walker's own colours ride in the matrix's bottom row (always 0 0 0 1
+                    // otherwise); the players' shaders take them out.
+                    let [hue, dark, _] = look(i as usize);
+                    m[3] = hue;
+                    m[7] = dark;
+                    out.extend(m);
                 }
             }
         }
@@ -918,6 +953,25 @@ mod tests {
             ws.update(f as f32 / 30.0, 1.0 / 30.0);
         }
         assert!(!ws.is_down(0) && up(&ws).y > 0.99);
+    }
+
+    #[test]
+    fn walkers_look_different_and_the_same_every_time() {
+        let looks: Vec<[f32; 3]> = (0..400).map(look).collect();
+        assert_eq!(looks, (0..400).map(look).collect::<Vec<_>>());
+        let hues: std::collections::BTreeSet<u32> =
+            looks.iter().map(|l| (l[0] * 100.0) as u32).collect();
+        assert_eq!(hues.len(), 8, "all eight shirt colours are used");
+        assert!(looks.iter().all(|l| (0.93..=1.07).contains(&l[2])));
+        // The colours ride in the bottom row of the drawn matrix.
+        let mut ws = Walkers::own_way(&walker(), ground(0.0), &[[30.0, 30.0], [20.0, 20.0]], 1.5);
+        ws.update(0.0, 1.0 / 30.0);
+        let mut inst = Vec::new();
+        ws.instances(0, &mut inst);
+        assert_eq!(
+            [inst[3], inst[7], inst[11], inst[15]],
+            [look(0)[0], look(0)[1], 0.0, 1.0]
+        );
     }
 
     #[test]

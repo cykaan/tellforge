@@ -43,6 +43,12 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 @media (max-width:700px){#goal{top:calc(max(10px,env(safe-area-inset-top)) + 58px);font-size:15px;gap:10px}}
 #goal .low{color:#ff8a7a}
 #goal i{display:inline-block;font-style:normal;transition:transform .15s linear}
+/* Paused: everything stands still under a veil; the button at the top pauses and goes on. */
+#pause{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:rgba(10,16,28,.6);color:#fff;z-index:3}
+#pause b{font-size:30px}
+#pause button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
+#pause[hidden],#hold[hidden]{display:none}
+#hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #end{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:rgba(10,16,28,.55);color:#fff}
 #end b{font-size:34px}
 #end span{color:#d6deea}
@@ -67,6 +73,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="credits" hidden></div>
 <div id="prof" hidden aria-live="off"></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
+<div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button></div>
+<button id="hold" hidden aria-label="Duraklat">Dur</button>
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
 <script type="module">
@@ -163,13 +171,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // player program reads it every frame and takes the action and the turn out.
   const controls = names => {
     const I = window.RR_INPUT = [0, 0, 0, 0, 0], keys = new Set();
-    let stick = [0, 0];
+    let stick = [0, 0], gpStick = [0, 0], gpRun = false;
     const set = () => {
       const on = (...k) => k.some(x => keys.has(x)) ? 1 : 0;
       let x = on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft'), y = on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown');
       const l = Math.hypot(x, y) || 1, pushed = Math.hypot(...stick);
-      I[0] = x / l || stick[0]; I[1] = y / l || stick[1];
-      I[2] = on('ShiftLeft', 'ShiftRight') || pushed > 0.92 ? 1 : 0;
+      I[0] = x / l || stick[0] || gpStick[0]; I[1] = y / l || stick[1] || gpStick[1];
+      I[2] = on('ShiftLeft', 'ShiftRight') || pushed > 0.92 || gpRun || Math.hypot(...gpStick) > 0.92 ? 1 : 0;
     };
     const act = i => { if (i >= 1 && i <= names.length) I[3] = i; };
     addEventListener('keydown', e => {
@@ -204,6 +212,42 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       b.onkeydown = e => { if (e.code === 'Enter') act(i + 1); };
       $('acts').append(b);
     });
+    // A game controller (Xbox, PlayStation and the like, also on a phone): left stick walks,
+    // pushed all the way or a shoulder button runs, the right stick turns the camera, and the
+    // four face buttons are the actions.
+    let held = [];
+    const poll = () => {
+      const all = navigator.getGamepads ? [...navigator.getGamepads()] : [];
+      const gp = all.find(g => g && g.connected);
+      if (gp) {
+        const dz = v => Math.abs(v) < 0.18 ? 0 : v;
+        const down = i => !!(gp.buttons[i] && gp.buttons[i].pressed);
+        gpStick = [dz(gp.axes[0] || 0), -dz(gp.axes[1] || 0)];
+        gpRun = down(4) || down(5) || down(6) || down(7) || down(10);
+        const turn = dz(gp.axes[2] || 0);
+        if (turn) I[4] -= turn * 0.05;
+        [0, 1, 2, 3].forEach(i => { if (down(i) && !held[i] && !window.RR_PAUSE) act(i + 1); held[i] = down(i); });
+        if (down(9) && !held[9] && $('end').hidden) pause(!window.RR_PAUSE);
+        held[9] = down(9);
+        set();
+      } else if (gpStick[0] || gpStick[1] || gpRun) {
+        gpStick = [0, 0]; gpRun = false; set();
+      }
+      requestAnimationFrame(poll);
+    };
+    // Pausing: the button, Esc or P, Start on a controller; and by itself when the page is hidden
+    // (another app, the phone locked). The player program reads window.RR_PAUSE.
+    const pause = on => {
+      window.RR_PAUSE = on; $('pause').hidden = !on;
+      if (on) { keys.clear(); stick = [0, 0]; knob.style.transform = ''; set(); $('pause').querySelector('button').focus(); }
+    };
+    $('hold').hidden = false;
+    $('hold').onclick = () => pause(true);
+    $('pause').querySelector('button').onclick = () => pause(false);
+    addEventListener('keydown', e => { if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && $('end').hidden) pause(!window.RR_PAUSE); });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && $('end').hidden) pause(true); });
+    addEventListener('gamepadconnected', () => { $('msg').textContent = 'Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler'; });
+    poll();
     document.body.classList.add('play');
   };
   const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
