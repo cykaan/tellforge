@@ -34,6 +34,14 @@ small{color:#8796ad}
 #unk{color:#9aa8bd;font-size:14px}
 #notes[hidden],#unk[hidden]{display:none}
 #cant{color:#ffb38a;font-size:14px}
+#mine[hidden]{display:none}
+#games{list-style:none;padding:0;display:grid;gap:8px}
+#games li{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#games b{flex:1 1 100%;font-size:16px}
+#games small{flex:1 1 100%}
+#games button{font:600 14px system-ui,sans-serif;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
+#games button.play{background:#ff6a1a;border-color:#ff6a1a}
+#openFile{font:600 14px system-ui,sans-serif;justify-self:start;cursor:pointer;color:#d6deea;border:1px dashed #5d6b82;border-radius:10px;padding:10px 14px}
 #langs{display:flex;gap:6px;justify-content:flex-end}
 #langs button{font:600 13px system-ui,sans-serif;min-height:32px;min-width:44px;border-radius:16px;border:1px solid #3c4a60;background:#152033;color:#d6deea}
 #langs button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a;color:#fff}
@@ -58,6 +66,11 @@ small{color:#8796ad}
 <button id="go" disabled></button>
 <button id="place" disabled></button>
 <div id="msg"></div>
+<section id="mine" hidden>
+  <h2 id="mineH"></h2>
+  <ul id="games"></ul>
+</section>
+<label id="openFile"><span></span><input type="file" accept=".json,application/json" hidden></label>
 <small id="help"></small>
 </main>
 <script type="module">
@@ -71,6 +84,7 @@ const T = {
     intro: 'Nasıl bir oyun istediğini yaz (Türkçe, İngilizce ya da Ukraynaca). Ne anladığımı aşağıda gösteririm; doğruysa oyunu açarsın.',
     lbl: 'Oyunun anlatımı', ph: 'Örnek: Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
     got: 'Anladığım oyun', ai: 'Yapay zekâ anlasın (serbest anlatım)', thinking: 'Yapay zekâ düşünüyor…',
+    mine: 'Kaydettiklerim', play: '▶ Oyna', edit: '✏️ Düzenle', file: '⬇ Dosya', del: 'Sil', openFile: '📂 Dosyadan oyun aç (.rustreal.json)', badFile: 'Bu dosya bir Rustreal oyunu değil.', opened: n => `Açıldı ve kaydedildi: ${n}`, sure: n => `${n} silinsin mi? Bir daha dokun.`,
     go: 'Onayla ve oyna', place: 'Haritada kendim yerleştireyim', unk: 'Anlamadığım kelimeler: ',
     first: 'Önce oyununu yaz.', aiSaid: 'Yapay zekâ şöyle anladı: ', cant: 'Motor şimdilik bunları yapamıyor: ',
     noAi: 'Yapay zekâya izin verilmedi; kurallı çevirici çalışmaya devam ediyor.', busy: 'Yapay zekâ şu an meşgul, biraz sonra tekrar dene.',
@@ -92,6 +106,7 @@ const T = {
     intro: 'Write what kind of game you want (in English, Turkish or Ukrainian). I show below what I understood; if it is right, open the game.',
     lbl: 'The game, told', ph: 'For example: a rainy night in town, collect 10 gems in 3 minutes, 15 cars, 3 lives',
     got: 'The game I understood', ai: 'Let the AI understand it (free description)', thinking: 'The AI is thinking…',
+    mine: 'My games', play: '▶ Play', edit: '✏️ Edit', file: '⬇ File', del: 'Delete', openFile: '📂 Open a game from a file (.rustreal.json)', badFile: 'This file is not a Rustreal game.', opened: n => `Opened and saved: ${n}`, sure: n => `Delete ${n}? Tap again.`,
     go: 'Looks right, play', place: 'Let me place things on the map', unk: 'Words I did not understand: ',
     first: 'Write your game first.', aiSaid: 'The AI understood it as: ', cant: 'The engine cannot do these yet: ',
     noAi: 'The AI was not allowed; the rule-based translator keeps working.', busy: 'The AI is busy right now, try again in a moment.',
@@ -113,6 +128,7 @@ const T = {
     intro: 'Напиши, яку гру ти хочеш (українською, англійською чи турецькою). Нижче я покажу, що зрозумів; якщо все правильно, відкривай гру.',
     lbl: 'Опис гри', ph: 'Наприклад: дощова ніч у місті, збери 10 каменів за 3 хвилини, 15 машин, 3 життя',
     got: 'Гра, яку я зрозумів', ai: 'Нехай зрозуміє ШІ (вільний опис)', thinking: 'ШІ думає…',
+    mine: 'Мої ігри', play: '▶ Грати', edit: '✏️ Редагувати', file: '⬇ Файл', del: 'Видалити', openFile: '📂 Відкрити гру з файлу (.rustreal.json)', badFile: 'Цей файл — не гра Rustreal.', opened: n => `Відкрито й збережено: ${n}`, sure: n => `Видалити ${n}? Торкнись ще раз.`,
     go: 'Все вірно, грати', place: 'Розставлю речі на мапі сам', unk: 'Слова, яких я не зрозумів: ',
     first: 'Спершу опиши гру.', aiSaid: 'ШІ зрозумів так: ', cant: 'Рушій поки що цього не вміє: ',
     noAi: 'ШІ не дозволено; перекладач за правилами працює далі.', busy: 'ШІ зараз зайнятий, спробуй трохи згодом.',
@@ -146,6 +162,8 @@ const words = () => {
   $('h1').innerHTML = t().h1; $('intro').textContent = t().intro; $('lbl').textContent = t().lbl;
   $('text').placeholder = t().ph; $('got').textContent = t().got; $('ai').textContent = t().ai;
   $('go').textContent = t().go; $('place').textContent = t().place; $('help').textContent = t().help;
+  $('mineH').textContent = t().mine; $('openFile').querySelector('span').textContent = t().openFile;
+  try { mine(); } catch (e) { /* not set up yet: it shows the list itself */ }
   $('ex').replaceChildren(...t().ex.map(e => {
     const b = document.createElement('button');
     b.textContent = e;
@@ -234,6 +252,53 @@ The description:
     }
   };
 }).catch(() => {});
+// Games kept from the editor in this browser: played, edited again, downloaded, deleted; and a game
+// opened from a file kept with them.
+const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
+const store = g => { try { localStorage.setItem('rr-games', JSON.stringify(g)); return true; } catch (e) { return false; } };
+const BASES = ['mahalle', 'tepe', 'harabe', 'alan'];
+const open = (g, edit) => {
+  location.href = g.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify({ ...g.plan, saved: g.id, edit }));
+};
+let deleting = null;
+function mine() {
+  const games = saved().filter(g => g && BASES.includes(g.base) && g.plan);
+  $('mine').hidden = !games.length;
+  $('games').replaceChildren(...games.map(g => {
+    const li = document.createElement('li');
+    const b = document.createElement('b'); b.textContent = g.name;
+    const when = document.createElement('small'); when.textContent = new Date(g.when || 0).toLocaleString(lang === 'uk' ? 'uk' : lang);
+    const btn = (text, on, cls) => { const x = document.createElement('button'); x.textContent = text; x.onclick = on; if (cls) x.className = cls; return x; };
+    li.append(b, when,
+      btn(t().play, () => open(g, false), 'play'),
+      btn(t().edit, () => open(g, true)),
+      btn(t().file, () => {
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([JSON.stringify({ rustreal: 1, name: g.name, base: g.base, plan: g.plan })], { type: 'application/json' }));
+        a.download = (g.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.rustreal.json';
+        document.body.append(a); a.click(); a.remove();
+      }),
+      btn(deleting === g.id ? t().sure(g.name) : t().del, () => {
+        if (deleting !== g.id) { deleting = g.id; return mine(); }
+        store(saved().filter(x => x.id !== g.id)); deleting = null; mine();
+      }));
+    return li;
+  }));
+}
+$('openFile').querySelector('input').onchange = async e => {
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const g = JSON.parse(await f.text());
+    if (!g || g.rustreal !== 1 || !BASES.includes(g.base) || typeof g.plan !== 'object') throw 0;
+    const game = { id: 'g' + Date.now().toString(36), name: String(g.name || f.name).slice(0, 80), base: g.base, when: Date.now(), plan: g.plan };
+    store([game, ...saved()]);
+    $('msg').textContent = t().opened(game.name);
+    mine();
+  } catch (x) { $('msg').textContent = t().badFile; }
+};
+mine();
 // The editor: the same game, its map seen from above, things and the start placed by tapping.
 $('place').onclick = () => {
   if (!plan) return;
