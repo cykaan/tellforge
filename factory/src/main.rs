@@ -40,6 +40,43 @@ struct Recipe {
     sound: Sound,
     #[serde(default)]
     weather: Weather,
+    /// What the player has to do (needs a [player]).
+    goal: Option<Goal>,
+}
+
+/// The game's rules: gems to collect, maybe against the clock, maybe with walkers who catch.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Goal {
+    /// How many gems are spread over the map; taking them all wins.
+    #[serde(default = "ten")]
+    collect: usize,
+    /// Seconds to do it in; none: no clock.
+    time: Option<f32>,
+    /// Lives; with them walkers who touch the character take one.
+    lives: Option<u32>,
+}
+
+fn ten() -> usize {
+    10
+}
+
+impl Goal {
+    fn check(&self, has_player: bool) -> Result<(), String> {
+        if !has_player {
+            return Err("goal: needs a [player] to play it".into());
+        }
+        if !(1..=200).contains(&self.collect) {
+            return Err("goal: collect must be between 1 and 200".into());
+        }
+        if self.time.is_some_and(|t| !(5.0..=3600.0).contains(&t)) {
+            return Err("goal: time must be between 5 and 3600 seconds".into());
+        }
+        if self.lives.is_some_and(|l| !(1..=99).contains(&l)) {
+            return Err("goal: lives must be between 1 and 99".into());
+        }
+        Ok(())
+    }
 }
 
 /// What falls from the sky: rain or snow around the camera (and a grey or pale sky with it).
@@ -359,6 +396,9 @@ fn load(path: &Path) -> Result<Recipe, String> {
     }
     r.weather.check()?;
     r.light.check()?;
+    if let Some(g) = &r.goal {
+        g.check(r.player.is_some())?;
+    }
     if let Some(p) = &r.physics {
         if p.boxes > 5_000 {
             return Err("physics: boxes must be 5000 or fewer".into());
@@ -435,6 +475,16 @@ fn summary(r: &Recipe) -> String {
     }
     if r.light.night() {
         s += "Light: night\n";
+    }
+    if let Some(g) = &r.goal {
+        s += &format!("Goal: collect {} gems", g.collect);
+        if let Some(t) = g.time {
+            s += &format!(" in {t:.0} s");
+        }
+        if let Some(l) = g.lives {
+            s += &format!(", {l} lives (walkers catch)");
+        }
+        s += "\n";
     }
     if let Some(w) = r.weather.falls() {
         s += &format!("Weather: {w} ({:.0}%)\n", r.weather.amount * 100.0);
@@ -913,6 +963,80 @@ fn ground_grid(map: &rr_format::MapMesh) -> Result<(rr_nav::NavGrid, Vec<u8>), S
     Ok((grid, sky))
 }
 
+/// How long a good run takes to take every gem, seconds: the nearest gem each time, along the
+/// streets (about 1.4 times the straight line), running at `run` metres per second.
+fn gem_run(start: [f32; 2], gems: &[[f32; 3]], run: f32) -> f32 {
+    let mut at = start;
+    let mut left: Vec<[f32; 2]> = gems.iter().map(|g| [g[0], g[2]]).collect();
+    let mut way = 0.0;
+    while !left.is_empty() {
+        let d = |q: &[f32; 2]| (q[0] - at[0]).hypot(q[1] - at[1]);
+        let k = (0..left.len())
+            .min_by(|&a, &b| d(&left[a]).total_cmp(&d(&left[b])))
+            .expect("not empty");
+        way += d(&left[k]);
+        at = left.swap_remove(k);
+    }
+    way * 1.4 / run.max(0.5)
+}
+
+/// Gems for a goal: over the whole map without a clock; with one, as near the start as needed
+/// for a good run to take about 70% of the time. Also returns that run's seconds.
+fn gems_for(g: &rr_nav::NavGrid, start: [f32; 2], goal: &Goal, run: f32) -> (Vec<[f32; 3]>, f32) {
+    let mut within = (g.w.max(g.h) as f32) * g.cell;
+    loop {
+        let gems = gem_places(g, start, goal.collect, within);
+        let secs = gem_run(start, &gems, run);
+        match goal.time {
+            Some(t) if secs > 0.7 * t && within > 40.0 && gems.len() == goal.collect => {
+                within *= 0.85;
+            }
+            _ => return (gems, secs),
+        }
+    }
+}
+
+/// Places for `n` gems on ground the player can reach (the ground file is one connected piece),
+/// no farther than `within` metres from where it starts: spread out, as far apart as they fit,
+/// none right next to the start.
+fn gem_places(g: &rr_nav::NavGrid, start: [f32; 2], n: usize, within: f32) -> Vec<[f32; 3]> {
+    let mut cells: Vec<usize> = (0..g.heights.len())
+        .filter(|&i| {
+            let p = g.centre(i);
+            g.walkable(i) && (p[0] - start[0]).hypot(p[1] - start[1]) <= within
+        })
+        .collect();
+    // The same shuffle every build, so a recipe always makes the same game.
+    let mut seed = 0x2545_f491u32;
+    for k in (1..cells.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        cells.swap(k, seed as usize % (k + 1));
+    }
+    let size = ((g.w.max(g.h) as f32) * g.cell).min(within * 2.0);
+    let mut apart = size / (n as f32).sqrt();
+    let away = 15.0f32;
+    loop {
+        let mut out: Vec<[f32; 3]> = Vec::new();
+        for &i in &cells {
+            let p = g.centre(i);
+            let d2 = |q: [f32; 2]| (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+            if d2(start) < away * away || out.iter().any(|q| d2([q[0], q[2]]) < apart * apart) {
+                continue;
+            }
+            out.push([p[0], g.heights[i], p[1]]);
+            if out.len() == n {
+                return out;
+            }
+        }
+        if apart < 2.0 {
+            return out;
+        }
+        apart *= 0.85;
+    }
+}
+
 /// Street lamps are this far apart (at least), metres.
 const LAMP_SPACING: f32 = 22.0;
 /// At most this many lamps on a map.
@@ -1124,6 +1248,38 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             numbers.join(","),
             names.join(",")
         );
+        if let Some(goal) = &r.goal {
+            let (gems, secs) = gems_for(ground, [x, z], goal, n[0].hypot(n[1]));
+            if gems.len() < goal.collect {
+                return Err(format!(
+                    "goal: room for only {} gems on this map's open ground",
+                    gems.len()
+                ));
+            }
+            let list: Vec<String> = gems
+                .iter()
+                .map(|g| format!("{:.2},{:.2},{:.2}", g[0], g[1], g[2]))
+                .collect();
+            let num = |v: Option<String>| v.unwrap_or_else(|| "null".into());
+            hero += &format!(
+                ",\"goal\":{{\"gems\":[{}],\"time\":{},\"lives\":{}}}",
+                list.join(","),
+                num(goal.time.map(|t| format!("{t}"))),
+                num(goal.lives.map(|l| format!("{l}")))
+            );
+            eprintln!(
+                "  goal: {} gems; a good run takes about {secs:.0} s",
+                gems.len()
+            );
+            if let Some(t) = goal.time
+                && secs > t
+            {
+                return Err(format!(
+                    "goal: {} gems take about {secs:.0} s even nearby; give more time or fewer gems",
+                    goal.collect
+                ));
+            }
+        }
     }
 
     // 4. The crowd.
@@ -1438,6 +1594,55 @@ mod tests {
             .filter(|&i| before.walkable(i) && !g.walkable(i))
             .count();
         assert_eq!(lost, lamps.len());
+    }
+
+    #[test]
+    fn gems_are_spread_over_reachable_ground() {
+        let glb = fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/test/map.glb"
+        ))
+        .unwrap();
+        let (g, _) = ground_grid(&map_from_glb(&glb).unwrap()).unwrap();
+        let start = start_places(&g, 1.0, 1)[0];
+        let gems = gem_places(&g, start, 12, 1e6);
+        assert_eq!(gems.len(), 12);
+        let mut nearest = f32::MAX;
+        for (k, a) in gems.iter().enumerate() {
+            let i = g.cell_of([a[0], a[2]]).unwrap();
+            assert!(g.walkable(i) && (g.heights[i] - a[1]).abs() < 1e-4);
+            assert!((a[0] - start[0]).hypot(a[2] - start[1]) >= 15.0);
+            for b in &gems[k + 1..] {
+                nearest = nearest.min((a[0] - b[0]).hypot(a[2] - b[2]));
+            }
+        }
+        assert!(nearest > 5.0, "gems only {nearest} m apart");
+        // The same every time.
+        assert_eq!(gems, gem_places(&g, start, 12, 1e6));
+        // With a clock: near enough for a good run to fit.
+        let goal = Goal {
+            collect: 12,
+            time: Some(120.0),
+            lives: None,
+        };
+        let (near, secs) = gems_for(&g, start, &goal, 5.0);
+        assert_eq!(near.len(), 12);
+        assert!(secs <= 84.0, "a good run takes {secs} s");
+        assert!(secs < gem_run(start, &gems, 5.0));
+    }
+
+    #[test]
+    fn goals_are_read_and_checked() {
+        let r: Recipe = toml::from_str(
+            "name='x'\n[map]\nosm='a'\n[player]\nmodel='p.kimilti'\n[goal]\ncollect=5\ntime=90\nlives=3",
+        )
+        .unwrap();
+        let g = r.goal.as_ref().unwrap();
+        assert!(g.check(true).is_ok());
+        assert!(summary(&r).contains("Goal: collect 5 gems in 90 s, 3 lives"));
+        assert!(g.check(false).unwrap_err().contains("[player]"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\ncollect=0").unwrap();
+        assert!(r.goal.unwrap().check(true).unwrap_err().contains("collect"));
     }
 
     #[test]

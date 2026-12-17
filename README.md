@@ -37,6 +37,11 @@ lamps = false                # street lamps are on maps with walkers unless turn
 [sound]                      # optional; made on the spot, no sound files
 ambient = "wind"             # "city" (the default), "wind" or "none"; on = false: no sound
 
+[goal]                       # optional, needs [player]: gems to collect
+collect = 12                 # taking them all wins
+time = 180                   # optional clock, seconds
+lives = 3                    # optional: walkers who touch the character take one
+
 [weather]                    # optional
 kind = "rain"                # "clear" (the default), "rain" or "snow"; also yağmur, kar
 amount = 0.7                 # 0 to 1
@@ -91,6 +96,8 @@ from the clips themselves, so its feet do not slide. Full example:
   uses it to find the ground walkers can use
 - `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
+- `players/common/src/rules.rs`: game rules (gems, clock, lives, winning and losing), apart
+  from the character itself
 - `players/common/src/lamps.rs`: street lamps and the light of the nearest ones at night
 - `players/common/src/pieces.rs`: the map in squares, so only the squares in view are drawn
 - `players/audio`: sound made on the spot in the browser (footsteps, bumps, the sound of the
@@ -115,6 +122,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 11: leaving out what is not seen](docs/measurements/2026-12-17-unseen.md)
 - [Measurement 12: rain, snow and dust](docs/measurements/2026-12-17-weather.md)
 - [Measurement 13: night and street lamps](docs/measurements/2026-12-17-night.md)
+- [Measurement 14: game rules](docs/measurements/2026-12-17-rules.md)
 
 ## License
 

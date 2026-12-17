@@ -1,0 +1,25 @@
+# Collect the gems before time runs out, and keep clear of the crowd: three touches and you are out.
+# Keys: W A S D or arrows, Shift to run; on a phone the stick. The arrow at the top points to the
+# nearest gem.
+name = "Taş avı"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "autumn"
+
+[player]
+model = "../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 60
+spacing = 12
+
+[goal]
+collect = 12
+time = 180
+lives = 3

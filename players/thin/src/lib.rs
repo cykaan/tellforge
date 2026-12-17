@@ -72,6 +72,8 @@ struct Config {
     /// Night (street lamps lit), and where the lamps stand: x, ground height, z for each.
     night: bool,
     lamps: Vec<f32>,
+    /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
+    goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
 }
 
 /// Night: the page's address over the recipe's.
@@ -133,6 +135,20 @@ fn game_config() -> Config {
                 let kind = rr_play::effects::Weather::named(&v.get(0).as_string()?)?;
                 Some((kind, v.get(1).as_f64().unwrap_or(1.0) as f32))
             })),
+            goal: get(&c, "goal").map(|g| {
+                let num = |k: &str| get(&g, k).and_then(|v| v.as_f64());
+                let gems = get(&g, "gems").map_or(Vec::new(), |v| {
+                    js_sys::Array::from(&v)
+                        .iter()
+                        .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+                        .collect()
+                });
+                (
+                    gems,
+                    num("time").map(|t| t as f32),
+                    num("lives").map(|l| l as u32),
+                )
+            }),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
@@ -187,6 +203,7 @@ fn game_config() -> Config {
         weather: weather_asked(None),
         night: night_asked(false),
         lamps: Vec::new(),
+        goal: None,
     }
 }
 
@@ -267,7 +284,7 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
         if (g.lamp_colour.w > 0.5) {
             c = i.color * 0.5;
         } else {
-            c = i.color * 0.4 * (around + d * lit * g.sun_colour.xyz);
+            c = i.color * (0.35 * (around + d * lit * g.sun_colour.xyz) + 0.12);
         }
     }
     let dist = length(i.world - g.eye.xyz) * g.eye.w;
@@ -368,6 +385,9 @@ struct App {
     /// Night, and the street lamps with their mesh (corners, where each one stands).
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Effect, u32)>,
+    /// The game's rules and the gems' mesh, and what happened in the last step.
+    game: Option<(rr_play::rules::Game, Effect)>,
+    events: rr_play::rules::Events,
 }
 
 fn now() -> f64 {
@@ -854,6 +874,14 @@ impl App {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
         };
+        let game = match (&cfg.goal, &hero) {
+            (Some((gems, time, lives)), Some(_)) => {
+                let game = rr_play::rules::Game::from_flat(gems, *time, *lives);
+                let total = game.total();
+                Some((game, effect(rr_play::rules::GEM, total)))
+            }
+            _ => None,
+        };
         Ok(App {
             surface,
             device,
@@ -901,6 +929,8 @@ impl App {
             rain,
             night: cfg.night,
             lamps,
+            game,
+            events: Default::default(),
         })
     }
 
@@ -921,10 +951,21 @@ impl App {
             pass.set_vertex_buffer(1, buf.slice(..));
             pass.draw(0..part.count, 0..n);
         }
-        for (part, buf) in self.hero.iter().flat_map(|h| &h.2) {
+        // The character blinks while it cannot be caught again.
+        let blink = !shadow
+            && self.game.as_ref().is_some_and(|g| g.0.safe())
+            && (now() / 100.0) as i64 % 2 == 0;
+        for (part, buf) in self.hero.iter().filter(|_| !blink).flat_map(|h| &h.2) {
             pass.set_vertex_buffer(0, part.vbuf.slice(..));
             pass.set_vertex_buffer(1, buf.slice(..));
             pass.draw(0..part.count, 0..1);
+        }
+        if let Some((game, mesh)) = &self.game
+            && game.left() > 0
+        {
+            pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
+            pass.set_vertex_buffer(1, mesh.inst.slice(..));
+            pass.draw(0..36, 0..game.left() as u32);
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {
@@ -949,6 +990,36 @@ impl App {
                     pass.draw(0..36, 0..n as u32);
                 }
             }
+        }
+    }
+
+    /// The game's rules: gems taken, the clock, lives; their sounds; what the page shows.
+    fn play_rules(&mut self, dt: f32) {
+        let (Some((game, mesh)), Some((hero, ..))) = (&mut self.game, &self.hero) else {
+            return;
+        };
+        game.play(dt, hero, &self.others, &mut self.events);
+        if let Some(a) = &mut self.audio {
+            for _ in &self.events.taken {
+                a.chime();
+            }
+            if self.events.caught {
+                a.hurt();
+            }
+            if self.events.ended {
+                a.end(game.state == rr_play::rules::State::Won);
+            }
+        }
+        let mut mats = Vec::new();
+        game.instances(&mut mats);
+        if !mats.is_empty() {
+            self.queue
+                .write_buffer(&mesh.inst, 0, bytemuck::cast_slice(&mats));
+        }
+        if let Some(w) = web_sys::window() {
+            let r = game.report(hero);
+            let _ =
+                js_sys::Reflect::set(&w, &"RR_GAME".into(), &js_sys::Float64Array::from(&r[..]));
         }
     }
 
@@ -1036,6 +1107,7 @@ impl App {
             self.walkers.places(&mut self.others);
             hero.update(dt, &rr_play::Input::read(), ground, &self.others);
         }
+        self.play_rules(dt);
         if let Some((hero, _, parts)) = &self.hero {
             for (part, buf) in parts {
                 let m = hero.node(part.node).to_cols_array();

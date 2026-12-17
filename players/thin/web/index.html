@@ -30,6 +30,16 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
 #snd{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #snd[hidden]{display:none}
+/* The game's rules: what is left to do, and how it ended. */
+#goal{position:fixed;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:14px;align-items:center;padding:6px 14px;border-radius:12px;background:rgba(10,16,28,.6);color:#fff;font:600 17px system-ui,sans-serif;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
+#goal[hidden],#end[hidden]{display:none}
+@media (max-width:700px){#goal{top:calc(max(10px,env(safe-area-inset-top)) + 58px);font-size:15px;gap:10px}}
+#goal .low{color:#ff8a7a}
+#goal i{display:inline-block;font-style:normal;transition:transform .15s linear}
+#end{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:rgba(10,16,28,.55);color:#fff}
+#end b{font-size:34px}
+#end span{color:#d6deea}
+#end button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
 @media (pointer:fine){.play #pad{display:none}}
 @media (pointer:coarse){#acts kbd{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -42,6 +52,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   <div id="msg">Yükleniyor…</div>
 </div>
 <div id="pad" aria-hidden="true"><i></i></div>
+<div id="goal" hidden role="status"></div>
+<div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
 <script type="module">
@@ -55,6 +67,34 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   const hint = matchMedia('(pointer:fine)').matches
     ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
     : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
+  // The game's rules: the player program reports in window.RR_GAME = [taken, total, seconds left
+  // (-1: no clock), lives (-1: none), state (0 playing, 1 won, 2 out of time, 3 caught), metres to
+  // the nearest gem, its way from where the camera looks (radians, right +), safe (1/0)].
+  const rules = () => {
+    const box = $('goal'), end = $('end'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+    let over = false;
+    end.querySelector('button').onclick = () => location.reload();
+    const tick = () => {
+      const r = window.RR_GAME;
+      if (r) {
+        const [taken, total, left, lives, state, far, way] = r;
+        const parts = [`💎 ${taken}/${total}`];
+        if (left >= 0) parts.push(`<span class="${left < 15 ? 'low' : ''}">⏱ ${clock(left)}</span>`);
+        if (lives >= 0) parts.push(`❤️ ${lives}`);
+        if (far >= 0) parts.push(`<span><i style="transform:rotate(${way}rad)">⬆</i> ${Math.round(far)} m</span>`);
+        box.innerHTML = parts.join(''); box.hidden = false;
+        if (state > 0 && !over) {
+          over = true;
+          window.RR_INPUT = [0, 0, 0, 0, 0];   // the character stands still from now on
+          end.querySelector('b').textContent = ['', 'Kazandın!', 'Süre bitti', 'Yakalandın'][state];
+          end.querySelector('span').textContent = `${taken} / ${total} taş` + (state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '');
+          end.hidden = false; end.querySelector('button').focus();
+        }
+      }
+      requestAnimationFrame(tick);
+    };
+    tick();
+  };
   // Collects keys, stick and drags into window.RR_INPUT = [right, ahead, run, action, turn]; the
   // player program reads it every frame and takes the action and the turn out.
   const controls = names => {
@@ -145,6 +185,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     window.RR_CONFIG = c;
     if (g.config.name) document.title = g.config.name;
     if (c.player) controls(c.actions || []);
+    if (c.player && c.goal) rules();
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {
       const b = document.createElement('button');
       b.textContent = k + ' robot'; b.setAttribute('aria-pressed', k === c.walkers);
