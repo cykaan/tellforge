@@ -51,6 +51,10 @@ struct Recipe {
     /// "When this happens, do that" rules (see `rr_play::script`).
     #[serde(default)]
     rule: Vec<Rule>,
+    /// Models for things by name (a Sculta-TR `.sculta`, a kımıltı `.kimilti` or a `.glb`): a
+    /// thing of that name, placed by the recipe or told on the "anlat" page, is drawn as it.
+    #[serde(default)]
+    looks: std::collections::BTreeMap<String, PathBuf>,
 }
 
 /// A thing of the game's own, placed by the factory.
@@ -70,6 +74,8 @@ struct Thing {
     /// Hidden at first (a rule can show it).
     #[serde(default)]
     hidden: bool,
+    /// What it looks like: a Sculta-TR, kımıltı or `.glb` model (else a gem or a glowing post).
+    model: Option<PathBuf>,
 }
 
 fn item() -> String {
@@ -460,9 +466,12 @@ fn is_kimilti(dir: &Path, who: &str, model: &Path) -> Result<(), String> {
     if !file.is_file() {
         return Err(format!("{who}: model {} not found", file.display()));
     }
-    if model.extension().and_then(|e| e.to_str()) != Some("kimilti") {
+    if !matches!(
+        model.extension().and_then(|e| e.to_str()),
+        Some("kimilti" | "glb")
+    ) {
         return Err(format!(
-            "{who}: model must be a .kimilti file (shape and motion together)"
+            "{who}: model must be a .kimilti file (shape and motion together) or a .glb with its moves"
         ));
     }
     Ok(())
@@ -564,6 +573,24 @@ fn load(path: &Path) -> Result<Recipe, String> {
             }
         }
         script_text(&r.thing, &r.rule, &vec![[0.0; 3]; r.thing.len()])?;
+    }
+    for (name, file) in r.looks.iter().map(|(n, f)| (n.as_str(), f)).chain(
+        r.thing
+            .iter()
+            .filter_map(|t| t.model.as_ref().map(|m| (t.name.as_str(), m))),
+    ) {
+        if !dir.join(file).is_file() {
+            return Err(format!(
+                "looks: {name}: {} not found",
+                dir.join(file).display()
+            ));
+        }
+        let ext = file.extension().and_then(|e| e.to_str()).unwrap_or("");
+        if !["sculta", "kimilti", "glb"].contains(&ext) {
+            return Err(format!(
+                "looks: {name}: a model is a .sculta, .kimilti or .glb file"
+            ));
+        }
     }
     for c in &r.crowd {
         if c.chasers > c.count {
@@ -1301,6 +1328,11 @@ fn gzip(data: &[u8]) -> Vec<u8> {
     e.finish().expect("writing to memory")
 }
 
+/// A name made at run time, kept for the rest of the build (the file list holds static names).
+fn leak(s: String) -> &'static str {
+    Box::leak(s.into_boxed_str())
+}
+
 fn json_str(s: &str) -> String {
     let mut o = String::from("\"");
     for ch in s.chars() {
@@ -1437,6 +1469,12 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         Some(ground)
     };
     let model = |who: &str, file: &Path| -> Result<rr_format::Model, String> {
+        // A .glb made elsewhere (with its own moves) is taken as it is.
+        if file.extension().is_some_and(|e| e == "glb") {
+            return model_from_glb(
+                &fs::read(dir.join(file)).map_err(|e| format!("{who}: {}: {e}", file.display()))?,
+            );
+        }
         let glb = work.join("model.glb");
         let mut c = Command::new(&o.kimilti);
         c.arg("build").arg(dir.join(file)).arg("-o").arg(&glb);
@@ -1603,6 +1641,45 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 cr.count
             );
         }
+    }
+
+    // 4b. Models for things, by name: each baked whole as it stands, drawn where the thing is.
+    let mut looks: Vec<(String, PathBuf)> = r
+        .looks
+        .iter()
+        .map(|(n, f)| (n.clone(), f.clone()))
+        .collect();
+    for t in &r.thing {
+        if let Some(m) = &t.model {
+            looks.retain(|l| l.0 != t.name);
+            looks.push((t.name.clone(), m.clone()));
+        }
+    }
+    let mut look_names = Vec::new();
+    for (k, (name, file)) in looks.iter().enumerate() {
+        let m = match file.extension().and_then(|e| e.to_str()) {
+            Some("kimilti") => model(&format!("look {name}"), file)?,
+            Some("sculta") => {
+                let glb = work.join("look.glb");
+                let mut c = Command::new(o.sculta.as_deref().unwrap_or("sculta"));
+                c.args(["eval", "--scene", "--out"])
+                    .arg(&glb)
+                    .arg(dir.join(file));
+                run(&format!("look {name} (Sculta-TR)"), c)?;
+                model_from_glb(&fs::read(&glb).map_err(|e| format!("{}: {e}", glb.display()))?)?
+            }
+            _ => model_from_glb(
+                &fs::read(dir.join(file)).map_err(|e| format!("{}: {e}", file.display()))?,
+            )?,
+        };
+        let v = rr_play::baked(&m);
+        let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
+        // Names may have Turkish letters; files go by number.
+        files.push((leak(format!("look-{k}.bin.gz")), gzip(&bytes)));
+        look_names.push(json_str(name));
+    }
+    if !look_names.is_empty() {
+        hero += &format!(",\"looks\":[{}]", look_names.join(","));
     }
 
     // 5. The player program, and game.js with the settings and the models.
@@ -2000,6 +2077,24 @@ mod tests {
         assert!(bad("aldı altın", "kazan").contains("altın"));
         assert!(bad("aldı anahtar", "uç").contains("unknown"));
         assert!(bad("aldı anahtar", "söyle a; b").contains("no ;"));
+        // Models for things: a Sculta-TR, kımıltı or .glb file that is there.
+        let dir = std::env::temp_dir().join("rr-looks-test");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("a"), "").unwrap();
+        fs::write(dir.join("k.png"), "").unwrap();
+        let f = dir.join("recipe.toml");
+        for (look, says) in [
+            ("'yok.sculta'", "not found"),
+            ("'k.png'", ".sculta, .kimilti or .glb"),
+        ] {
+            fs::write(
+                &f,
+                format!("name='x'\n[map]\nosm='a'\n[looks]\n\"kapı\" = {look}"),
+            )
+            .unwrap();
+            let e = load(&f).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
     }
 
     #[test]

@@ -1,0 +1,2 @@
+zarf = box(0.5, 0.03, 0.34) | move(0, 0, 0.5) | mat("kagit", color=(0.92, 0.88, 0.76))
+muhur = cyl(0.06, 0.04, segs=12, axis=y) | move(0, -0.02, 0.5) | mat("mum", color=(0.75, 0.08, 0.06))

@@ -1,0 +1,6 @@
+duvar = box(4.0, 4.0, 3.0) | move(0, 0, 1.5) | mat("tas", color=(0.58, 0.55, 0.5))
+burc1 = cyl(0.8, 4.2, segs=10) | move(-2, -2, 2.1) | mat("tas", color=(0.55, 0.52, 0.48))
+burc2 = cyl(0.8, 4.2, segs=10) | move(2, -2, 2.1) | mat("tas", color=(0.55, 0.52, 0.48))
+burc3 = cyl(0.8, 4.2, segs=10) | move(-2, 2, 2.1) | mat("tas", color=(0.55, 0.52, 0.48))
+burc4 = cyl(0.8, 4.2, segs=10) | move(2, 2, 2.1) | mat("tas", color=(0.55, 0.52, 0.48))
+kapi = box(1.0, 0.1, 1.8) | move(0, -2.02, 0.9) | mat("tahta", color=(0.35, 0.2, 0.08))

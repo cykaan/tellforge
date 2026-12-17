@@ -1,0 +1,7 @@
+yol = box(6.0, 2.0, 0.25) | move(0, 0, 0.8) | mat("tahta", color=(0.45, 0.28, 0.12))
+ayak1 = box(0.3, 1.8, 0.8) | move(-2.6, 0, 0.4) | mat("tas", color=(0.55, 0.52, 0.48))
+ayak2 = box(0.3, 1.8, 0.8) | move(2.6, 0, 0.4) | mat("tas", color=(0.55, 0.52, 0.48))
+korkuluk1 = box(6.0, 0.08, 0.08) | move(0, 0.95, 1.6) | mat("tahta", color=(0.4, 0.25, 0.1))
+korkuluk2 = box(6.0, 0.08, 0.08) | move(0, -0.95, 1.6) | mat("tahta", color=(0.4, 0.25, 0.1))
+dikme1 = [box(0.08, 0.08, 0.7) | move(-2.8 + i * 1.4, 0.95, 1.25) for i in range(5)] | mat("tahta", color=(0.4, 0.25, 0.1))
+dikme2 = [box(0.08, 0.08, 0.7) | move(-2.8 + i * 1.4, -0.95, 1.25) for i in range(5)] | mat("tahta", color=(0.4, 0.25, 0.1))

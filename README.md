@@ -53,6 +53,7 @@ name = "anahtar"
 kind = "eşya"                # eşya/item: taken when near; bölge/zone: a place reached
 at = "uzak"                  # yakın/near 30 m, orta/middle 80 m, uzak/far 200 m, or metres
 # hidden = true              # shown by a rule
+# model = "anahtar.sculta"   # drawn as a Sculta-TR, kımıltı or .glb model
 
 [[rule]]                     # when this happens, do that (once); see players/common/src/script.rs
 when = "aldı anahtar"        # aldı X, ulaştı X, hepsi, yakalandı, süre N, devirdi N
@@ -173,6 +174,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 29: rules of the game's own](docs/measurements/2026-12-17-rule-blocks.md)
 - [Measurement 30: rules told in plain Turkish](docs/measurements/2026-12-17-told-rules.md)
 - [Measurement 31: an editor, placing by tapping](docs/measurements/2026-12-17-editor.md)
+- [Measurement 32: things drawn as models](docs/measurements/2026-12-17-looks.md)
 
 ## Data in the example games
 

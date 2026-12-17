@@ -27,6 +27,8 @@ use glam::{Mat4, Quat, Vec3};
 
 /// How near the character must come to take a thing or reach a place (metres, along the ground).
 pub const NEAR: f32 = 1.6;
+/// Things to take drawn as their own models are drawn this much larger than made.
+pub const ITEM_SIZE: f32 = 1.6;
 /// A place's colour (a tall glowing post): teal, above 1 so it glows at night.
 pub const ZONE: [f32; 3] = [0.15, 1.6, 1.4];
 
@@ -47,6 +49,11 @@ pub struct Thing {
     pub far: Option<f32>,
     pub shown: bool,
     pub taken: bool,
+    /// Drawn as a model of its own (the player has one by its name), not as a gem or a post.
+    pub looked: bool,
+    /// How near (metres, along the ground) the character must come to take or reach it: from its
+    /// edge for a model, so a tower is reached at its door, not in its middle.
+    pub near: f32,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,6 +200,8 @@ impl Script {
                         far,
                         shown: show == "shown",
                         taken: false,
+                        looked: false,
+                        near: NEAR,
                     });
                 }
                 "rule" => {
@@ -270,7 +279,7 @@ impl Script {
                 continue;
             }
             let flat = Vec3::new(t.at.x - me.x, 0.0, t.at.z - me.z).length();
-            if flat < NEAR && (t.at.y - me.y).abs() < 2.5 {
+            if flat < t.near && (t.at.y - me.y).abs() < 2.5 {
                 match t.kind {
                     Kind::Item => {
                         t.taken = true;
@@ -328,7 +337,7 @@ impl Script {
     /// tall glowing post.
     pub fn instances(&self, kind: Kind, out: &mut Vec<f32>) {
         for (i, t) in self.things.iter().enumerate() {
-            if t.kind != kind || !t.shown || t.taken {
+            if t.kind != kind || !t.shown || t.taken || t.looked {
                 continue;
             }
             let m = match kind {
@@ -349,6 +358,40 @@ impl Script {
             };
             out.extend(m.to_cols_array());
         }
+    }
+
+    /// Thing `name` is drawn as a model reaching `radius` metres out from its middle (along the
+    /// ground, as made): it is taken or reached from its edge.
+    pub fn look(&mut self, name: &str, radius: f32) {
+        for t in self.things.iter_mut().filter(|t| t.name == name) {
+            t.looked = true;
+            let r = match t.kind {
+                Kind::Item => radius * ITEM_SIZE,
+                Kind::Zone => radius,
+            };
+            t.near = NEAR.max(r + 1.0);
+        }
+    }
+
+    /// Where thing `i` drawn as its own model goes, if it is shown and not taken: a thing to take
+    /// turns slowly and bobs over the ground; a place stands still.
+    pub fn model_at(&self, i: usize) -> Option<Mat4> {
+        let t = self.things.get(i)?;
+        if !t.shown || t.taken {
+            return None;
+        }
+        Some(match t.kind {
+            Kind::Item => {
+                let c = self.clock + i as f32 * 0.7;
+                // A little larger than life, to be seen from afar.
+                Mat4::from_scale_rotation_translation(
+                    Vec3::splat(ITEM_SIZE),
+                    Quat::from_rotation_y(c * 1.2),
+                    t.at + Vec3::Y * (0.3 + 0.12 * (c * 2.0).sin()),
+                )
+            }
+            Kind::Zone => Mat4::from_translation(t.at),
+        })
     }
 
     /// The nearest thing shown and not taken: how far and which way from where the camera looks
@@ -531,6 +574,24 @@ mod tests {
         assert!(out.is_empty());
         s.step(0.1, Vec3::new(-5.0, 0.0, 0.0), &hit(1), &mut out);
         assert_eq!(out, [Do::Win, Do::Say("Üç!".into())]);
+    }
+
+    #[test]
+    fn things_with_models_are_not_drawn_as_gems_or_posts() {
+        let mut s = Script::parse(KEY_AND_DOOR).unwrap();
+        s.look("anahtar", 0.2);
+        // A tower 1.2 m across its middle is reached from 2.2 m.
+        s.look("kapı", 1.2);
+        assert!((s.things[1].near - 2.2).abs() < 1e-5);
+        let mut out = Vec::new();
+        s.instances(Kind::Item, &mut out);
+        assert!(out.is_empty());
+        assert!(s.model_at(0).is_some());
+        assert!(s.model_at(1).is_none(), "the door is hidden at first");
+        let mut todo = Vec::new();
+        s.step(0.1, Vec3::new(10.0, 0.0, 0.0), &Seen::default(), &mut todo);
+        assert!(s.model_at(0).is_none(), "taken");
+        assert!(s.model_at(1).is_some(), "shown");
     }
 
     #[test]

@@ -558,6 +558,18 @@ fn story(w: &[Word], used: &mut [bool]) -> (Vec<Told>, Vec<ToldRule>) {
             used[i] = true;
             add(&mut things, n, z);
         }
+        // "sandığı bul", "kuleye git": the verb goes with the thing, not a goal of gems.
+        if !named.is_empty() {
+            for &i in &idx {
+                if is(
+                    &w[i],
+                    &["bul", "topla", "kap", "git", "gid", "var", "ulaş", "gir"],
+                ) || eq(&w[i], &["al", "alayım", "alsın"])
+                {
+                    used[i] = true;
+                }
+            }
+        }
         // The "when" of this part: a thing, then a verb ending in "-ınca"...
         let when = idx
             .iter()
@@ -1659,6 +1671,11 @@ mod tests {
         // A thing and a place, nothing else said: the thing opens the place, the place wins.
         let p = describe("sandığı bul, sonra kuleye git, 3 dakika");
         assert_eq!(p.things.len(), 2);
+        assert_eq!(
+            p.goal.map(|g| g.collect),
+            Some(0),
+            "no gems: the story is the game"
+        );
         assert_eq!(p.rules.len(), 2);
         assert_eq!(p.rules[0].then[0], "göster kule");
         assert_eq!(p.rules[1].then, ["kazan"]);
