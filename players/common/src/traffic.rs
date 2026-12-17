@@ -15,6 +15,19 @@ const LOOK: f32 = 9.0;
 const HALF: f32 = 1.3;
 /// How far right of the road's middle a car keeps, metres.
 const KEEP_RIGHT: f32 = 1.4;
+/// Driving by the player's character: top speed (about 50 km/h, 80 with run), backwards, how
+/// quickly it speeds up, brakes and rolls to a stop, metres per second (each second).
+pub const DRIVE_TOP: f32 = 14.0;
+pub const DRIVE_FAST: f32 = 22.0;
+const REVERSE: f32 = 4.0;
+const DRIVE_GAS: f32 = 6.0;
+const DRIVE_BRAKE: f32 = 14.0;
+const COAST: f32 = 3.0;
+/// Front to back wheels, metres, and how far the front wheels turn (about tan 35°).
+const WHEELBASE: f32 = 2.6;
+const STEER: f32 = 0.7;
+/// How near the character must stand to a car's side to get in, metres.
+pub const REACH: f32 = 1.8;
 /// A car is this long and wide, metres (its body; see `car_mesh`).
 pub const LENGTH: f32 = 4.2;
 pub const WIDTH: f32 = 1.8;
@@ -33,6 +46,9 @@ pub struct Car {
     /// Seconds it has stood waiting for another car (two at a crossing could wait for each other
     /// for ever: after a while one goes on, minding people still).
     waited: f32,
+    /// Taken by the player's character: it drives it, or left it parked. It no longer goes its
+    /// own way.
+    pub kept: bool,
 }
 
 /// The cars and the roads they drive on.
@@ -107,6 +123,7 @@ impl Traffic {
                 next: 0,
                 paint: k % PAINTS,
                 waited: 0.0,
+                kept: false,
             });
         }
         t
@@ -169,12 +186,15 @@ impl Traffic {
     pub fn step(&mut self, dt: f32, people: &[[f32; 2]]) {
         let dt = dt.clamp(0.0, 0.1);
         for i in 0..self.cars.len() {
-            if self.cars[i].next >= self.cars[i].way.len() {
+            if !self.cars[i].kept && self.cars[i].next >= self.cars[i].way.len() {
                 self.plan(i);
             }
         }
         let others: Vec<([f32; 2], f32)> = self.cars.iter().map(|c| (c.pos, c.yaw)).collect();
         for (i, c) in self.cars.iter_mut().enumerate() {
+            if c.kept {
+                continue;
+            }
             while c.next < c.way.len() && dist(c.pos, c.way[c.next]) < 3.0 {
                 c.next += 1;
             }
@@ -325,6 +345,139 @@ impl Traffic {
                 *p = [c.pos[0] + a * s + b * co, c.pos[1] + a * co - b * s];
             }
         }
+    }
+
+    /// The car nearest `p` (x, z) whose side is within `reach` metres, to get into.
+    pub fn nearest(&self, p: [f32; 2], reach: f32) -> Option<usize> {
+        self.cars
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i, dist(c.pos, p)))
+            .filter(|&(_, d)| d < reach + LENGTH / 2.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(i, _)| i)
+    }
+
+    /// The player's character gets into car `i`: from now on only `drive` moves it.
+    pub fn take(&mut self, i: usize) {
+        if let Some(c) = self.cars.get_mut(i) {
+            c.kept = true;
+            c.speed = c.speed.min(2.0);
+        }
+    }
+
+    /// Drives car `i` `dt` seconds on: `gas` forward (below 0, brake then back), `steer` to the
+    /// right (-1 to 1), `fast` for top speed. It stays on `ground` (where people can walk: roads,
+    /// squares, open land) and stops against anything else, and against the other cars. Returns
+    /// how fast it was going when it ran into something, or 0.
+    pub fn drive(
+        &mut self,
+        i: usize,
+        dt: f32,
+        gas: f32,
+        steer: f32,
+        fast: bool,
+        ground: &NavGrid,
+    ) -> f32 {
+        let dt = dt.clamp(0.0, 0.1);
+        let others: Vec<[f32; 2]> = self
+            .cars
+            .iter()
+            .enumerate()
+            .filter(|&(k, _)| k != i)
+            .map(|(_, c)| c.pos)
+            .collect();
+        let Some(c) = self.cars.get_mut(i) else {
+            return 0.0;
+        };
+        let top = if fast { DRIVE_FAST } else { DRIVE_TOP };
+        let toward = |v: f32, to: f32, by: f32| v + (to - v).clamp(-by, by);
+        c.speed = if gas > 0.1 {
+            if c.speed < -0.2 {
+                toward(c.speed, 0.0, DRIVE_BRAKE * dt)
+            } else {
+                toward(c.speed, top * gas.min(1.0), DRIVE_GAS * dt)
+            }
+        } else if gas < -0.1 {
+            if c.speed > 0.2 {
+                toward(c.speed, 0.0, DRIVE_BRAKE * dt)
+            } else {
+                toward(c.speed, -REVERSE * (-gas).min(1.0), DRIVE_GAS * dt)
+            }
+        } else {
+            toward(c.speed, 0.0, COAST * dt)
+        };
+        // Like a car: it turns only while it moves, tighter when slow, the other way backwards.
+        let rate = (c.speed / WHEELBASE * STEER).clamp(-2.2, 2.2);
+        c.yaw -= steer.clamp(-1.0, 1.0) * rate * dt;
+        let step = c.speed * dt;
+        let next = [c.pos[0] + c.yaw.sin() * step, c.pos[1] + c.yaw.cos() * step];
+        // Its front (or back, going backwards) corners must be on the ground, and clear of cars.
+        let ahead = if c.speed >= 0.0 { 1.0 } else { -1.0 } * LENGTH / 2.0;
+        let (s, co) = c.yaw.sin_cos();
+        let corner = |side: f32| {
+            [
+                next[0] + s * ahead + co * side,
+                next[1] + co * ahead - s * side,
+            ]
+        };
+        let open = [-WIDTH / 2.0, 0.0, WIDTH / 2.0]
+            .iter()
+            .all(|&side| ground.height_at(corner(side)).is_some())
+            && others.iter().all(|o| dist(*o, next) > LENGTH * 0.9);
+        if open {
+            c.pos = next;
+            if let Some(y) = ground.height_at(next) {
+                c.y = y;
+            }
+            0.0
+        } else {
+            let was = c.speed.abs();
+            c.speed = 0.0;
+            was
+        }
+    }
+
+    /// Where the character gets out of car `i`: beside it (the left, else the right, else behind),
+    /// on `ground`. The car stays where it is.
+    pub fn get_out(&mut self, i: usize, ground: &NavGrid) -> Option<[f32; 2]> {
+        let c = self.cars.get_mut(i)?;
+        c.speed = 0.0;
+        let (s, co) = c.yaw.sin_cos();
+        let side = WIDTH / 2.0 + 0.8;
+        let back = LENGTH / 2.0 + 0.8;
+        [
+            [c.pos[0] + co * side, c.pos[1] - s * side],
+            [c.pos[0] - co * side, c.pos[1] + s * side],
+            [c.pos[0] - s * back, c.pos[1] - co * back],
+            [c.pos[0] + s * back, c.pos[1] + co * back],
+        ]
+        .into_iter()
+        .find(|p| ground.height_at(*p).is_some())
+    }
+
+    /// Whether car `i`, as it goes now, runs into someone at `p` (x, z): its front (or back,
+    /// reversing) over them above 2 m/s. Returns the way they are pushed (x, z, length 1).
+    pub fn runs_over(&self, i: usize, p: [f32; 2]) -> Option<[f32; 2]> {
+        let c = self.cars.get(i)?;
+        let way = if c.speed >= 0.0 { 1.0 } else { -1.0 };
+        let ahead = [c.yaw.sin() * way, c.yaw.cos() * way];
+        let (dx, dz) = (p[0] - c.pos[0], p[1] - c.pos[1]);
+        let along = dx * ahead[0] + dz * ahead[1];
+        let side = (dx * ahead[1] - dz * ahead[0]).abs();
+        (c.speed.abs() > 2.0
+            && along > 0.0
+            && along < LENGTH / 2.0 + 0.6
+            && side < WIDTH / 2.0 + 0.3)
+            .then_some(ahead)
+    }
+
+    /// Where the camera is and what it looks at while driving car `i`: behind and above it.
+    pub fn camera(&self, i: usize) -> Option<(Vec3, Vec3)> {
+        let c = self.cars.get(i)?;
+        let at = Vec3::new(c.pos[0], c.y + 1.2, c.pos[1]);
+        let behind = Vec3::new(c.yaw.sin(), 0.0, c.yaw.cos()) * -8.0;
+        Some((at + behind + Vec3::Y * 2.6, at))
     }
 
     /// Where the cars are and how they move (x, z each), for people to keep clear of.
@@ -509,6 +662,67 @@ mod tests {
         assert!(closest > 1.5, "cars {closest} m apart");
         assert!(fastest > CRUISE * 0.9 && fastest <= CRUISE + 1e-3);
         assert!(went > 4.0 * 60.0 * 2.0, "they drove {went} m in a minute");
+    }
+
+    #[test]
+    fn the_character_drives_a_car_it_gets_into() {
+        let (g, bits) = town();
+        let mut t = Traffic::new(&g, &bits, 1, 3);
+        t.cars[0].pos = [45.0, 30.0];
+        t.cars[0].yaw = 0.0;
+        assert_eq!(t.nearest([47.0, 30.0], REACH), Some(0));
+        assert_eq!(t.nearest([55.0, 30.0], REACH), None);
+        t.take(0);
+        // Its own way no longer moves it.
+        t.step(1.0, &[]);
+        assert_eq!(t.cars[0].pos, [45.0, 30.0]);
+        // Gas: ahead (+z), speeding up.
+        for _ in 0..30 {
+            t.drive(0, 0.05, 1.0, 0.0, false, &g);
+        }
+        let c = t.cars[0].clone();
+        assert!(c.speed > 7.0 && c.speed <= DRIVE_TOP, "{}", c.speed);
+        assert!(
+            c.pos[1] > 34.0 && (c.pos[0] - 45.0).abs() < 1e-3,
+            "{:?}",
+            c.pos
+        );
+        // Something ahead of it at speed is run over.
+        assert!(t.runs_over(0, [45.0, c.pos[1] + 2.0]).is_some());
+        assert!(t.runs_over(0, [45.0, c.pos[1] - 3.0]).is_none());
+        // Steering right turns it to the right (-x when going +z), as the camera sees it.
+        for _ in 0..10 {
+            t.drive(0, 0.05, 1.0, 1.0, false, &g);
+        }
+        assert!(t.cars[0].yaw < -0.2 && t.cars[0].pos[0] < 45.0);
+        // Braking stops it; it does not turn standing still.
+        for _ in 0..40 {
+            t.drive(0, 0.05, -1.0, 0.0, false, &g);
+            if t.cars[0].speed <= 0.0 {
+                break;
+            }
+        }
+        let yaw = t.cars[0].yaw;
+        t.cars[0].speed = 0.0;
+        t.drive(0, 0.05, 0.0, 1.0, false, &g);
+        assert_eq!(t.cars[0].yaw, yaw);
+        // At the edge of the ground it stops.
+        t.cars[0].yaw = 0.0;
+        t.cars[0].pos = [45.0, 80.0];
+        let mut bumped = 0.0;
+        for _ in 0..100 {
+            bumped = t.drive(0, 0.05, 1.0, 0.0, true, &g).max(bumped);
+        }
+        assert!(
+            t.cars[0].pos[1] < 90.0 - LENGTH / 2.0 + 0.5,
+            "{:?}",
+            t.cars[0].pos
+        );
+        assert!(bumped > 0.0);
+        // Out: beside it, on the ground.
+        let out = t.get_out(0, &g).unwrap();
+        assert!((dist(out, t.cars[0].pos) - (WIDTH / 2.0 + 0.8)).abs() < 1e-3);
+        assert_eq!(t.cars[0].speed, 0.0);
     }
 
     #[test]

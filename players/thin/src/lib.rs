@@ -585,6 +585,8 @@ struct App {
     script: Option<(rr_play::script::Script, Effect, Effect, [usize; 2])>,
     /// Walkers knocked down since the rules last looked.
     knocked_now: u32,
+    /// The car the character drives (one of the traffic's), if it is in one.
+    driving: Option<usize>,
     /// Models of things by name, and which thing each draws this frame.
     looks: Vec<(String, (Effect, u32))>,
     look_draw: Vec<(usize, usize)>,
@@ -815,6 +817,10 @@ impl App {
             }
             _ => None,
         };
+        // Where the first car starts (for tests that walk to it).
+        if let Some(c) = traffic.as_ref().and_then(|t| t.cars.first()) {
+            log(&format!("rr-car {:.1} {:.1}", c.pos[0], c.pos[1]));
+        }
         let hero = match cfg.player[..] {
             [wx, wz, rx, rz, x, z, ref carry @ ..] => {
                 let err = |e: String| JsValue::from_str(&e);
@@ -1339,6 +1345,7 @@ impl App {
             mark_cap,
             script,
             knocked_now: 0,
+            driving: None,
             looks,
             look_draw: Vec::new(),
             solid,
@@ -1471,12 +1478,13 @@ impl App {
         let (Some((game, mesh)), Some((hero, ..))) = (&mut self.game, &self.hero) else {
             return;
         };
-        // Walkers lying on the ground catch no one.
+        // Walkers lying on the ground catch no one, nor anyone a car that is going.
+        let in_car = matches!((self.driving, &self.traffic), (Some(i), Some((t, _))) if t.cars[i].speed.abs() > 1.0);
         let catchers: Vec<[f32; 2]> = self
             .others
             .iter()
             .enumerate()
-            .filter(|(i, _)| !self.walkers.is_down(*i))
+            .filter(|(i, _)| !in_car && !self.walkers.is_down(*i))
             .map(|(_, p)| *p)
             .collect();
         game.play(dt, hero, &catchers, &mut self.events);
@@ -1757,71 +1765,136 @@ impl App {
             } else {
                 input
             };
-            if input.act > 0
-                && let Some(name) = self.actions.get(input.act - 1)
+            // Into a car or out of it (E); in one, the car goes as the character is told.
+            let near_car = self
+                .traffic
+                .as_ref()
+                .and_then(|(t, _)| t.nearest(hero.pos, rr_play::traffic::REACH));
+            let state = match (self.driving, near_car) {
+                (Some(_), _) => 2,
+                (None, Some(_)) if !self.stumble.down() => 1,
+                _ => 0,
+            };
+            if rr_play::car_asked(state)
+                && !paused
+                && let Some((t, _)) = &mut self.traffic
             {
-                if let Some(a) = &mut self.audio {
-                    a.action(name);
-                }
-                self.swing = rr_play::strike::blow(name).map(rr_play::strike::Swing::new);
-            }
-            hero.update(dt, &input, ground, &self.others);
-            // An action lands: the walkers in front of the character, within reach, go down.
-            if let Some(s) = &mut self.swing
-                && s.lands(dt)
-            {
-                let blow = s.blow;
-                let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &self.others);
-                for &(i, way) in &hits {
-                    self.walkers.knock(i, way, blow.push);
-                    if let Some(a) = &mut self.audio {
-                        let w = self.others[i];
-                        a.bump([w[0], hero.y, w[1]], 0.8);
+                match self.driving {
+                    Some(i) => {
+                        if let Some(p) = t.get_out(i, ground) {
+                            hero.pos = p;
+                            self.driving = None;
+                            self.hero_was = None;
+                            log("rr-drive out");
+                        }
+                    }
+                    None => {
+                        if let (1, Some(i)) = (state, near_car) {
+                            t.take(i);
+                            self.driving = Some(i);
+                            self.swing = None;
+                            log("rr-drive in");
+                        }
                     }
                 }
-                if !hits.is_empty() {
-                    log(&format!("rr-hit {}", hits.len()));
-                }
-                self.knocked_now += hits.len() as u32;
-                self.swing = None;
             }
-            // It cannot pass through a walker; running into one knocks it down.
-            let drawn_at = hero.pos;
-            let hit = rr_play::stumble::keep_out(&mut hero.pos, &self.others, ground);
-            let vel = match self.hero_was {
-                Some(p) if dt > 1e-4 => [(drawn_at[0] - p[0]) / dt, (drawn_at[1] - p[1]) / dt],
-                _ => [0.0; 2],
-            };
-            self.stumble.going(vel[0].hypot(vel[1]), dt);
-            if hit.is_some() && self.stumble.knocked() {
-                self.stumble.fall(vel);
-                log(&format!("rr-fall speed={:.1}", vel[0].hypot(vel[1])));
-                if let Some(a) = &mut self.audio {
-                    a.thud(0.0, 1.0);
-                    a.thud(0.35, 0.8);
+            if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
+                let bumped = t.drive(i, dt, input.ahead, input.right, input.run, ground);
+                let c = &t.cars[i];
+                let vel = [c.yaw.sin() * c.speed, c.yaw.cos() * c.speed];
+                (hero.pos, hero.y, hero.yaw) = (c.pos, c.y, c.yaw);
+                // Whoever it runs into goes down, the harder the faster.
+                let mut hits = 0;
+                for (k, w) in self.others.iter().enumerate() {
+                    if !self.walkers.is_down(k)
+                        && let Some(way) = t.runs_over(i, *w)
+                    {
+                        self.walkers.knock(k, way, 2.0 + c.speed.abs() * 0.3);
+                        hits += 1;
+                        if let Some(a) = &mut self.audio {
+                            a.bump([w[0], hero.y, w[1]], 1.0);
+                        }
+                    }
                 }
-            }
-            self.stumble.step(dt);
-            // The body is drawn where it ended up, tipped over if it is down.
-            let feet = Vec3::new(drawn_at[0], hero.y, drawn_at[1]);
-            let moved = Vec3::new(hero.pos[0] - drawn_at[0], 0.0, hero.pos[1] - drawn_at[1]);
-            self.hero_draw = Mat4::from_translation(moved) * self.stumble.tilt(feet);
-            // Cars: not through them, and one that cannot stop in time knocks it down.
-            if let Some((t, _)) = &self.traffic {
-                t.push_out(&mut hero.pos);
-                if let Some(way) = t.hits(drawn_at)
-                    && !self.stumble.down()
+                if hits > 0 {
+                    log(&format!("rr-hit {hits}"));
+                }
+                self.knocked_now += hits;
+                if bumped > 3.0
+                    && let Some(a) = &mut self.audio
                 {
-                    self.stumble.fall(way);
+                    a.thud(0.0, (bumped / 10.0).min(1.0));
+                }
+                self.hero_draw = Mat4::IDENTITY;
+                self.hero_was = Some(hero.pos);
+                hero_guest = Some((hero.pos, vel));
+            } else {
+                if input.act > 0
+                    && let Some(name) = self.actions.get(input.act - 1)
+                {
+                    if let Some(a) = &mut self.audio {
+                        a.action(name);
+                    }
+                    self.swing = rr_play::strike::blow(name).map(rr_play::strike::Swing::new);
+                }
+                hero.update(dt, &input, ground, &self.others);
+                // An action lands: the walkers in front of the character, within reach, go down.
+                if let Some(s) = &mut self.swing
+                    && s.lands(dt)
+                {
+                    let blow = s.blow;
+                    let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &self.others);
+                    for &(i, way) in &hits {
+                        self.walkers.knock(i, way, blow.push);
+                        if let Some(a) = &mut self.audio {
+                            let w = self.others[i];
+                            a.bump([w[0], hero.y, w[1]], 0.8);
+                        }
+                    }
+                    if !hits.is_empty() {
+                        log(&format!("rr-hit {}", hits.len()));
+                    }
+                    self.knocked_now += hits.len() as u32;
+                    self.swing = None;
+                }
+                // It cannot pass through a walker; running into one knocks it down.
+                let drawn_at = hero.pos;
+                let hit = rr_play::stumble::keep_out(&mut hero.pos, &self.others, ground);
+                let vel = match self.hero_was {
+                    Some(p) if dt > 1e-4 => [(drawn_at[0] - p[0]) / dt, (drawn_at[1] - p[1]) / dt],
+                    _ => [0.0; 2],
+                };
+                self.stumble.going(vel[0].hypot(vel[1]), dt);
+                if hit.is_some() && self.stumble.knocked() {
+                    self.stumble.fall(vel);
+                    log(&format!("rr-fall speed={:.1}", vel[0].hypot(vel[1])));
                     if let Some(a) = &mut self.audio {
                         a.thud(0.0, 1.0);
-                        a.thud(0.3, 0.9);
+                        a.thud(0.35, 0.8);
                     }
                 }
+                self.stumble.step(dt);
+                // The body is drawn where it ended up, tipped over if it is down.
+                let feet = Vec3::new(drawn_at[0], hero.y, drawn_at[1]);
+                let moved = Vec3::new(hero.pos[0] - drawn_at[0], 0.0, hero.pos[1] - drawn_at[1]);
+                self.hero_draw = Mat4::from_translation(moved) * self.stumble.tilt(feet);
+                // Cars: not through them, and one that cannot stop in time knocks it down.
+                if let Some((t, _)) = &self.traffic {
+                    t.push_out(&mut hero.pos);
+                    if let Some(way) = t.hits(drawn_at)
+                        && !self.stumble.down()
+                    {
+                        self.stumble.fall(way);
+                        if let Some(a) = &mut self.audio {
+                            a.thud(0.0, 1.0);
+                            a.thud(0.3, 0.9);
+                        }
+                    }
+                }
+                // The crowd makes way for the character (from the next step on).
+                self.hero_was = Some(hero.pos);
+                hero_guest = Some((hero.pos, vel));
             }
-            // The crowd makes way for the character (from the next step on).
-            self.hero_was = Some(hero.pos);
-            hero_guest = Some((hero.pos, vel));
         }
         // The cars drive, stopping for the people (and the character) in their way; the walkers
         // make way for the character and the cars.
@@ -1848,7 +1921,12 @@ impl App {
         self.prof.lap(Stage::Rules, now());
         if let Some((hero, _, parts)) = &self.hero {
             for (part, buf) in parts {
-                let m = (self.hero_draw * hero.node(part.node)).to_cols_array();
+                // In a car it is not seen.
+                let m = match self.driving {
+                    Some(_) => Mat4::from_scale(Vec3::ZERO),
+                    None => self.hero_draw * hero.node(part.node),
+                }
+                .to_cols_array();
                 self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&m));
             }
         }
@@ -1904,7 +1982,12 @@ impl App {
         let aspect = self.config.width as f32 / self.config.height as f32;
         let page = rr_play::edit::page_camera();
         let ((eye, at), close) = match (self.eye, &self.hero) {
-            (_, Some((hero, ..))) => (hero.camera(), true),
+            (_, Some((hero, ..))) => (
+                self.driving
+                    .and_then(|i| self.traffic.as_ref()?.0.camera(i))
+                    .unwrap_or_else(|| hero.camera()),
+                true,
+            ),
             // The editor moves and zooms the view.
             _ if page.is_some() => (page.unwrap_or_default(), false),
             (Some([eye, at]), _) if !self.near => ((eye, at), false),

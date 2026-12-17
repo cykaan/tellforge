@@ -945,7 +945,9 @@ pub fn describe(text: &str) -> Plan {
                 "sürmeli",
             ],
         ) {
-            notes.push("Araba sürmek henüz yok; arabalar yollarda kendileri gider".into());
+            // Driving: a character to play, and cars to get into.
+            p.player = true;
+            p.cars = p.cars.max(12);
         }
         // Someone to play as, or only watching.
         else if is(
@@ -1251,7 +1253,12 @@ impl Plan {
                 }
             ));
         }
-        out.push(if self.cars > 0 {
+        out.push(if self.cars > 0 && self.player {
+            format!(
+                "{} araba yollarda; birine yaklaşıp E ile (ya da 🚗 Bin) binip sürebilirsin",
+                self.cars
+            )
+        } else if self.cars > 0 {
             format!("{} araba yollarda", self.cars)
         } else {
             "Araba yok".to_string()
@@ -1644,6 +1651,13 @@ mod tests {
             describe("zombiler beni kovalasın").chaser_look,
             Some("zombi")
         );
+        let d = describe("araba süreyim, gece");
+        assert!(
+            d.player && d.cars >= 12 && d.notes.is_empty(),
+            "{:?}",
+            d.notes
+        );
+        assert!(d.summary().iter().any(|l| l.contains("binip sürebilirsin")));
         assert!(p.settings().contains("\"chasers\":20") && p.settings().contains("\"reach\":true"));
         // Gems with chasers: still a gem hunt, now with lives.
         let p = describe("az zombi, 5 taş topla");

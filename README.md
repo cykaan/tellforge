@@ -179,6 +179,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 32: things drawn as models](docs/measurements/2026-12-17-looks.md)
 - [Measurement 33: solid places, dressed chasers, models chosen in the editor](docs/measurements/2026-12-17-solid.md)
 - [Measurement 34: chasers with a body of their own](docs/measurements/2026-12-17-bodies.md)
+- [Measurement 35: driving](docs/measurements/2026-12-17-drive.md)
 
 ## Data in the example games
 

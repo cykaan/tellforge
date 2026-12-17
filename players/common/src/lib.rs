@@ -38,6 +38,26 @@ pub fn paused() -> bool {
     false
 }
 
+/// Whether the page asked to get into a car or out of it (`window.RR_CAR`, set by the E key or its
+/// button); taken out so it counts once. Tells the page where things stand in `RR_DRIVE`: 0 no car
+/// near, 1 a car near enough to get in, 2 driving.
+#[cfg(target_arch = "wasm32")]
+pub fn car_asked(state: u8) -> bool {
+    let g = js_sys::global();
+    let asked = js_sys::Reflect::get(&g, &"RR_CAR".into()).is_ok_and(|v| v.is_truthy());
+    if asked {
+        let _ = js_sys::Reflect::set(&g, &"RR_CAR".into(), &0.into());
+    }
+    let _ = js_sys::Reflect::set(&g, &"RR_DRIVE".into(), &state.into());
+    asked
+}
+
+/// Outside the browser no one asks.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn car_asked(_state: u8) -> bool {
+    false
+}
+
 /// A camera's view (for `Mat4::look_at_rh`): from far, the whole map seen from the south and above;
 /// from near, behind and above `follow` (a place and the way it faces), looking where it goes.
 pub fn camera(map_lo: Vec3, map_hi: Vec3, follow: Option<(Vec3, f32)>, near: bool) -> (Vec3, Vec3) {
