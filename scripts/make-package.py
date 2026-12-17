@@ -297,9 +297,11 @@ BAT_BUILD = r"""@echo off
 chcp 65001 >nul
 cd /d "%~dp0"
 set "TARIF=%~1"
-if "%TARIF%"=="" set /p "TARIF=recipe.toml -> surukle / drag here / перетягни сюди + Enter: "
+if "%TARIF%"=="" set /p "TARIF=recipe.toml -> surukle / drag here / перетягни сюди (veya ad / or name / або назву: gece) + Enter: "
 set "TARIF=%TARIF:"=%"
-for %%I in ("%TARIF%") do for %%J in ("%%~dpI.") do set "AD=%%~nxJ"
+rem A bare game name (gece) means that game's recipe in tarifler.
+if not exist "%TARIF%" if exist "tarifler\%TARIF%\recipe.toml" set "TARIF=tarifler\%TARIF%\recipe.toml"
+call :folder "%TARIF%"
 "araclar\windows\rr.exe" build "%TARIF%" -o "site\oyunlarim\%AD%" --player oyuncu
 if errorlevel 1 (
   echo.
@@ -309,6 +311,14 @@ if errorlevel 1 (
 )
 "araclar\windows\rr.exe" serve site "oyunlarim/%AD%/"
 pause
+exit /b 0
+
+:folder
+rem The game is named after the folder its recipe sits in.
+set "AD=%~dp1"
+set "AD=%AD:~0,-1%"
+for %%J in ("%AD%") do set "AD=%%~nxJ"
+exit /b 0
 """
 
 SH_COMMON = """#!/bin/sh
@@ -330,11 +340,13 @@ SH_START = SH_COMMON + """./araclar/$d/rr serve site
 
 SH_BUILD = SH_COMMON + r"""tarif="$1"
 if [ -z "$tarif" ]; then
-  printf 'recipe.toml -> surukle / drag here / перетягни сюди + Enter: '
+  printf 'recipe.toml -> surukle / drag here / перетягни сюди (veya ad / or name / або назву: gece) + Enter: '
   read -r tarif
 fi
 # A dragged path may come with quotes, a space after it, or "\ " for its spaces.
 tarif=$(printf '%s' "$tarif" | sed -e 's/[[:space:]]*$//' -e "s/^['\"]//" -e "s/['\"]$//" -e 's/\\ / /g')
+# A bare game name (gece) means that game's recipe in tarifler.
+if [ ! -e "$tarif" ] && [ -e "tarifler/$tarif/recipe.toml" ]; then tarif="tarifler/$tarif/recipe.toml"; fi
 ad=$(basename "$(dirname "$tarif")")
 if ./araclar/$d/rr build "$tarif" -o "site/oyunlarim/$ad" --player oyuncu; then
   ./araclar/$d/rr serve site "oyunlarim/$ad/"
