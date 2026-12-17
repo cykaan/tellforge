@@ -54,8 +54,10 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
    OpenStreetMap).
    - step 1 (begun 2026-12-17): placed things dragged to move, a thing deleted, people and locked
      places in the editor
-   - next: drawing your own buildings, walls and roads; raising and lowering the ground; a map
-     with no OpenStreetMap at all
+   - step 2 (done 2026-12-17): walls and houses built with two taps (houses 1 to 10 floors),
+     moved, deleted, blocking the ground in the game
+   - next: roads painted on the ground; raising and lowering the ground; a map with no
+     OpenStreetMap at all
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
 C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.
