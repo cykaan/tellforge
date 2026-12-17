@@ -3,6 +3,13 @@
 
 use glam::{Mat4, Vec3};
 
+/// Where the ears are for a camera at `eye` looking at `at`: near what it looks at (at most 15 m
+/// from it), so a camera high over the town still hears the street it looks at.
+pub fn ear(eye: Vec3, at: Vec3) -> Vec3 {
+    let back = eye - at;
+    at + back.normalize_or_zero() * back.length().min(15.0)
+}
+
 /// Watches a model's feet: its lowest parts. A foot that was going down and starts to come up has
 /// just touched the ground: that is a footstep, at that point.
 pub struct Feet {

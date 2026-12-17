@@ -698,12 +698,16 @@ impl App {
         }
     }
 
-    /// Draws everything with the program in use (the sun's depth pass or the picture itself).
-    fn draw_scene(&self) {
+    /// Draws everything (walkers far from the ears cast no `shadow`) with the program in use (the sun's depth pass or the picture itself).
+    fn draw_scene(&self, shadow: bool) {
         let gl = &self.gl;
         bind(gl, &self.map.0, None);
         gl.draw_arrays(GL::TRIANGLES, 0, self.map.1);
-        let n = self.walkers.count() as i32;
+        let n = if shadow {
+            self.walkers.shaded()
+        } else {
+            self.walkers.drawn()
+        } as i32;
         for part in &self.parts {
             bind(gl, &part.vbuf, Some(&part.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
@@ -738,10 +742,7 @@ impl App {
         let Some(audio) = &mut self.audio else {
             return;
         };
-        // The ears stay near what the camera looks at (at most 15 m from it), so a camera high
-        // over the town still hears the street it looks at.
-        let back = eye - at;
-        let ear = at + back.normalize_or_zero() * back.length().min(15.0);
+        let ear = rr_play::sound::ear(eye, at);
         audio.listen(ear.to_array(), at.to_array());
         let ear = ear.to_array();
         self.heard.clear();
@@ -804,6 +805,8 @@ impl App {
         let light_vp =
             light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, true);
         self.hear(eye, at);
+        // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
+        self.walkers.look(vp, rr_play::sound::ear(eye, at));
         let gl = &self.gl;
 
         // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
@@ -820,7 +823,7 @@ impl App {
             );
             gl.enable(GL::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.0, 4.0);
-            self.draw_scene();
+            self.draw_scene(true);
             gl.disable(GL::POLYGON_OFFSET_FILL);
         }
 
@@ -839,7 +842,7 @@ impl App {
         gl.uniform3f(Some(&self.main.eye), eye.x, eye.y, eye.z);
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.tex));
-        self.draw_scene();
+        self.draw_scene(false);
         gl.use_program(Some(&self.sky.prog));
         gl.uniform_matrix4fv_with_f32_array(
             Some(&self.sky.inv_vp),

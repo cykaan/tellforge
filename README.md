@@ -103,6 +103,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 8: someone to play as](docs/measurements/2026-12-16-player.md)
 - [Measurement 9: sun shadows, sky and haze](docs/measurements/2026-12-16-light.md)
 - [Measurement 10: sound](docs/measurements/2026-12-17-sound.md)
+- [Measurement 11: leaving out what is not seen](docs/measurements/2026-12-17-unseen.md)
 
 ## License
 

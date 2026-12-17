@@ -771,12 +771,16 @@ impl App {
         })
     }
 
-    /// Draws everything with the pipeline set on `pass` (the sun's depth pass or the picture).
-    fn draw_scene(&self, pass: &mut wgpu::RenderPass<'_>) {
+    /// Draws everything (walkers far from the ears cast no `shadow`) with the pipeline set on `pass` (the sun's depth pass or the picture).
+    fn draw_scene(&self, pass: &mut wgpu::RenderPass<'_>, shadow: bool) {
         pass.set_vertex_buffer(0, self.map.0.slice(..));
         pass.set_vertex_buffer(1, self.identity.slice(..));
         pass.draw(0..self.map.1, 0..1);
-        let n = self.walkers.count() as u32;
+        let n = if shadow {
+            self.walkers.shaded()
+        } else {
+            self.walkers.drawn()
+        } as u32;
         for (part, buf) in self.parts.iter().zip(&self.inst) {
             pass.set_vertex_buffer(0, part.vbuf.slice(..));
             pass.set_vertex_buffer(1, buf.slice(..));
@@ -812,10 +816,7 @@ impl App {
         let Some(audio) = &mut self.audio else {
             return;
         };
-        // The ears stay near what the camera looks at (at most 15 m from it), so a camera high
-        // over the town still hears the street it looks at.
-        let back = eye - at;
-        let ear = at + back.normalize_or_zero() * back.length().min(15.0);
+        let ear = rr_play::sound::ear(eye, at);
         audio.listen(ear.to_array(), at.to_array());
         let ear = ear.to_array();
         self.heard.clear();
@@ -904,6 +905,8 @@ impl App {
         let light_vp =
             light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, false);
         self.hear(eye, at);
+        // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
+        self.walkers.look(vp, rr_play::sound::ear(eye, at));
         let mut g = Vec::with_capacity(72);
         g.extend(vp.to_cols_array());
         g.extend(light_vp.to_cols_array());
@@ -948,7 +951,7 @@ impl App {
             });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.shadow_bind, &[]);
-            self.draw_scene(&mut pass);
+            self.draw_scene(&mut pass, true);
         }
         // 2. The picture: the scene, lit, shadowed and hazy; then the sky where nothing else is.
         {
@@ -975,7 +978,7 @@ impl App {
             });
             pass.set_bind_group(0, &self.bind, &[]);
             pass.set_pipeline(&self.pipeline);
-            self.draw_scene(&mut pass);
+            self.draw_scene(&mut pass, false);
             // The sky last, at the far end of the depth range: only where nothing else is.
             pass.set_pipeline(&self.sky);
             pass.draw(0..3, 0..1);
