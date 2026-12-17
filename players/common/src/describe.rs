@@ -439,6 +439,32 @@ mod tests {
     }
 
     #[test]
+    fn the_short_form_an_ai_writes_reads_whole() {
+        // The "anlat" page asks an AI to rewrite a free description in this short form.
+        let p = describe(
+            "tepe, gece, yoğun kar, 40 robot, 10 araba, karakterle oyna, 8 taş topla, 2 dakika, 3 can",
+        );
+        assert_eq!(p.base, Base::Tepe);
+        assert!(p.night && p.player);
+        assert_eq!(p.weather, Some(("snow", 1.0)));
+        assert_eq!((p.walkers, p.cars), (40, 10));
+        assert_eq!(
+            p.goal,
+            Some(Goal {
+                collect: 8,
+                seconds: Some(120.0),
+                lives: Some(3)
+            })
+        );
+        let p = describe("harabe, gündüz, hafif yağmur, 120 robot, izle");
+        assert_eq!(p.base, Base::Harabe);
+        assert_eq!(p.weather, Some(("rain", 0.4)));
+        assert!(!p.night && !p.player && p.cars == 0 && p.walkers == 120);
+        let p = describe("mahalle, gündüz, açık hava, 60 robot");
+        assert!(p.weather.is_none());
+    }
+
+    #[test]
     fn limits_hold_and_settings_read_back() {
         let p = describe("5000 robot ve 900 araba, 100 taş, 1 saniye");
         assert_eq!((p.walkers, p.cars), (400, 60));

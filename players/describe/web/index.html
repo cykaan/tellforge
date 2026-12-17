@@ -25,6 +25,10 @@ li{margin:2px 0}
 #go:disabled{background:#3c4a60;color:#9aa8bd}
 #msg{color:#ffb38a;font-size:14px;min-height:1em}
 small{color:#8796ad}
+#ai{font:600 15px system-ui,sans-serif;min-height:46px;border-radius:12px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
+#ai[hidden],#aiSaid[hidden],#cant[hidden]{display:none}
+#aiSaid{color:#ffcfa8;font-size:14px}
+#cant{color:#ffb38a;font-size:14px}
 </style></head>
 <body><main>
 <h1>Oyununu <span>anlat</span></h1>
@@ -36,10 +40,13 @@ small{color:#8796ad}
   <h2>Anladığım oyun</h2>
   <div id="name">…</div>
   <ul id="sum"></ul>
+  <div id="aiSaid" hidden></div>
+  <div id="cant" hidden></div>
 </section>
+<button id="ai" hidden>Yapay zekâ anlasın (serbest anlatım)</button>
 <button id="go" disabled>Onayla ve oyna</button>
 <div id="msg"></div>
-<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar (hafif, yoğun), robot ve araba sayısı, taş toplama, süre (dakika, saniye), can. Anlamadığım kısımlar varsayılan kalır.</small>
+<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar (hafif, yoğun), robot ve araba sayısı, taş toplama, süre (dakika, saniye), can. Anlamadığım kısımlar varsayılan kalır. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
 </main>
 <script type="module">
 import init, { describe } from './describe.js';
@@ -51,8 +58,14 @@ const examples = [
   'Sakin bir sabah, 30 robot, karakterle gezeyim',
 ];
 let plan = null;
+// What the AI made of a free description: the short form the translator reads, and what this
+// engine cannot do yet. Typing again goes back to the translator alone.
+let ai = null;
 const show = () => {
-  const t = $('text').value.trim();
+  ai = null; $('aiSaid').hidden = true; $('cant').hidden = true; $('msg').textContent = '';
+  render($('text').value.trim());
+};
+const render = t => {
   if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('go').disabled = true; return; }
   plan = JSON.parse(describe(t));
   $('name').textContent = plan.name;
@@ -69,6 +82,52 @@ init().then(() => {
   $('text').addEventListener('input', show);
   show();
 }).catch(e => { $('msg').textContent = 'Çevirici açılamadı: ' + e; });
+// Free descriptions: an AI (Claude, inside claude.ai) rewrites them in the short form the
+// translator reads, so the summary and the game come from the same place as always.
+const ASK = `You turn a description of a small 3D game, written in Turkish, into a short form that a simple
+rule-based translator reads. The engine can ONLY set these things:
+- map: exactly one of "mahalle" (ordinary town in autumn), "tepe" (hilly town, Malatya), "harabe" (ruined town after the end of the world, winter)
+- time: "gece" or "gündüz"
+- weather: "açık hava", or "hafif yağmur" / "yağmur" / "yoğun yağmur", or "hafif kar" / "kar" / "yoğun kar"
+- people walking around: "N robot" (1 to 400; 15 is quiet, 60 normal, 250 crowded)
+- cars on the roads: "N araba" (0 to 60)
+- the viewer plays a character: "karakterle oyna"; or only watches: "izle"
+- a goal (needs a character): "N taş topla" (1 to 40), optional time "N dakika" or "N saniye", optional lives "N can" (lives are lost by touching robots)
+Write the short form as comma-separated Turkish pieces in this order, e.g.:
+"tepe, gece, yoğun kar, 40 robot, 10 araba, karakterle oyna, 8 taş topla, 2 dakika, 3 can"
+Map what the person asks to the nearest of these (a crowd of zombies -> many robots; a city at night with rain -> mahalle, gece, yağmur; collecting coins, gold, treasure -> taş). Use numbers in digits.
+Everything they ask that the engine cannot do (other characters, enemies chasing, weapons, races, saving, other places, flying, ...) goes in "cannot", each as a short plain Turkish phrase, with no apology.
+Answer only JSON: {"short": "...", "cannot": ["..."]}
+
+The description:
+`;
+(window.claude ? window.claude.use('sample') : Promise.resolve(null)).then(sample => {
+  if (!sample) return;
+  $('ai').hidden = false;
+  $('ai').onclick = async () => {
+    const t = $('text').value.trim();
+    if (!t) { $('msg').textContent = 'Önce oyununu yaz.'; return; }
+    $('ai').disabled = true; $('ai').textContent = 'Yapay zekâ düşünüyor…'; $('msg').textContent = '';
+    try {
+      const a = await sample.json(ASK + t, { modelTier: 'quick' });
+      if (!a || typeof a.short !== 'string') throw { message: 'boş cevap' };
+      ai = a;
+      render(a.short);
+      $('aiSaid').textContent = 'Yapay zekâ şöyle anladı: “' + a.short + '”';
+      $('aiSaid').hidden = false;
+      const cant = Array.isArray(a.cannot) ? a.cannot.filter(x => typeof x === 'string' && x) : [];
+      $('cant').textContent = cant.length ? 'Motor şimdilik bunları yapamıyor: ' + cant.join(', ') : '';
+      $('cant').hidden = !cant.length;
+    } catch (e) {
+      $('msg').textContent = e && e.code === 'not_granted' ? 'Yapay zekâya izin verilmedi; kurallı çevirici çalışmaya devam ediyor.'
+        : e && e.code === 'rate_limited' ? 'Yapay zekâ şu an meşgul, biraz sonra tekrar dene.'
+        : 'Yapay zekâ cevap veremedi: ' + ((e && e.message) || e);
+      if (e && e.code === 'not_granted') $('ai').hidden = true;
+    } finally {
+      $('ai').disabled = false; $('ai').textContent = 'Yapay zekâ anlasın (serbest anlatım)';
+    }
+  };
+}).catch(() => {});
 $('go').onclick = () => {
   if (!plan) return;
   location.href = plan.base + '/index.html?p=' + encodeURIComponent(JSON.stringify(plan.settings));
