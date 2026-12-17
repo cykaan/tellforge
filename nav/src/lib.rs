@@ -129,6 +129,35 @@ impl NavGrid {
         n
     }
 
+    /// The walkable cell nearest to `p`, looking at most `most` cells away each way.
+    pub fn nearest_walkable(&self, p: [f32; 2], most: usize) -> Option<usize> {
+        let fx = ((p[0] - self.origin[0]) / self.cell).round() as i64;
+        let fz = ((p[1] - self.origin[1]) / self.cell).round() as i64;
+        for ring in 0..=most as i64 {
+            let mut best: Option<(f32, usize)> = None;
+            for dz in -ring..=ring {
+                for dx in -ring..=ring {
+                    if dx.abs() != ring && dz.abs() != ring {
+                        continue;
+                    }
+                    let (x, z) = (fx + dx, fz + dz);
+                    if x < 0 || z < 0 || x >= self.w as i64 || z >= self.h as i64 {
+                        continue;
+                    }
+                    let i = z as usize * self.w + x as usize;
+                    let d = (dx * dx + dz * dz) as f32;
+                    if self.walkable(i) && best.is_none_or(|b| d < b.0) {
+                        best = Some((d, i));
+                    }
+                }
+            }
+            if let Some((_, i)) = best {
+                return Some(i);
+            }
+        }
+        None
+    }
+
     /// How far every cell is from `start` along the ground, metres (infinite where it cannot be
     /// reached).
     pub fn distances(&self, start: usize) -> Vec<f32> {
@@ -563,6 +592,18 @@ pub struct Walker {
     next: usize,
     /// How it moved in the last step, metres per second (x, z): what the others expect it to do.
     vel: [f32; 2],
+}
+
+impl Walker {
+    /// Puts it somewhere else at once (out of ground that was taken away under it); it picks a
+    /// new way from there.
+    pub fn put(&mut self, pos: [f32; 2], y: f32) {
+        self.pos = pos;
+        self.y = y;
+        self.way.clear();
+        self.next = 0;
+        self.vel = [0.0; 2];
+    }
 }
 
 pub struct Crowd {
@@ -1085,6 +1126,26 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_nearest_ground_to_stand_on() {
+        let mut g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 20,
+            h: 20,
+            max_step: 0.5,
+            heights: vec![0.0; 400],
+        };
+        g.block([0.0, 0.0], [9.0, 19.0]);
+        assert_eq!(g.nearest_walkable([5.0, 5.0], 10), Some(5 * 20 + 10));
+        assert_eq!(g.nearest_walkable([5.0, 5.0], 3), None, "too far to look");
+        assert_eq!(
+            g.nearest_walkable([12.0, 3.0], 5),
+            Some(3 * 20 + 12),
+            "already there"
+        );
+    }
 
     #[test]
     fn something_solid_takes_the_ground_it_stands_on() {

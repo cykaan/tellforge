@@ -70,7 +70,8 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      the map's ground with a lid that marks its depth far away
    - step 9 (done 2026-12-18): water that moves and shines, the character wading in and
      swimming (to its waist), pits without the map's shadow
-   - next: swimming moves; walkers caught in new water moved out
+   - step 10 (done 2026-12-18): the body swims (tipped forward in deep water), walkers step out
+     of ground taken away (new water, walls, houses)
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
    - step 1 (done 2026-12-17): numbers (`puan +1`, `puan >= 10`, `{puan}` on screen), joined

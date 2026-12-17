@@ -245,6 +245,16 @@ impl Walkers {
             for r in rects {
                 o.ground.block([r[0], r[1]], [r[2], r[3]]);
             }
+            // Anyone standing where the ground went (a pond laid over them) steps out of it.
+            for w in &mut o.crowd.walkers {
+                let here = o.ground.cell_of(w.pos);
+                if here.is_some_and(|c| o.ground.walkable(c)) {
+                    continue;
+                }
+                if let Some(c) = o.ground.nearest_walkable(w.pos, 40) {
+                    w.put(o.ground.centre(c), o.ground.heights[c]);
+                }
+            }
         }
     }
 }

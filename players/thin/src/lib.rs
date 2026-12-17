@@ -2343,7 +2343,13 @@ impl App {
                 // The body is drawn where it ended up, tipped over if it is down.
                 let feet = Vec3::new(drawn_at[0], hero.y, drawn_at[1]);
                 let moved = Vec3::new(hero.pos[0] - drawn_at[0], 0.0, hero.pos[1] - drawn_at[1]);
-                self.hero_draw = Mat4::from_translation(moved) * self.stumble.tilt(feet);
+                // In deep water it swims: lying forward in the water.
+                let swim = rr_play::built::swim_tilt(
+                    feet,
+                    hero.yaw,
+                    rr_play::built::water_depth(&self.built, hero.pos[0], hero.pos[1]),
+                );
+                self.hero_draw = Mat4::from_translation(moved) * swim * self.stumble.tilt(feet);
                 // Cars: not through them, and one that cannot stop in time knocks it down.
                 if let Some((t, _)) = &self.traffic {
                     t.push_out(&mut hero.pos);
