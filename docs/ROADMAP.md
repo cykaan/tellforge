@@ -60,8 +60,11 @@ first three bring "make the game you want" closest):
    - done: chasers and gems placed by tapping, "Geri al"
    - done: rules chosen from lists, shown in plain Turkish
    - next: an editor game kept and opened again later (with saving, gap 5)
-3. **Any model**: a model made in Sculta-TR and moved in kımıltı used as a character or a thing in
-   the game; driving, weapons, animals, flying come with it.
+3. **Any model** (begun 2026-12-17):
+   - done: things and places drawn as Sculta-TR, kımıltı or .glb models; 21 made for the words the
+     translator knows; characters from a .glb with its own moves
+   - next: models that stop the character, told characters (police, zombies) with models of their
+     own, choosing a model in the editor; driving, weapons, animals, flying
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.

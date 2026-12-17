@@ -47,6 +47,8 @@ struct Config {
     spots: Vec<[f32; 2]>,
     /// Rules of the game's own (see `rr_play::script`), as the factory wrote them.
     script: Option<String>,
+    /// Names of things drawn as models of their own (`look-N.bin`, by number).
+    looks: Vec<String>,
     /// Walking speed when the game has a ground file: walkers then find their own way.
     speed: Option<f32>,
     /// Rain or snow and how much of it (0 to 1); `None`: a clear sky.
@@ -203,6 +205,12 @@ fn game_config() -> Config {
                     .collect()
             }),
             script: get(&c, "script").and_then(|v| v.as_string()),
+            looks: get(&c, "looks").map_or(Vec::new(), |v| {
+                js_sys::Array::from(&v)
+                    .iter()
+                    .filter_map(|v| v.as_string())
+                    .collect()
+            }),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -247,6 +255,7 @@ fn game_config() -> Config {
         boxes: None,
         spots: Vec::new(),
         script: None,
+        looks: Vec::new(),
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
@@ -531,6 +540,9 @@ struct App {
     script: Option<(rr_play::script::Script, Part, Part, [usize; 2])>,
     /// Walkers knocked down since the rules last looked.
     knocked_now: u32,
+    /// Models of things by name, and which thing each draws this frame.
+    looks: Vec<(String, Part)>,
+    look_draw: Vec<(usize, usize)>,
     events: rr_play::rules::Events,
 }
 
@@ -1056,6 +1068,30 @@ impl App {
             _ => None,
         };
         gl.enable(GL::DEPTH_TEST);
+        // Models of things, by name: loaded whole, drawn where the thing is.
+        let mut looks = Vec::new();
+        let mut reaches = Vec::new();
+        for (k, name) in cfg.looks.iter().enumerate() {
+            let Ok(b) = fetch(&format!("look-{k}.bin")).await else {
+                continue;
+            };
+            let v: Vec<f32> = b
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect();
+            reaches.push((name.clone(), rr_play::reach_of(&v)));
+            looks.push((
+                name.clone(),
+                Part {
+                    node: 0,
+                    count: (v.len() / 9) as i32,
+                    vbuf: upload(&gl, GL::ARRAY_BUFFER, &v, GL::STATIC_DRAW)?,
+                    inst: upload(&gl, GL::ARRAY_BUFFER, &[0.0f32; 16], GL::DYNAMIC_DRAW)?,
+                },
+            ));
+        }
         // Rules of the game's own: only with someone to play and a game going.
         let script = match (&cfg.script, &hero, &game) {
             (Some(text), Some(_), Some(_)) => match rr_play::script::Script::parse(text) {
@@ -1063,6 +1099,9 @@ impl App {
                     // Things told on the "anlat" page are placed here, on this map.
                     if let (Some(g), [_, _, _, _, x, z, ..]) = (walkers.ground(), &cfg.player[..]) {
                         sc.place(g, [*x, *z]);
+                    }
+                    for (name, radius) in &reaches {
+                        sc.look(name, *radius);
                     }
                     let count = |k| sc.things.iter().filter(|t| t.kind == k).count();
                     let (items, zones) = (
@@ -1148,6 +1187,8 @@ impl App {
             mark_cap,
             script,
             knocked_now: 0,
+            looks,
+            look_draw: Vec::new(),
             hero_was: None,
             stumble: Default::default(),
             swing: None,
@@ -1281,6 +1322,12 @@ impl App {
             self.drew(12 * self.mark_count as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, self.mark_count as i32);
         }
+        for &(k, _) in &self.look_draw {
+            let part = &self.looks[k].1;
+            bind(gl, &part.vbuf, Some(&part.inst));
+            self.drew(part.count as u64 / 3);
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
+        }
         if let Some((_, items, zones, counts)) = &self.script {
             for (mesh, n) in [(items, counts[0]), (zones, counts[1])] {
                 if n > 0 {
@@ -1402,6 +1449,26 @@ impl App {
                     0,
                     &js_sys::Float32Array::from(self.mats.as_slice()),
                 );
+            }
+        }
+        // Things drawn as models of their own.
+        self.look_draw.clear();
+        if let Some((sc, ..)) = &self.script {
+            for i in 0..sc.things.len() {
+                let Some(m) = sc.model_at(i) else {
+                    continue;
+                };
+                let Some(k) = self.looks.iter().position(|l| l.0 == sc.things[i].name) else {
+                    continue;
+                };
+                let part = &self.looks[k].1;
+                self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
+                self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                    GL::ARRAY_BUFFER,
+                    0,
+                    &js_sys::Float32Array::from(&m.to_cols_array()[..]),
+                );
+                self.look_draw.push((k, i));
             }
         }
         if let Some(w) = web_sys::window() {

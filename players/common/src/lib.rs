@@ -140,6 +140,39 @@ pub fn plain(vertices: &[[f32; 9]]) -> Vec<f32> {
     out
 }
 
+/// A model as it stands at the start of its show, every part in place, as one list of triangles:
+/// position, normal and colour per vertex (9 floats), for things drawn whole and unmoving.
+pub fn baked(model: &rr_format::Model) -> Vec<f32> {
+    let mut rig = Rig::new(model);
+    let mut mats = Vec::new();
+    rig.pose(0.0, &mut mats);
+    let mut out = Vec::new();
+    for part in &model.parts {
+        let m = mats
+            .get(part.node as usize)
+            .copied()
+            .unwrap_or(Mat4::IDENTITY);
+        for v in &part.vertices {
+            let p = m.transform_point3(Vec3::new(v[0], v[1], v[2]));
+            let n = m
+                .transform_vector3(Vec3::new(v[3], v[4], v[5]))
+                .normalize_or(Vec3::Y);
+            out.extend([p.x, p.y, p.z, n.x, n.y, n.z, v[6], v[7], v[8]]);
+        }
+    }
+    out
+}
+
+/// How far a baked model (`baked`) reaches out from its middle along the ground, metres.
+pub fn reach_of(baked: &[f32]) -> f32 {
+    baked
+        .as_chunks::<9>()
+        .0
+        .iter()
+        .map(|v| v[0].hypot(v[2]))
+        .fold(0.0, f32::max)
+}
+
 /// Where a model's body is, along the ground, in its root's own terms (y is 0): the middle of all
 /// its triangles at the start of its show.
 pub fn body_centre(model: &rr_format::Model, rig: &mut Rig) -> Vec3 {

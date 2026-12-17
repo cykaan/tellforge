@@ -1,0 +1,2 @@
+tas = cone(0.18, 0, 0.45, segs=6) | move(0, 0, 0.55) | mat("kristal", color=(0.3, 0.8, 1.0), emissive=(0.1, 0.4, 0.6))
+alt = cone(0.18, 0, 0.3, segs=6) | rot(180, 0, 0) | move(0, 0, 0.55) | mat("kristal", color=(0.3, 0.8, 1.0), emissive=(0.1, 0.4, 0.6))

@@ -27,12 +27,14 @@ lives = 3
 name = "anahtar"
 kind = "eşya"     # taken when you come near
 at = "uzak"
+model = "../things/anahtar.sculta"   # made in Sculta-TR
 
 [[thing]]
 name = "kapı"
 kind = "bölge"    # a place you reach
 at = "orta"
 hidden = true     # shown by a rule
+model = "../things/kapi.sculta"
 
 [[rule]]
 when = "aldı anahtar"

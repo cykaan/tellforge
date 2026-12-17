@@ -24,3 +24,26 @@ lamps = true
 [traffic]
 cars = 12
 
+# Models for things told on the "anlat" page (games/things, made in Sculta-TR).
+[looks]
+anahtar = "../../things/anahtar.sculta"
+"sandık" = "../../things/sandik.sculta"
+mektup = "../../things/mektup.sculta"
+kristal = "../../things/kristal.sculta"
+iksir = "../../things/iksir.sculta"
+kitap = "../../things/kitap.sculta"
+"çanta" = "../../things/canta.sculta"
+bomba = "../../things/bomba.sculta"
+telsiz = "../../things/telsiz.sculta"
+"ilaç" = "../../things/ilac.sculta"
+"şifre" = "../../things/sifre.sculta"
+"kapı" = "../../things/kapi.sculta"
+"çıkış" = "../../things/cikis.sculta"
+kule = "../../things/kule.sculta"
+"köprü" = "../../things/kopru.sculta"
+kale = "../../things/kale.sculta"
+"sığınak" = "../../things/siginak.sculta"
+liman = "../../things/liman.sculta"
+istasyon = "../../things/istasyon.sculta"
+meydan = "../../things/meydan.sculta"
+"tapınak" = "../../things/tapinak.sculta"
