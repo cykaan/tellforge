@@ -476,6 +476,9 @@ struct App {
     /// Where the character was last frame (to tell the crowd how it moves).
     hero_was: Option<[f32; 2]>,
     game: Option<(rr_play::rules::Game, Part)>,
+    /// Marks over the chasers' heads, and how many there are this frame.
+    marks: Option<Part>,
+    mark_count: usize,
     events: rr_play::rules::Events,
 }
 
@@ -935,6 +938,26 @@ impl App {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
         };
+        let marks = if cfg.chasers > 0 && hero.is_some() {
+            Some(Part {
+                node: 0,
+                count: 36,
+                vbuf: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &rr_play::effects::cube(rr_play::MARK),
+                    GL::STATIC_DRAW,
+                )?,
+                inst: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &vec![0.0; cfg.chasers * 16],
+                    GL::DYNAMIC_DRAW,
+                )?,
+            })
+        } else {
+            None
+        };
         let game = match (&cfg.goal, &hero) {
             (Some((gems, time, lives, collect, reach)), Some(_)) => {
                 let gems = rr_play::rules::gems_or_placed(
@@ -1009,6 +1032,8 @@ impl App {
             night: cfg.night,
             lamps,
             game,
+            marks,
+            mark_count: 0,
             hero_was: None,
             stumble: Default::default(),
             prof: Default::default(),
@@ -1039,6 +1064,18 @@ impl App {
                     );
                 }
             }
+        }
+        // Marks over the chasers' heads, where they stand now.
+        if let Some(part) = &self.marks {
+            self.mats.clear();
+            self.walkers.marks((now() / 1000.0) as f32, &mut self.mats);
+            self.mark_count = self.mats.len() / 16;
+            gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
+            gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(self.mats.as_slice()),
+            );
         }
         for part in &self.parts {
             self.mats.clear();
@@ -1120,6 +1157,13 @@ impl App {
             bind(gl, &part.vbuf, Some(&part.inst));
             self.drew(12 * game.left() as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, game.left() as i32);
+        }
+        if let Some(part) = &self.marks
+            && self.mark_count > 0
+        {
+            bind(gl, &part.vbuf, Some(&part.inst));
+            self.drew(12 * self.mark_count as u64);
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, self.mark_count as i32);
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {

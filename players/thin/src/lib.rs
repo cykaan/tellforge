@@ -506,6 +506,9 @@ struct App {
     /// Where the character was last frame (to tell the crowd how it moves).
     hero_was: Option<[f32; 2]>,
     game: Option<(rr_play::rules::Game, Effect)>,
+    /// Marks over the chasers' heads, and how many there are this frame.
+    marks: Option<Effect>,
+    mark_count: usize,
     events: rr_play::rules::Events,
 }
 
@@ -1090,6 +1093,7 @@ impl App {
                 .collect();
             (t, meshes)
         });
+        let marks = (cfg.chasers > 0 && hero.is_some()).then(|| effect(rr_play::MARK, cfg.chasers));
         let game = match (&cfg.goal, &hero) {
             (Some((gems, time, lives, collect, reach)), Some(_)) => {
                 let gems = rr_play::rules::gems_or_placed(
@@ -1157,6 +1161,8 @@ impl App {
             detail: cfg.detail,
             lamps,
             game,
+            marks,
+            mark_count: 0,
             hero_was: None,
             stumble: Default::default(),
             prof: Default::default(),
@@ -1212,6 +1218,14 @@ impl App {
             pass.set_vertex_buffer(1, mesh.inst.slice(..));
             self.drew(12 * game.left() as u64);
             pass.draw(0..36, 0..game.left() as u32);
+        }
+        if let Some(m) = &self.marks
+            && self.mark_count > 0
+        {
+            pass.set_vertex_buffer(0, m.vbuf.slice(..));
+            pass.set_vertex_buffer(1, m.inst.slice(..));
+            self.drew(12 * self.mark_count as u64);
+            pass.draw(0..36, 0..self.mark_count as u32);
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {
@@ -1501,6 +1515,15 @@ impl App {
             }
         }
         let mut mats = Vec::new();
+        // Marks over the chasers' heads, where they stand now.
+        if let Some(m) = &self.marks {
+            self.walkers.marks((now() / 1000.0) as f32, &mut mats);
+            self.mark_count = mats.len() / 16;
+            if !mats.is_empty() {
+                self.queue
+                    .write_buffer(&m.inst, 0, bytemuck::cast_slice(&mats));
+            }
+        }
         for (part, buf) in self.parts.iter().zip(&self.inst) {
             mats.clear();
             self.walkers.instances(part.node, &mut mats);

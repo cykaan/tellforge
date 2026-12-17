@@ -30,7 +30,8 @@ What is asked for but missing is mapped to the nearest thing the engine has, and
 Rules in `players/common/src/rules.rs`, apart from the character's own code:
 
 - done: chasers (zombies, police, "run"), getting to a place far away, holding out
-- next: chasers drawn so they stand out (a colour or a mark), and chasers in recipes
+- done: a red mark over each chaser
+- next: chasers in recipes
 - races: checkpoints and a best time
 
 ## 4. A summary that can be changed
