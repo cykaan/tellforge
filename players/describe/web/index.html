@@ -34,15 +34,19 @@ small{color:#8796ad}
 #unk{color:#9aa8bd;font-size:14px}
 #notes[hidden],#unk[hidden]{display:none}
 #cant{color:#ffb38a;font-size:14px}
+#langs{display:flex;gap:6px;justify-content:flex-end}
+#langs button{font:600 13px system-ui,sans-serif;min-height:32px;min-width:44px;border-radius:16px;border:1px solid #3c4a60;background:#152033;color:#d6deea}
+#langs button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a;color:#fff}
 </style></head>
 <body><main>
-<h1>Oyununu <span>anlat</span></h1>
-<p>Nasıl bir oyun istediğini düz Türkçe yaz. Ne anladığımı aşağıda gösteririm; doğruysa oyunu açarsın.</p>
-<label for="text" hidden>Oyunun anlatımı</label>
-<textarea id="text" placeholder="Örnek: Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun"></textarea>
-<div id="ex" aria-label="Örnekler"></div>
+<div id="langs" role="group" aria-label="Dil / Language / Мова"></div>
+<h1 id="h1"></h1>
+<p id="intro"></p>
+<label for="text" hidden id="lbl"></label>
+<textarea id="text"></textarea>
+<div id="ex"></div>
 <section aria-live="polite">
-  <h2>Anladığım oyun</h2>
+  <h2 id="got"></h2>
   <div id="name">…</div>
   <ul id="sum"></ul>
   <ul id="notes" hidden></ul>
@@ -50,25 +54,111 @@ small{color:#8796ad}
   <div id="aiSaid" hidden></div>
   <div id="cant" hidden></div>
 </section>
-<button id="ai" hidden>Yapay zekâ anlasın (serbest anlatım)</button>
-<button id="go" disabled>Onayla ve oyna</button>
-<button id="place" disabled>Haritada kendim yerleştireyim</button>
+<button id="ai" hidden></button>
+<button id="go" disabled></button>
+<button id="place" disabled></button>
 <div id="msg"></div>
-<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar/sis/fırtına, robot ve araba sayısı ("çok", "az" da olur), kovalayanlar (zombi, polis), görev (taş topla, hedefe ulaş, hayatta kal, yarış), hikâye ("anahtarı bulunca kapı açılsın, kapıya varınca kazanayım"), süre, can, kolay/zor. "Olmasın", "-sız" gibi olumsuzları ve Türkçe harfsiz yazımı da anlarım. Motorda olmayan bir şey istersen en yakınını koyar ve söylerim; anlamadığım kelimeleri gösteririm. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
+<small id="help"></small>
 </main>
 <script type="module">
-import init, { describe } from './describe.js';
+import init, { describe_in } from './describe.js';
 const $ = id => document.getElementById(id);
-const examples = [
-  'Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
-  'Karlı bir harabede kalabalığı izlemek istiyorum',
-  'Tepede gündüz 2 dakikada on iki altın topla, trafik olsun',
-  'Sakin bir sabah, 30 robot, karakterle gezeyim',
-  'Kıyamet sonrası gece, zombiler kovalasın, yağmur olmasın',
-  'Tepede 10 polis peşimde, 2 dakikada hedefe ulaş',
-  'Gece yağmurda 6 noktalı yarış',
-  'Gece, anahtarı bulunca kapı açılsın ve zombiler kovalasın, kapıya varınca kazanayım',
-];
+// The page's words in Turkish, English and Ukrainian. Games can be told in any of the three,
+// whichever the page shows; what was understood is said in the page's language.
+const T = {
+  tr: {
+    title: 'Rustreal: Oyununu anlat', h1: 'Oyununu <span>anlat</span>',
+    intro: 'Nasıl bir oyun istediğini yaz (Türkçe, İngilizce ya da Ukraynaca). Ne anladığımı aşağıda gösteririm; doğruysa oyunu açarsın.',
+    lbl: 'Oyunun anlatımı', ph: 'Örnek: Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
+    got: 'Anladığım oyun', ai: 'Yapay zekâ anlasın (serbest anlatım)', thinking: 'Yapay zekâ düşünüyor…',
+    go: 'Onayla ve oyna', place: 'Haritada kendim yerleştireyim', unk: 'Anlamadığım kelimeler: ',
+    first: 'Önce oyununu yaz.', aiSaid: 'Yapay zekâ şöyle anladı: ', cant: 'Motor şimdilik bunları yapamıyor: ',
+    noAi: 'Yapay zekâya izin verilmedi; kurallı çevirici çalışmaya devam ediyor.', busy: 'Yapay zekâ şu an meşgul, biraz sonra tekrar dene.',
+    aiFail: 'Yapay zekâ cevap veremedi: ', fail: 'Çevirici açılamadı: ',
+    help: 'Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar/sis/fırtına, robot ve araba sayısı ("çok", "az" da olur), kovalayanlar (zombi, polis, asker, hayalet, haydut), görev (taş topla, hedefe ulaş, hayatta kal, yarış), hikâye ("anahtarı bulunca kapı açılsın, kapıya varınca kazanayım"), süre, can, kolay/zor, köpek ve kediler, "tavşan olarak oynayayım", araba sürmek, helikopter. "Olmasın", "-sız" gibi olumsuzları ve Türkçe harfsiz yazımı da anlarım. Motorda olmayan bir şey istersen en yakınını koyar ve söylerim; anlamadığım kelimeleri gösteririm.',
+    ex: [
+      'Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
+      'Karlı bir harabede kalabalığı izlemek istiyorum',
+      'Tepede gündüz 2 dakikada on iki altın topla, trafik olsun',
+      'Kıyamet sonrası gece, zombiler kovalasın, yağmur olmasın',
+      'Tepede 10 polis peşimde, 2 dakikada hedefe ulaş',
+      'Gece yağmurda 6 noktalı yarış',
+      'Gece, anahtarı bulunca kapı açılsın ve zombiler kovalasın, kapıya varınca kazanayım',
+      'Tavşan olarak oynayayım, sokakta kediler olsun',
+    ],
+  },
+  en: {
+    title: 'Rustreal: Tell your game', h1: 'Tell your <span>game</span>',
+    intro: 'Write what kind of game you want (in English, Turkish or Ukrainian). I show below what I understood; if it is right, open the game.',
+    lbl: 'The game, told', ph: 'For example: a rainy night in town, collect 10 gems in 3 minutes, 15 cars, 3 lives',
+    got: 'The game I understood', ai: 'Let the AI understand it (free description)', thinking: 'The AI is thinking…',
+    go: 'Looks right, play', place: 'Let me place things on the map', unk: 'Words I did not understand: ',
+    first: 'Write your game first.', aiSaid: 'The AI understood it as: ', cant: 'The engine cannot do these yet: ',
+    noAi: 'The AI was not allowed; the rule-based translator keeps working.', busy: 'The AI is busy right now, try again in a moment.',
+    aiFail: 'The AI could not answer: ', fail: 'The translator could not start: ',
+    help: 'What I understand: the map (town, hills, ruins), night or day, rain, snow, fog, storms, how many robots and cars ("many", "few" too), chasers (zombies, police, soldiers, ghosts, bandits), a goal (collect gems, reach the target, survive, a race), a story ("when I find the key the door opens, reach the door to win"), time, lives, easy or hard, dogs and cats, "play as a rabbit", driving cars, a helicopter. I understand "no", "without" and "not" too. If you ask for something the engine cannot do, I put the closest thing and say so; I show the words I did not understand.',
+    ex: [
+      'A rainy night in town, collect 10 gems in 3 minutes, 15 cars, 3 lives',
+      'I want to watch a crowd in snowy ruins',
+      'Hills by day, collect twelve gold coins in 2 minutes, with traffic',
+      'Post-apocalyptic night, zombies chase me, no rain',
+      '10 police chase me on the hills, reach the target in 2 minutes',
+      'A race with 6 checkpoints on a rainy night',
+      'At night, when I find the key the door opens and zombies chase me, reach the door to win',
+      'Play as a rabbit, with cats on the street',
+    ],
+  },
+  uk: {
+    title: 'Rustreal: Розкажи свою гру', h1: 'Розкажи свою <span>гру</span>',
+    intro: 'Напиши, яку гру ти хочеш (українською, англійською чи турецькою). Нижче я покажу, що зрозумів; якщо все правильно, відкривай гру.',
+    lbl: 'Опис гри', ph: 'Наприклад: дощова ніч у місті, збери 10 каменів за 3 хвилини, 15 машин, 3 життя',
+    got: 'Гра, яку я зрозумів', ai: 'Нехай зрозуміє ШІ (вільний опис)', thinking: 'ШІ думає…',
+    go: 'Все вірно, грати', place: 'Розставлю речі на мапі сам', unk: 'Слова, яких я не зрозумів: ',
+    first: 'Спершу опиши гру.', aiSaid: 'ШІ зрозумів так: ', cant: 'Рушій поки що цього не вміє: ',
+    noAi: 'ШІ не дозволено; перекладач за правилами працює далі.', busy: 'ШІ зараз зайнятий, спробуй трохи згодом.',
+    aiFail: 'ШІ не зміг відповісти: ', fail: 'Перекладач не запустився: ',
+    help: 'Що я розумію: мапу (місто, пагорби, руїни), ніч чи день, дощ, сніг, туман, грозу, скільки роботів і машин ("багато", "мало" теж), переслідувачів (зомбі, поліція, солдати, привиди, бандити), завдання (зібрати камінці, дістатися мети, вижити, гонка), історію ("коли знайду ключ, відчиняться двері; дійду до дверей і виграю"), час, життя, легко чи важко, собак і котів, "граю за кролика", кермування машиною, гелікоптер. Розумію й заперечення ("без", "не", "немає"). Якщо попросиш те, чого рушій ще не вміє, я поставлю найближче і скажу про це; слова, яких не зрозумів, покажу.',
+    ex: [
+      'Дощова ніч у місті, збери 10 каменів за 3 хвилини, 15 машин, 3 життя',
+      'Хочу дивитися на натовп у сніжних руїнах',
+      'Пагорби вдень, збери дванадцять монет за 2 хвилини, з трафіком',
+      'Постапокаліптична ніч, зомбі женуться за мною, без дощу',
+      '10 поліцейських женуться за мною на пагорбах, дістанься до мети за 2 хвилини',
+      'Гонка з 6 контрольними точками дощової ночі',
+      'Вночі, коли знайду ключ, відчиняться двері і зомбі женуться за мною, дійду до дверей і виграю',
+      'Граю за кролика, на вулиці коти',
+    ],
+  },
+};
+const pick = () => {
+  const q = new URLSearchParams(location.search).get('lang');
+  let saved = null;
+  try { saved = localStorage.getItem('rr-lang'); } catch (e) {}
+  const nav = (navigator.language || '').slice(0, 2);
+  const want = q || saved || (nav === 'tr' ? 'tr' : nav === 'uk' || nav === 'ru' ? 'uk' : 'en');
+  return T[want] ? want : 'tr';
+};
+let lang = pick();
+const t = () => T[lang];
+const words = () => {
+  document.documentElement.lang = lang;
+  document.title = t().title;
+  $('h1').innerHTML = t().h1; $('intro').textContent = t().intro; $('lbl').textContent = t().lbl;
+  $('text').placeholder = t().ph; $('got').textContent = t().got; $('ai').textContent = t().ai;
+  $('go').textContent = t().go; $('place').textContent = t().place; $('help').textContent = t().help;
+  $('ex').replaceChildren(...t().ex.map(e => {
+    const b = document.createElement('button');
+    b.textContent = e;
+    b.onclick = () => { $('text').value = e; show(); };
+    return b;
+  }));
+  $('langs').replaceChildren(...[['tr', 'TR'], ['en', 'EN'], ['uk', 'UA']].map(([code, label]) => {
+    const b = document.createElement('button');
+    b.textContent = label; b.setAttribute('aria-pressed', code === lang);
+    b.onclick = () => { lang = code; try { localStorage.setItem('rr-lang', code); } catch (e) {} words(); show(); };
+    return b;
+  }));
+};
 let plan = null;
 // What the AI made of a free description: the short form the translator reads, and what this
 // engine cannot do yet. Typing again goes back to the translator alone.
@@ -79,30 +169,25 @@ const show = () => {
 };
 const render = t => {
   if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('notes').hidden = true; $('unk').hidden = true; $('go').disabled = true; $('place').disabled = true; return; }
-  plan = JSON.parse(describe(t));
+  plan = JSON.parse(describe_in(t, lang));
   $('name').textContent = plan.name;
   const items = list => list.map(l => { const li = document.createElement('li'); li.textContent = l; return li; });
   $('sum').replaceChildren(...items(plan.summary));
   // What the engine does instead of what it cannot do yet, and the words it did not understand.
   $('notes').replaceChildren(...items(plan.notes)); $('notes').hidden = !plan.notes.length;
-  $('unk').textContent = plan.unknown.length ? 'Anlamadığım kelimeler: ' + plan.unknown.join(', ') : '';
+  $('unk').textContent = plan.unknown.length ? T[lang].unk + plan.unknown.join(', ') : '';
   $('unk').hidden = !plan.unknown.length;
   $('go').disabled = false;
   $('place').disabled = plan.settings.player === null; // placing is for a game someone plays
 };
+words();
 init().then(() => {
-  for (const e of examples) {
-    const b = document.createElement('button');
-    b.textContent = e;
-    b.onclick = () => { $('text').value = e; show(); };
-    $('ex').append(b);
-  }
   $('text').addEventListener('input', show);
   show();
-}).catch(e => { $('msg').textContent = 'Çevirici açılamadı: ' + e; });
+}).catch(e => { $('msg').textContent = t().fail + e; });
 // Free descriptions: an AI (Claude, inside claude.ai) rewrites them in the short form the
 // translator reads, so the summary and the game come from the same place as always.
-const ASK = `You turn a description of a small 3D game, written in Turkish, into a short form that a simple
+const ASK = `You turn a description of a small 3D game, written in Turkish, English or Ukrainian, into a short form that a simple
 rule-based translator reads. The engine can ONLY set these things:
 - map: exactly one of "mahalle" (ordinary town in autumn), "tepe" (hilly town, Malatya), "harabe" (ruined town after the end of the world, winter)
 - time: "gece" or "gündüz"
@@ -117,7 +202,7 @@ rule-based translator reads. The engine can ONLY set these things:
 Write the short form as comma-separated Turkish pieces in this order, e.g.:
 "tepe, gece, yoğun kar, 40 robot, 6 zombi, 10 araba, karakterle oyna, hedefe ulaş, 3 dakika, 3 can"
 Map what the person asks to the nearest of these (monsters, police, anyone chasing -> zombi; escaping to safety -> hedefe ulaş; a city at night with rain -> mahalle, gece, yağmur; collecting coins, gold, treasure -> taş). Use numbers in digits.
-Everything they ask that the engine cannot do (weapons, saving, other places, flying, ...) goes in "cannot", each as a short plain Turkish phrase, with no apology.
+Everything they ask that the engine cannot do (saving, other places, ...) goes in "cannot", each as a short plain phrase in @LANG@, with no apology.
 Answer only JSON: {"short": "...", "cannot": ["..."]}
 
 The description:
@@ -127,36 +212,36 @@ The description:
   $('ai').hidden = false;
   $('ai').onclick = async () => {
     const t = $('text').value.trim();
-    if (!t) { $('msg').textContent = 'Önce oyununu yaz.'; return; }
-    $('ai').disabled = true; $('ai').textContent = 'Yapay zekâ düşünüyor…'; $('msg').textContent = '';
+    if (!t) { $('msg').textContent = T[lang].first; return; }
+    $('ai').disabled = true; $('ai').textContent = T[lang].thinking; $('msg').textContent = '';
     try {
-      const a = await sample.json(ASK + t, { modelTier: 'quick' });
+      const a = await sample.json(ASK.replace('@LANG@', { tr: 'Turkish', en: 'English', uk: 'Ukrainian' }[lang]) + t, { modelTier: 'quick' });
       if (!a || typeof a.short !== 'string') throw { message: 'boş cevap' };
       ai = a;
       render(a.short);
-      $('aiSaid').textContent = 'Yapay zekâ şöyle anladı: “' + a.short + '”';
+      $('aiSaid').textContent = T[lang].aiSaid + '“' + a.short + '”';
       $('aiSaid').hidden = false;
       const cant = Array.isArray(a.cannot) ? a.cannot.filter(x => typeof x === 'string' && x) : [];
-      $('cant').textContent = cant.length ? 'Motor şimdilik bunları yapamıyor: ' + cant.join(', ') : '';
+      $('cant').textContent = cant.length ? T[lang].cant + cant.join(', ') : '';
       $('cant').hidden = !cant.length;
     } catch (e) {
-      $('msg').textContent = e && e.code === 'not_granted' ? 'Yapay zekâya izin verilmedi; kurallı çevirici çalışmaya devam ediyor.'
-        : e && e.code === 'rate_limited' ? 'Yapay zekâ şu an meşgul, biraz sonra tekrar dene.'
-        : 'Yapay zekâ cevap veremedi: ' + ((e && e.message) || e);
+      $('msg').textContent = e && e.code === 'not_granted' ? T[lang].noAi
+        : e && e.code === 'rate_limited' ? T[lang].busy
+        : T[lang].aiFail + ((e && e.message) || e);
       if (e && e.code === 'not_granted') $('ai').hidden = true;
     } finally {
-      $('ai').disabled = false; $('ai').textContent = 'Yapay zekâ anlasın (serbest anlatım)';
+      $('ai').disabled = false; $('ai').textContent = T[lang].ai;
     }
   };
 }).catch(() => {});
 // The editor: the same game, its map seen from above, things and the start placed by tapping.
 $('place').onclick = () => {
   if (!plan) return;
-  location.href = plan.base + '/index.html?p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
+  location.href = plan.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
 };
 $('go').onclick = () => {
   if (!plan) return;
-  location.href = plan.base + '/index.html?p=' + encodeURIComponent(JSON.stringify(plan.settings));
+  location.href = plan.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify(plan.settings));
 };
 </script>
 </body></html>

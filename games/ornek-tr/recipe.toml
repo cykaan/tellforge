@@ -1,0 +1,47 @@
+# Türkçe ayar adlarıyla bir tarif: gece, kıyamet sonrası bir mahallede 2 dakika dayan.
+# On polis yakına gelince seni kovalar; köpekler ortalıkta dolaşır, tavşan olarak da oynanabilir.
+# Türkçe harfli ayar adları tırnakla yazılır ("görev"); harfsiz yazımı da olur (gorev).
+ad = "Polisten kaçış"
+
+[harita]
+osm = "../mahalle/ornek_mahalle.osm"
+mevsim = "kış"
+yikim = "apocalyptic"
+yikim_duzeyi = 0.8
+
+[oyuncu]
+model = "../kahraman/kahraman.kimilti"
+dur = "bekle"
+yuru = "yürü"
+kos = "koş"
+hareketler = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+
+[[kalabalik]]
+model = "../mahalle/walker.kimilti"
+sayi = 60
+aralik = 10
+kovalayanlar = 10
+kovalayan_gorunusu = "polis"
+hayvanlar = 6
+hayvan = "köpek"
+
+[isik]
+saat = "gece"
+
+[gorev]
+topla = 0
+sure = 120
+can = 3
+
+[vucutlar]
+polis = "../bodies/polis.kimilti"
+"köpek" = "../bodies/kopek.kimilti"
+
+[karakterler."tavşan"]
+model = "../karakterler/tavsan.kimilti"
+dur = "bekle"
+yuru = "yürü"
+kos = "koş"
+hareketler = ["zıpla 2", "tekme", "selam"]
+yurume_hizi = 0.9
+kosma_hizi = 3.3

@@ -1,0 +1,46 @@
+# A recipe with English setting names: hold out for two minutes in a ruined town at night.
+# Ten police chase you once you are near; dogs walk about; you can also play as the rabbit.
+name = "Run from the police"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "winter"
+ruin = "apocalyptic"
+ruin_level = 0.8
+
+[player]
+model = "../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 60
+spacing = 10
+chasers = 10
+chaser_look = "police"
+animals = 6
+animal = "dog"
+
+[light]
+time = "night"
+
+[goal]
+collect = 0
+time = 120
+lives = 3
+
+[bodies]
+police = "../bodies/polis.kimilti"
+dog = "../bodies/kopek.kimilti"
+
+[characters.rabbit]
+model = "../karakterler/tavsan.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 0.9
+run_speed = 3.3

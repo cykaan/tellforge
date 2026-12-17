@@ -1,7 +1,10 @@
 //! A game told in plain Turkish, turned into a plan the factory and the players understand: which
 //! map, day or night, the weather, how many walkers and cars, whether someone plays, and the goal.
-//! It knows a fixed set of words (no AI): what it does not understand it leaves at the defaults,
+//! It knows a fixed set of words (no AI; English and Ukrainian are said again in Turkish first,
+//! see `lang`): what it does not understand it leaves at the defaults,
 //! and it says what it understood (`Plan::summary`), so the person can check before playing.
+
+use crate::lang::{Lang, UNKNOWN, en_count, thing_name, to_turkish, uk_count};
 
 /// The maps games can be made on (built in advance).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -350,6 +353,7 @@ fn much(words: &[Word], i: usize, used: &mut [bool]) -> Option<Much> {
             };
             if let Some((n, len)) = number_at(words, start)
                 && start + len + gap == i
+                && words[start].part == words[i].part
             {
                 used[start..start + len].iter_mut().for_each(|u| *u = true);
                 return Some(Much::Num(n));
@@ -359,6 +363,9 @@ fn much(words: &[Word], i: usize, used: &mut [bool]) -> Option<Much> {
             continue;
         };
         let w = &words[k];
+        if w.part != words[i].part {
+            continue;
+        }
         let said = if eq(w, &["çok", "bol", "birçok", "sayısız", "fazla", "dolu"]) {
             Some(Much::Many)
         } else if eq(w, &["az", "biraz", "birkaç", "tek"]) {
@@ -1254,65 +1261,269 @@ pub fn describe(text: &str) -> Plan {
     p
 }
 
-/// A rule's "when" in plain Turkish.
-fn told_when(w: &str) -> String {
+/// A rule's "when", said plainly.
+fn told_when(w: &str, l: Lang) -> String {
     match w.split_once(' ') {
-        Some(("aldı", n)) => format!("{n} alınınca"),
-        Some(("ulaştı", n)) => format!("{n} yerine varınca"),
-        _ if w == "hepsi" => "hepsi alınınca".into(),
+        Some(("aldı", n)) => {
+            let n = thing_name(n, l);
+            match l {
+                Lang::Tr => format!("{n} alınınca"),
+                Lang::En => format!("when the {n} is taken"),
+                Lang::Uk => format!("коли взято {n}"),
+            }
+        }
+        Some(("ulaştı", n)) => {
+            let n = thing_name(n, l);
+            match l {
+                Lang::Tr => format!("{n} yerine varınca"),
+                Lang::En => format!("on reaching the {n}"),
+                Lang::Uk => format!("коли дійдеш до: {n}"),
+            }
+        }
+        _ if w == "hepsi" => l
+            .pick(
+                "hepsi alınınca",
+                "when everything is taken",
+                "коли все зібрано",
+            )
+            .into(),
         _ => w.into(),
     }
 }
 
-/// What a rule does, in plain Turkish.
-fn told_do(d: &str) -> String {
+/// What a rule does, said plainly.
+fn told_do(d: &str, l: Lang) -> String {
     match d.split_once(' ') {
-        Some(("göster", n)) => format!("{n} ortaya çıkar"),
-        Some(("kovalayan", n)) => format!("{} robot kovalamaya başlar", n.trim_start_matches('+')),
-        Some(("can", _)) => "bir can kazanırsın".into(),
-        Some(("süre", n)) => format!("{} saniye eklenir", n.trim_start_matches('+')),
-        Some(("söyle", t)) => format!("ekranda: “{t}”"),
-        _ if d == "kazan" => "kazanırsın".into(),
-        _ if d == "kaybet" => "kaybedersin".into(),
+        Some(("göster", n)) => {
+            let n = thing_name(n, l);
+            match l {
+                Lang::Tr => format!("{n} ortaya çıkar"),
+                Lang::En => format!("the {n} appears"),
+                Lang::Uk => format!("з'являється: {n}"),
+            }
+        }
+        Some(("kovalayan", n)) => {
+            let n = n.trim_start_matches('+');
+            match l {
+                Lang::Tr => format!("{n} robot kovalamaya başlar"),
+                Lang::En => format!("{n} robots start chasing you"),
+                Lang::Uk => format!("{n} роботів починають гнатися за тобою"),
+            }
+        }
+        Some(("can", _)) => l
+            .pick("bir can kazanırsın", "you get a life", "ти отримуєш життя")
+            .into(),
+        Some(("süre", n)) => {
+            let n = n.trim_start_matches('+');
+            match l {
+                Lang::Tr => format!("{n} saniye eklenir"),
+                Lang::En => format!("{n} seconds are added"),
+                Lang::Uk => format!("додається {n} секунд"),
+            }
+        }
+        Some(("söyle", t)) => format!(
+            "{}: “{}”",
+            l.pick("ekranda", "on screen", "на екрані"),
+            say_in(t, l)
+        ),
+        _ if d == "kazan" => l.pick("kazanırsın", "you win", "ти перемагаєш").into(),
+        _ if d == "kaybet" => l.pick("kaybedersin", "you lose", "ти програєш").into(),
         _ => d.into(),
     }
+}
+
+/// What a rule says on screen, in a language: "Kale açıldı!" is the one the reader makes.
+fn say_in(t: &str, l: Lang) -> String {
+    match t.strip_suffix(" açıldı!") {
+        Some(name) if l != Lang::Tr => {
+            let n = thing_name(&name.to_lowercase(), l);
+            match l {
+                Lang::En => format!("The {n} is open!"),
+                _ => format!("Відкрито: {n}!"),
+            }
+        }
+        _ => t.to_string(),
+    }
+}
+
+/// A note (made in Turkish while reading) in a language.
+pub fn note_in(note: &str, l: Lang) -> String {
+    if l == Lang::Tr {
+        return note.to_string();
+    }
+    if let Some(name) = note.strip_suffix(" haritası henüz yok; yerine mahalle") {
+        let (en, uk) = match name {
+            "Orman" => ("A forest", "Лісу"),
+            "Sahil" => ("A beach", "Пляжу"),
+            "Çöl" => ("A desert", "Пустелі"),
+            _ => ("A village", "Села"),
+        };
+        return match l {
+            Lang::En => format!("{en} map is not there yet; a town instead"),
+            _ => format!("{uk} ще немає; замість нього місто"),
+        };
+    }
+    const NOTES: &[(&str, &str, &str)] = &[
+        (
+            "Sis henüz yok; yerine hafif yağmur (hava puslanır)",
+            "There is no fog yet; light rain instead (the air turns hazy)",
+            "Туману ще немає; замість нього легкий дощ (повітря стає імлистим)",
+        ),
+        (
+            "Toplanacak her şey taş olarak konur",
+            "Everything to collect is placed as gems",
+            "Усе, що треба зібрати, з'являється як камінці",
+        ),
+        (
+            "Uçak yerine helikopter var: yerinde kalkar, her yere iner",
+            "A helicopter instead of a plane: it takes off on the spot and lands anywhere",
+            "Замість літака гелікоптер: злітає з місця і сідає будь-де",
+        ),
+        (
+            "Birden çok oyuncu henüz yok",
+            "More than one player is not there yet",
+            "Гри кількох гравців ще немає",
+        ),
+        (
+            "Kaydetme henüz yok",
+            "Saving is not there yet",
+            "Збереження ще немає",
+        ),
+        (
+            "Oynanan karakter olmadan görev olamaz; görev kaldırıldı",
+            "A goal needs a character to play; the goal was taken out",
+            "Без персонажа завдання не буває; завдання прибрано",
+        ),
+    ];
+    match NOTES.iter().find(|n| n.0 == note) {
+        Some((_, en, uk)) => l.pick("", en, uk).to_string(),
+        None => note.to_string(),
+    }
+}
+
+/// A game told in Turkish, English or Ukrainian (`None`: whichever it is written in): the plan,
+/// and the language it was told in. Words not understood are listed as written.
+pub fn describe_in(text: &str, lang: Option<Lang>) -> (Plan, Lang) {
+    let lang = lang.unwrap_or_else(|| Lang::detect(text));
+    if lang == Lang::Tr {
+        return (describe(text), lang);
+    }
+    let mut p = describe(&to_turkish(text, lang));
+    p.unknown = p
+        .unknown
+        .iter()
+        .filter_map(|u| u.strip_prefix(UNKNOWN).map(str::to_string))
+        .collect();
+    (p, lang)
 }
 
 impl Plan {
     /// What was understood, line by line, in plain Turkish.
     pub fn summary(&self) -> Vec<String> {
-        let mut out = vec![self.base.told().to_string()];
+        self.summary_in(Lang::Tr)
+    }
+
+    /// What was understood, line by line, in a language.
+    pub fn summary_in(&self, l: Lang) -> Vec<String> {
+        let mut out = vec![match (self.base, l) {
+            (b, Lang::Tr) => b.told().to_string(),
+            (Base::Mahalle, Lang::En) => "A town in autumn".into(),
+            (Base::Tepe, Lang::En) => "A hilly town in Malatya".into(),
+            (Base::Harabe, Lang::En) => {
+                "A ruined town after the end of the world, in winter".into()
+            }
+            (Base::Mahalle, _) => "Осіннє місто".into(),
+            (Base::Tepe, _) => "Місто на пагорбах у Малатії".into(),
+            (Base::Harabe, _) => "Зруйноване місто після кінця світу, взимку".into(),
+        }];
         let sky = match (self.night, self.weather) {
-            (false, None) => "Gündüz, hava açık".to_string(),
-            (true, None) => "Gece, sokak lambaları yanık".to_string(),
-            (n, Some((kind, a))) => format!(
-                "{}, {} {}",
-                if n { "Gece" } else { "Gündüz" },
-                if a < 0.5 {
-                    "hafif"
-                } else if a > 0.9 {
-                    "yoğun"
+            (false, None) => l
+                .pick("Gündüz, hava açık", "Day, clear sky", "День, ясно")
+                .to_string(),
+            (true, None) => l
+                .pick(
+                    "Gece, sokak lambaları yanık",
+                    "Night, the street lamps are on",
+                    "Ніч, горять ліхтарі",
+                )
+                .to_string(),
+            (n, Some((kind, a))) => {
+                let when = if n {
+                    l.pick("Gece", "Night", "Ніч")
                 } else {
-                    "orta"
-                },
-                if kind == "rain" { "yağmur" } else { "kar" }
-            ),
+                    l.pick("Gündüz", "Day", "День")
+                };
+                let much = if a < 0.5 {
+                    l.pick("hafif", "light", "легкий")
+                } else if a > 0.9 {
+                    l.pick("yoğun", "heavy", "сильний")
+                } else {
+                    l.pick("orta", "moderate", "помірний")
+                };
+                let what = if kind == "rain" {
+                    l.pick("yağmur", "rain", "дощ")
+                } else {
+                    l.pick("kar", "snow", "сніг")
+                };
+                format!("{when}, {much} {what}")
+            }
         };
         out.push(sky);
-        out.push(format!("{} robot sokaklarda yürüyor", self.walkers));
+        out.push(match l {
+            Lang::Tr => format!("{} robot sokaklarda yürüyor", self.walkers),
+            Lang::En => format!(
+                "{} walking the streets",
+                en_count(self.walkers, "robot", "robots")
+            ),
+            Lang::Uk => format!(
+                "{} ходять вулицями",
+                uk_count(self.walkers, "робот", "роботи", "роботів")
+            ),
+        });
         if self.chasers > 0 && self.player {
-            out.push(format!(
-                "{} tanesi{} yakına gelince seni kovalıyor (koşarak kaçabilirsin)",
-                self.chasers,
-                match self.chaser_look {
-                    Some("zombi") => " (kolları önde, yeşil tenli zombiler)",
-                    Some("polis") => " (şapkalı, rozetli polisler)",
-                    Some("asker") => " (miğferli, çantalı askerler)",
-                    Some("hayalet") => " (beyaz çarşaflı hayaletler)",
-                    Some("haydut") => " (yüzü bandanalı haydutlar)",
-                    _ => "",
-                }
-            ));
+            let look = |tr: &'static str, en: &'static str, uk: &'static str| l.pick(tr, en, uk);
+            let what = match self.chaser_look {
+                Some("zombi") => look(
+                    " (kolları önde, yeşil tenli zombiler)",
+                    " (green-skinned zombies, arms out in front)",
+                    " (зеленошкірі зомбі з витягнутими руками)",
+                ),
+                Some("polis") => look(
+                    " (şapkalı, rozetli polisler)",
+                    " (police with caps and badges)",
+                    " (поліцейські в кашкетах і з жетонами)",
+                ),
+                Some("asker") => look(
+                    " (miğferli, çantalı askerler)",
+                    " (soldiers with helmets and packs)",
+                    " (солдати в шоломах і з рюкзаками)",
+                ),
+                Some("hayalet") => look(
+                    " (beyaz çarşaflı hayaletler)",
+                    " (ghosts in white sheets)",
+                    " (привиди в білих простирадлах)",
+                ),
+                Some("haydut") => look(
+                    " (yüzü bandanalı haydutlar)",
+                    " (bandits with bandanas over their faces)",
+                    " (бандити з хустками на обличчях)",
+                ),
+                _ => "",
+            };
+            out.push(match l {
+                Lang::Tr => format!(
+                    "{} tanesi{what} yakına gelince seni kovalıyor (koşarak kaçabilirsin)",
+                    self.chasers
+                ),
+                Lang::En => format!(
+                    "{} of them{what} chase you once they are near (you can run away)",
+                    self.chasers
+                ),
+                Lang::Uk => format!(
+                    "{} з них{what} женуться за тобою, коли підходять близько (можна втекти бігом)",
+                    self.chasers
+                ),
+            });
         }
         if let Some(who) = self.play_as.filter(|_| self.player) {
             let icon = match who {
@@ -1320,60 +1531,119 @@ impl Plan {
                 "köpek" => "🐕",
                 _ => "🐈",
             };
-            out.push(format!(
-                "{icon} {} olarak oynuyorsun: zıplar, tekme atar, selam verir",
-                title(who)
-            ));
+            out.push(match l {
+                Lang::Tr => format!(
+                    "{icon} {} olarak oynuyorsun: zıplar, tekme atar, selam verir",
+                    title(who)
+                ),
+                Lang::En => format!(
+                    "{icon} You play as the {}: it leaps, kicks and waves",
+                    thing_name(who, l)
+                ),
+                Lang::Uk => format!(
+                    "{icon} Ти граєш як {}: стрибає, б'є лапою, вітається",
+                    thing_name(who, l)
+                ),
+            });
         }
         if self.heli && self.player {
             out.push(
-                "Yakında bir helikopter var: yanına gidip E ile (ya da 🚁 Bin) binip uçabilirsin"
-                    .to_string(),
+                l.pick(
+                    "Yakında bir helikopter var: yanına gidip E ile (ya da 🚁 Bin) binip uçabilirsin",
+                    "There is a helicopter nearby: walk up to it and press E (or 🚁 Get in) to fly",
+                    "Поруч є гелікоптер: підійди і натисни E (або 🚁 Сісти), щоб полетіти",
+                )
+                .to_string(),
             );
         }
         if self.animals > 0 {
-            out.push(format!(
-                "{} {} insanların arasında dolaşıyor",
-                self.animals,
-                if self.animal == "kedi" {
-                    "kedi"
-                } else {
-                    "köpek"
-                }
-            ));
+            let cat = self.animal == "kedi";
+            out.push(match l {
+                Lang::Tr => format!(
+                    "{} {} insanların arasında dolaşıyor",
+                    self.animals,
+                    if cat { "kedi" } else { "köpek" }
+                ),
+                Lang::En => format!(
+                    "{} walk about among the people",
+                    if cat {
+                        en_count(self.animals, "cat", "cats")
+                    } else {
+                        en_count(self.animals, "dog", "dogs")
+                    }
+                ),
+                Lang::Uk => format!(
+                    "{} гуляють серед людей",
+                    if cat {
+                        uk_count(self.animals, "кіт", "коти", "котів")
+                    } else {
+                        uk_count(self.animals, "собака", "собаки", "собак")
+                    }
+                ),
+            });
         }
-        out.push(if self.cars > 0 && self.player {
-            format!(
-                "{} araba yollarda; birine yaklaşıp E ile (ya da 🚗 Bin) binip sürebilirsin",
-                self.cars
-            )
-        } else if self.cars > 0 {
-            format!("{} araba yollarda", self.cars)
-        } else {
-            "Araba yok".to_string()
+        out.push(match (self.cars, self.player, l) {
+            (0, _, _) => l.pick("Araba yok", "No cars", "Машин немає").to_string(),
+            (n, true, Lang::Tr) => format!(
+                "{n} araba yollarda; birine yaklaşıp E ile (ya da 🚗 Bin) binip sürebilirsin"
+            ),
+            (n, true, Lang::En) => format!(
+                "{} on the roads; walk up to one and press E (or 🚗 Get in) to drive it",
+                en_count(n, "car", "cars")
+            ),
+            (n, true, Lang::Uk) => format!(
+                "{} на дорогах; підійди до будь-якої і натисни E (або 🚗 Сісти), щоб кермувати",
+                uk_count(n, "машина", "машини", "машин")
+            ),
+            (n, false, Lang::Tr) => format!("{n} araba yollarda"),
+            (n, false, Lang::En) => format!("{} on the roads", en_count(n, "car", "cars")),
+            (n, false, Lang::Uk) => {
+                format!("{} на дорогах", uk_count(n, "машина", "машини", "машин"))
+            }
         });
-        if self.player {
-            out.push("Sen bir karakteri oynuyorsun".to_string());
-        } else {
-            out.push("Sen izliyorsun (oynanan karakter yok)".to_string());
-        }
-        // The story: its things and rules, in plain Turkish.
+        out.push(
+            if self.player {
+                l.pick(
+                    "Sen bir karakteri oynuyorsun",
+                    "You play a character",
+                    "Ти граєш за персонажа",
+                )
+            } else {
+                l.pick(
+                    "Sen izliyorsun (oynanan karakter yok)",
+                    "You watch (no character to play)",
+                    "Ти спостерігаєш (персонажа немає)",
+                )
+            }
+            .to_string(),
+        );
+        // The story: its things and rules.
         for t in &self.things {
+            let kind = if t.zone {
+                l.pick("Yer", "Place", "Місце")
+            } else {
+                l.pick("Eşya", "Thing", "Річ")
+            };
+            let far = l.pick("m ötede", "m away", "м звідси");
+            let hidden = if t.hidden {
+                l.pick(", başta gizli", ", hidden at first", ", спершу схована")
+            } else {
+                ""
+            };
             out.push(format!(
-                "{}: {} ({} m ötede){}",
-                if t.zone { "Yer" } else { "Eşya" },
-                t.name,
-                t.metres as u32,
-                if t.hidden { ", başta gizli" } else { "" }
+                "{kind}: {} ({} {far}){hidden}",
+                thing_name(&t.name, l),
+                t.metres as u32
             ));
         }
         for r in &self.rules {
             out.push(format!(
-                "Kural: {} → {}",
-                told_when(&r.when),
+                "{}: {} → {}",
+                l.pick("Kural", "Rule", "Правило"),
+                told_when(&r.when, l),
                 r.then
                     .iter()
-                    .map(|d| told_do(d))
+                    .map(|d| told_do(d, l))
                     .collect::<Vec<_>>()
                     .join(", ")
             ));
@@ -1381,31 +1651,104 @@ impl Plan {
         if let Some(g) = self.goal {
             let ruled = !self.rules.is_empty();
             let hold = g.collect == 0 && !g.reach && !ruled;
+            let goal = l.pick("Görev", "Goal", "Завдання");
             let mut s = if ruled && g.collect == 0 {
-                "Görev: kuralların dediği".to_string()
-            } else if g.ordered {
                 format!(
-                    "Görev: {} kontrol noktasından sırayla geç (en iyi süren saklanır)",
-                    g.collect
+                    "{goal}: {}",
+                    l.pick(
+                        "kuralların dediği",
+                        "what the rules say",
+                        "те, що кажуть правила"
+                    )
                 )
+            } else if g.ordered {
+                match l {
+                    Lang::Tr => format!(
+                        "{goal}: {} kontrol noktasından sırayla geç (en iyi süren saklanır)",
+                        g.collect
+                    ),
+                    Lang::En => format!(
+                        "{goal}: pass {} checkpoints in order (your best time is kept)",
+                        g.collect
+                    ),
+                    Lang::Uk => format!(
+                        "{goal}: пройди {} контрольних точок по черзі (найкращий час зберігається)",
+                        g.collect
+                    ),
+                }
             } else if g.reach {
-                "Görev: uzaktaki hedefe ulaş (ok yolu gösterir)".to_string()
+                format!(
+                    "{goal}: {}",
+                    l.pick(
+                        "uzaktaki hedefe ulaş (ok yolu gösterir)",
+                        "reach the far target (the arrow shows the way)",
+                        "дістанься до далекої цілі (стрілка показує шлях)"
+                    )
+                )
             } else if hold {
-                "Görev: dayan".to_string()
+                format!("{goal}: {}", l.pick("dayan", "hold out", "протримайся"))
             } else {
-                format!("Görev: {} taş topla", g.collect)
+                match l {
+                    Lang::Tr => format!("{goal}: {} taş topla", g.collect),
+                    Lang::En => format!("{goal}: collect {}", en_count(g.collect, "gem", "gems")),
+                    Lang::Uk => format!(
+                        "{goal}: збери {}",
+                        uk_count(g.collect, "камінець", "камінці", "камінців")
+                    ),
+                }
             };
             if let Some(t) = g.seconds {
                 let (m, sec) = ((t / 60.0) as u32, (t % 60.0) as u32);
-                let how = if hold { " boyunca" } else { "de" };
-                s += &match (m, sec) {
-                    (0, s2) => format!(", {s2} saniye{how}"),
-                    (m, 0) => format!(", {m} dakika{}", if hold { " boyunca" } else { "da" }),
-                    (m, s2) => format!(", {m} dakika {s2} saniye{how}"),
+                s += &match l {
+                    Lang::Tr => {
+                        let how = if hold { " boyunca" } else { "de" };
+                        match (m, sec) {
+                            (0, s2) => format!(", {s2} saniye{how}"),
+                            (m, 0) => {
+                                format!(", {m} dakika{}", if hold { " boyunca" } else { "da" })
+                            }
+                            (m, s2) => format!(", {m} dakika {s2} saniye{how}"),
+                        }
+                    }
+                    Lang::En => {
+                        let time = match (m, sec) {
+                            (0, s2) => format!("{s2} s"),
+                            (m, 0) => en_count(m as usize, "minute", "minutes"),
+                            (m, s2) => format!("{m} min {s2} s"),
+                        };
+                        if hold {
+                            format!(" for {time}")
+                        } else {
+                            format!(" in {time}")
+                        }
+                    }
+                    Lang::Uk => {
+                        let time = match (m, sec) {
+                            (0, s2) => format!("{s2} с"),
+                            (m, 0) if hold => uk_count(m as usize, "хвилини", "хвилин", "хвилин"),
+                            (m, 0) => uk_count(m as usize, "хвилину", "хвилини", "хвилин"),
+                            (m, s2) => format!("{m} хв {s2} с"),
+                        };
+                        if hold {
+                            format!(" протягом {time}")
+                        } else {
+                            format!(" за {time}")
+                        }
+                    }
                 };
             }
-            if let Some(l) = g.lives {
-                s += &format!(", {l} can (robotlara değersen can gider)");
+            if let Some(lv) = g.lives {
+                s += &match l {
+                    Lang::Tr => format!(", {lv} can (robotlara değersen can gider)"),
+                    Lang::En => format!(
+                        ", {} (touching a robot costs one)",
+                        en_count(lv as usize, "life", "lives")
+                    ),
+                    Lang::Uk => format!(
+                        ", {} (дотик до робота забирає одне)",
+                        uk_count(lv as usize, "життя", "життя", "життів")
+                    ),
+                };
             }
             out.push(s);
         }
@@ -1414,6 +1757,35 @@ impl Plan {
 
     /// A short name for the game.
     pub fn name(&self) -> String {
+        self.name_in(Lang::Tr)
+    }
+
+    /// A short name for the game, in a language.
+    pub fn name_in(&self, l: Lang) -> String {
+        if l != Lang::Tr {
+            let mut parts: Vec<&str> = Vec::new();
+            match self.weather {
+                Some(("rain", _)) => parts.push(l.pick("", "Rainy", "Дощова")),
+                Some(_) => parts.push(l.pick("", "Snowy", "Сніжна")),
+                None => {}
+            }
+            if self.night {
+                parts.push(l.pick("", "night", "нічна"));
+            }
+            parts.push(match (self.goal, self.base) {
+                (Some(g), _) if g.ordered => l.pick("", "race", "гонка"),
+                (Some(g), _) if g.reach => l.pick("", "escape", "втеча"),
+                (Some(g), _) if g.collect == 0 && !self.rules.is_empty() => {
+                    l.pick("", "adventure", "пригода")
+                }
+                (Some(g), _) if g.collect == 0 => l.pick("", "survival", "виживання"),
+                (Some(_), _) => l.pick("", "gem hunt", "полювання на камінці"),
+                (None, Base::Tepe) => l.pick("", "hills", "пагорби"),
+                (None, Base::Harabe) => l.pick("", "ruins", "руїни"),
+                (None, Base::Mahalle) => l.pick("", "town", "місто"),
+            });
+            return title(&parts.join(" ").to_lowercase());
+        }
         let mut parts = Vec::new();
         match self.weather {
             Some(("rain", _)) => parts.push("Yağmurlu"),
@@ -1443,9 +1815,14 @@ impl Plan {
     /// The settings a player takes over a built game's (as JSON), so a game built in advance
     /// on this plan's map plays this plan.
     pub fn settings(&self) -> String {
+        self.settings_in(Lang::Tr)
+    }
+
+    /// The settings, with the game's name and what its rules say on screen in a language.
+    pub fn settings_in(&self, l: Lang) -> String {
         let mut s = format!(
             "{{\"name\":\"{}\",\"walkers\":{},\"chasers\":{},\"cars\":{},\"night\":{}",
-            self.name(),
+            self.name_in(l),
             self.walkers,
             self.chasers,
             self.cars,
@@ -1502,7 +1879,15 @@ impl Plan {
                 );
             }
             for r in &self.rules {
-                text += &format!("rule {} => {}\\n", r.when, r.then.join("; "));
+                let then: Vec<String> = r
+                    .then
+                    .iter()
+                    .map(|d| match d.strip_prefix("söyle ") {
+                        Some(t) => format!("söyle {}", say_in(t, l)),
+                        None => d.clone(),
+                    })
+                    .collect();
+                text += &format!("rule {} => {}\\n", r.when, then.join("; "));
             }
             s += &format!(",\"script\":\"{text}\"");
         } else {
@@ -1905,6 +2290,115 @@ mod tests {
         assert!(s.contains("\"weather\":[\"snow\",0.4]") && s.contains("\"walkers\":30"));
         assert!(
             s.contains("\"goal\":{\"collect\":8,\"time\":null,\"lives\":null,\"reach\":false,\"ordered\":false}")
+        );
+    }
+
+    /// The same games told in Turkish, English and Ukrainian come out the same.
+    #[test]
+    fn told_in_three_languages() {
+        let same = |tr: &str, en: &str, uk: &str| {
+            let a = describe(tr);
+            for (text, lang) in [(en, Lang::En), (uk, Lang::Uk)] {
+                let (b, found) = describe_in(text, None);
+                assert_eq!(found, lang, "{text}");
+                let key = |p: &Plan| {
+                    format!(
+                        "{:?}",
+                        (
+                            (p.base, p.night, p.weather.map(|w| w.0)),
+                            (p.chasers > 0, p.chaser_look, p.player),
+                            p.goal
+                                .map(|g| (g.collect, g.seconds, g.lives, g.reach, g.ordered)),
+                            (p.play_as, p.heli, p.animals > 0, p.cars > 0),
+                            p.things.iter().map(|t| &t.name).collect::<Vec<_>>(),
+                            &p.rules,
+                        )
+                    )
+                };
+                assert_eq!(
+                    key(&a),
+                    key(&b),
+                    "\n{tr}\n{text}\n{:?}",
+                    to_turkish(text, lang)
+                );
+            }
+        };
+        same(
+            "gece yağmur yağsın, 3 dakikada 12 taş topla, 3 canım olsun",
+            "rainy night, collect 12 gems in 3 minutes, 3 lives",
+            "вночі дощ, збери 12 каменів за 3 хвилини, 3 життя",
+        );
+        same(
+            "harabe, gece, 12 zombi, karakterle oyna, hayatta kal, 90 saniye",
+            "ruins at night, 12 zombies, play a character, survive 90 seconds",
+            "руїни, ніч, 12 зомбі, граю персонажем, виживи 90 секунд",
+        );
+        same(
+            "karlı bir tepe, trafik istemiyorum",
+            "a snowy hill, no traffic",
+            "сніжний пагорб, без трафіку",
+        );
+        same(
+            "20 polis peşimde, 3 dakikada hedefe ulaş",
+            "20 police chase me, reach the goal in 3 minutes",
+            "20 поліцейських женуться за мною, дістанься до мети за 3 хвилини",
+        );
+        same(
+            "tavşan olarak oynayayım, gece 5 taş topla",
+            "I want to play as a rabbit, collect 5 gems at night",
+            "хочу грати за кролика, вночі збери 5 каменів",
+        );
+        same(
+            "helikopterle uçayım",
+            "let me fly a helicopter",
+            "хочу літати на гелікоптері",
+        );
+        same(
+            "sokakta 5 kedi, araba süreyim",
+            "5 cats on the street, I want to drive a car",
+            "5 котів на вулиці, хочу кермувати машиною",
+        );
+        same(
+            "anahtarı alınca kapı açılsın ve zombiler kovalasın, kapıya ulaşınca kazan",
+            "when I take the key the door opens and zombies chase me, reach the door to win",
+            "коли візьму ключ, відчиняться двері і зомбі женуться за мною, дійду до дверей і виграю",
+        );
+        same(
+            "sandığı bul, sonra kuleye git, 3 dakika",
+            "find the chest, then go to the tower, 3 minutes",
+            "знайди скриню, потім іди до вежі, 3 хвилини",
+        );
+    }
+
+    #[test]
+    fn said_back_in_the_language_told() {
+        let (p, l) = describe_in("rainy night, collect 12 gems in 3 minutes, 3 lives", None);
+        let s = p.summary_in(l);
+        assert!(
+            s.iter()
+                .any(|x| x == "Night, moderate rain" || x.starts_with("Night,")),
+            "{s:?}"
+        );
+        assert!(
+            s.iter()
+                .any(|x| x
+                    == "Goal: collect 12 gems in 3 minutes, 3 lives (touching a robot costs one)"),
+            "{s:?}"
+        );
+        assert_eq!(p.name_in(l), "Rainy night gem hunt");
+        let (p, l) = describe_in("вночі збери 12 каменів за 3 хвилини, 3 життя", None);
+        let s = p.summary_in(l);
+        assert!(
+            s.iter()
+                .any(|x| x.starts_with("Завдання: збери 12 камінців за 3 хвилини")),
+            "{s:?}"
+        );
+        let (p, _) = describe_in("aliens with lasers at night", None);
+        assert_eq!(p.unknown, ["aliens", "lasers"]);
+        assert!(p.night);
+        assert_eq!(
+            note_in("Kaydetme henüz yok", Lang::Uk),
+            "Збереження ще немає"
         );
     }
 }

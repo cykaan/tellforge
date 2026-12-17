@@ -18,19 +18,34 @@ fn quoted(s: &str) -> String {
     out + "\""
 }
 
-/// What a description of a game means, as JSON.
+/// What a description of a game means, as JSON, said in Turkish.
 #[wasm_bindgen]
 pub fn describe(text: &str) -> String {
-    let plan = rr_play::describe::describe(text);
+    describe_in(text, "tr")
+}
+
+/// What a description (in Turkish, English or Ukrainian, whichever it is) means, as JSON, said
+/// in the page's language (`lang`: "tr", "en" or "uk"); "told_in" is the language it was written in.
+#[wasm_bindgen]
+pub fn describe_in(text: &str, lang: &str) -> String {
+    use rr_play::lang::Lang;
+    let say = Lang::of(lang).unwrap_or_default();
+    let (plan, told) = rr_play::describe::describe_in(text, None);
     let list = |l: &[String]| l.iter().map(|l| quoted(l)).collect::<Vec<_>>().join(",");
+    let notes: Vec<String> = plan
+        .notes
+        .iter()
+        .map(|n| rr_play::describe::note_in(n, say))
+        .collect();
     format!(
-        "{{\"base\":{},\"name\":{},\"summary\":[{}],\"notes\":[{}],\"unknown\":[{}],\"settings\":{}}}",
+        "{{\"base\":{},\"name\":{},\"told_in\":{},\"summary\":[{}],\"notes\":[{}],\"unknown\":[{}],\"settings\":{}}}",
         quoted(plan.base.name()),
-        quoted(&plan.name()),
-        list(&plan.summary()),
-        list(&plan.notes),
+        quoted(&plan.name_in(say)),
+        quoted(told.code()),
+        list(&plan.summary_in(say)),
+        list(&notes),
         list(&plan.unknown),
-        plan.settings()
+        plan.settings_in(say)
     )
 }
 
@@ -45,5 +60,10 @@ mod tests {
         assert!(j.contains("\"notes\":[\"Kaydetme") && j.contains("\"unknown\":[\"uzaylılar\"]"));
         assert!(j.contains("\"chasers\":8"));
         assert_eq!(super::quoted("a\"b\n"), "\"a\\\"b\\u000a\"");
+        let j = super::describe_in("вночі збери 5 каменів", "en");
+        assert!(
+            j.contains("\"told_in\":\"uk\"") && j.contains("Goal: collect 5 gems"),
+            "{j}"
+        );
     }
 }
