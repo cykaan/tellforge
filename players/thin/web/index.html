@@ -55,6 +55,17 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #end b{font-size:34px}
 #end span{color:#d6deea}
 #end button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
+/* The editor: a panel of what can be placed, marks over the map where things are. */
+#edit{position:fixed;left:0;right:0;bottom:0;padding:12px max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-bottom));background:rgba(10,16,28,.88);color:#fff;display:grid;gap:8px;z-index:2}
+#edit[hidden]{display:none}
+#edit span{color:#ffcfa8}
+#tools{display:flex;gap:8px;flex-wrap:wrap}
+#tools button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
+#tools .play{background:#1f8f5a;border-color:#1f8f5a}
+#marks{position:fixed;inset:0;pointer-events:none;z-index:1}
+#marks i{position:absolute;transform:translate(-50%,-100%);font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
+#marks i.zone{border-color:#2fd6c3}#marks i.item{border-color:#f5c02a}#marks i.start{border-color:#ff6a1a}
+.editing #hud{display:none}
 #prof{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 64px);padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.78);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;pointer-events:none;z-index:2}
 #prof[hidden]{display:none}
 #credits{position:fixed;top:calc(max(10px,env(safe-area-inset-top)) + 46px);right:max(12px,env(safe-area-inset-right));max-width:min(60vw,420px);text-align:right;font-size:11px;line-height:1.35;color:#fff;opacity:.8;text-shadow:0 1px 2px #000;pointer-events:none}
@@ -71,6 +82,11 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   <div id="msg">Yükleniyor…</div>
 </div>
 <div id="pad" aria-hidden="true"><i></i></div>
+<div id="marks" aria-hidden="true"></div>
+<div id="edit" hidden>
+  <b>Düzenle</b> <span id="edit-say">Yerleştireceğin şeyi seç, sonra haritaya dokun.</span>
+  <div id="tools"></div>
+</div>
 <div id="goal" hidden role="status"></div>
 <div id="credits" hidden></div>
 <div id="prof" hidden aria-live="off"></div>
@@ -256,6 +272,104 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     poll();
     document.body.classList.add('play');
   };
+  // The editor. `plan` is the told game; `player` the character's numbers (its start at 4 and 5).
+  const editor = (plan, player) => {
+    document.body.classList.add('editing');
+    $('edit').hidden = false;
+    // The told things, from the rules' own lines; placed ones have x y z, others "@metres".
+    const things = [], rules = [];
+    for (const line of String(plan.script || '').split('\n')) {
+      const w = line.trim().split(/\s+/);
+      if (w[0] === 'thing') things.push({ name: w[1], kind: w[2], at: w.length === 7 ? [+w[3], +w[4], +w[5]] : null, far: w.length === 5 ? w[3] : '@80', hidden: w[w.length - 1] === 'hidden' });
+      else if (w[0] === 'rule') rules.push(line.trim());
+    }
+    const start = { name: 'başlangıç', kind: 'start', at: player ? [player[4], 0, player[5]] : null };
+    const ITEMS = ['anahtar', 'sandık', 'kristal', 'iksir', 'mektup', 'kitap'], ZONES = ['kapı', 'çıkış', 'kule', 'kale', 'sığınak', 'liman'];
+    let pick = start, waiting = false;
+    const say = t => { $('edit-say').textContent = t; };
+    const tools = () => {
+      const box = $('tools'); box.replaceChildren();
+      for (const t of [start, ...things]) {
+        const b = document.createElement('button');
+        b.textContent = (t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + t.name + (t.at ? ' ✓' : '');
+        b.setAttribute('aria-pressed', t === pick);
+        b.onclick = () => { pick = t; say(t.name + ': haritada nereye konsun? Dokun.'); tools(); };
+        box.append(b);
+      }
+      const add = (kind, names) => {
+        const b = document.createElement('button');
+        b.textContent = kind === 'zone' ? '+ Yer' : '+ Eşya';
+        b.onclick = () => {
+          const name = names.find(n => !things.some(t => t.name === n)) || kind + things.length;
+          const t = { name, kind, at: null, far: '@80', hidden: false };
+          things.push(t); pick = t; say(name + ' eklendi: haritada nereye konsun? Dokun.'); tools();
+        };
+        box.append(b);
+      };
+      add('item', ITEMS); add('zone', ZONES);
+      const go = document.createElement('button');
+      go.className = 'play'; go.textContent = 'Oyna';
+      go.onclick = play; box.append(go);
+    };
+    // Rules: as told; with none, the same as the told story would make (see describe::story).
+    const play = () => {
+      let rs = rules.slice();
+      const items = things.filter(t => t.kind === 'item'), zones = things.filter(t => t.kind === 'zone');
+      if (!rs.length && things.length) {
+        if (items.length && zones.length) {
+          const z = zones[zones.length - 1];
+          z.hidden = true;
+          rs.push(`rule aldı ${items[0].name} => göster ${z.name}; söyle ${z.name} açıldı!`, `rule ulaştı ${z.name} => kazan`);
+        } else if (zones.length) rs.push(`rule ulaştı ${zones[zones.length - 1].name} => kazan`);
+        else rs.push('rule hepsi => kazan');
+      }
+      const lines = things.map(t => `thing ${t.name} ${t.kind} ${t.at ? t.at.map(v => v.toFixed(2)).join(' ') : t.far} ${t.hidden ? 'hidden' : 'shown'}`);
+      const next = { ...plan, edit: false };
+      if (things.length) {
+        next.script = [...lines, ...rs].join('\n') + '\n';
+        next.goal = plan.goal || { collect: 0, time: null, lives: null };
+      }
+      if (player) next.player = [...player.slice(0, 4), start.at ? start.at[0] : player[4], start.at ? start.at[2] : player[5], ...player.slice(6)];
+      location.search = '?p=' + encodeURIComponent(JSON.stringify(next));
+    };
+    // A tap on the map asks the player for the ground under it.
+    const cv = $('rr');
+    cv.addEventListener('pointerup', e => {
+      if (!pick || waiting) return;
+      const r = cv.getBoundingClientRect();
+      window.RR_PICKED = null;
+      window.RR_PICK = [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2];
+      waiting = true;
+      const wait = () => {
+        const got = window.RR_PICKED;
+        if (!got) return requestAnimationFrame(wait);
+        waiting = false;
+        if (got[3]) { pick.at = [got[0], got[1], got[2]]; say(pick.name + ' yerleştirildi. Başka bir şey seç ya da Oyna.'); tools(); }
+        else say('Oraya konamaz (bina, su ya da harita dışı). Yürünebilen bir yere dokun.');
+      };
+      wait();
+    });
+    // Marks over the map where things are, moved with the camera every frame.
+    const marks = () => {
+      const v = window.RR_VIEW, box = $('marks');
+      if (v) {
+        box.replaceChildren();
+        for (const t of [start, ...things]) {
+          if (!t.at) continue;
+          const [x, y, z] = [t.at[0], t.at[1] + 2, t.at[2]];
+          const w = v[3] * x + v[7] * y + v[11] * z + v[15];
+          if (w <= 0) continue;
+          const sx = (v[0] * x + v[4] * y + v[8] * z + v[12]) / w, sy = (v[1] * x + v[5] * y + v[9] * z + v[13]) / w;
+          const i = document.createElement('i');
+          i.className = t.kind; i.textContent = t.name;
+          i.style.left = ((sx + 1) / 2 * innerWidth) + 'px'; i.style.top = ((1 - sy) / 2 * innerHeight) + 'px';
+          box.append(i);
+        }
+      }
+      requestAnimationFrame(marks);
+    };
+    tools(); marks();
+  };
   const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
   const log = console.log.bind(console), err = console.error.bind(console);
   console.log = (...a) => {
@@ -295,9 +409,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const c = { ...g.config };
     // A game told on the "anlat" page: its settings over the built game's (null takes one away).
     const told = new URLSearchParams(location.search).get('p');
+    let plan = null;
     if (told) {
-      try { const p = JSON.parse(told); for (const k in p) { if (p[k] === null) delete c[k]; else c[k] = p[k]; } }
+      try { plan = JSON.parse(told); for (const k in plan) { if (plan[k] === null) delete c[k]; else c[k] = plan[k]; } }
       catch (e) { $('msg').textContent = 'Anlatılan oyun okunamadı'; }
+    }
+    // The editor: the map from above, things placed by tapping, then played.
+    if (plan && plan.edit) {
+      const body = { ...g.config, ...c };
+      editor(plan, body.player);
+      delete c.player; delete c.goal; delete c.script; delete c.chasers;
+      c.near = false; c.walkers = Math.min(c.walkers || 20, 20);
     }
     if (m) c.walkers = +m[1];
     if (h) c.near = h.includes('near');

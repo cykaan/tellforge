@@ -54,7 +54,8 @@ first three bring "make the game you want" closest):
    page; more to come: opening a way, weather and night, a score): "when this happens, do that" blocks: things to take
    and places to reach, named by the game; when one is taken or reached, or after a while, or when
    caught, show or hide things, say something, add lives or time, send chasers, win or lose.
-2. **An editor** (next): put things, goals and chasers on the map by tapping, instead of only where the
+2. **An editor** (begun 2026-12-17: things and the start placed by tapping, from the "anlat"
+   page; next: moving and zooming the view, chasers and gems, rules from lists): put things, goals and chasers on the map by tapping, instead of only where the
    factory puts them.
 3. **Any model**: a model made in Sculta-TR and moved in kımıltı used as a character or a thing in
    the game; driving, weapons, animals, flying come with it.
