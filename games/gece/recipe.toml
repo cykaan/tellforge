@@ -1,0 +1,20 @@
+# The same streets at night in a light rain, seen from street level: the street lamps light the way.
+name = "Yağmurlu gece"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 60
+spacing = 10
+
+[camera]
+view = "near"
+
+[light]
+time = "night"
+
+[weather]
+kind = "rain"
+amount = 0.4

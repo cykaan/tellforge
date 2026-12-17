@@ -25,9 +25,29 @@ pub struct Sky {
 }
 
 impl Sky {
-    /// Clear and blue; grey and dim under rain; pale, bright and white-hazy with snow.
-    pub fn of(weather: Option<crate::effects::Weather>) -> Sky {
+    /// Clear and blue; grey and dim under rain; pale, bright and white-hazy with snow. At `night`
+    /// dark blue, lit by a pale moon where the sun was (and by the street lamps).
+    pub fn of(weather: Option<crate::effects::Weather>, night: bool) -> Sky {
         use crate::effects::Weather;
+        if night {
+            let grey = if weather.is_some() { 0.012 } else { 0.0 };
+            return Sky {
+                top: [0.008 + grey, 0.012 + grey, 0.035 + grey],
+                horizon: [0.03 + grey, 0.04 + grey, 0.075 + grey],
+                ground: [0.015, 0.015, 0.018],
+                sun: if weather.is_some() {
+                    [0.03, 0.035, 0.05]
+                } else {
+                    [0.08, 0.1, 0.16]
+                },
+                mist: if weather == Some(Weather::Snow) {
+                    0.0022
+                } else {
+                    0.0012
+                },
+                glow: 0.0,
+            };
+        }
         match weather {
             None => Sky {
                 top: SKY_TOP,
@@ -54,6 +74,18 @@ impl Sky {
                 glow: 0.1,
             },
         }
+    }
+}
+
+/// Whether it is night: the page's address (`#...-night` or `#...-day`, for trying it out) over
+/// the recipe's.
+pub fn night_asked(hash: &str, recipe: bool) -> bool {
+    if hash.contains("night") {
+        true
+    } else if hash.contains("day") {
+        false
+    } else {
+        recipe
     }
 }
 
