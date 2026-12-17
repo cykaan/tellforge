@@ -446,6 +446,18 @@ impl Walkers {
         }
     }
 
+    /// Chasers that start at given places (x, z each, as the page's editor put them): the first
+    /// walkers go there, and there are at least as many chasers as places.
+    pub fn chasers_at(&mut self, places: &[[f32; 2]]) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            for (i, &at) in places.iter().enumerate() {
+                o.crowd.put(&o.ground, i, at);
+            }
+            o.crowd.chasers = o.crowd.chasers.max(places.len().min(o.crowd.walkers.len()));
+            o.crowd.chase_speed = rules::CHASE;
+        }
+    }
+
     /// `n` more chasers (fewer if `n` is below 0), at the speed chasers run.
     pub fn add_chasers(&mut self, n: i32) {
         if let Mode::OwnWay(o) = &mut self.mode {

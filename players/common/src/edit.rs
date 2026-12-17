@@ -37,12 +37,15 @@ pub fn on_screen(view_proj: Mat4, p: Vec3) -> Option<[f32; 2]> {
     (c.w > 1e-6).then(|| [c.x / c.w, c.y / c.w])
 }
 
-/// Hands the page the camera (`window.RR_VIEW`: view-projection matrix, 16 numbers) and answers
+/// Hands the page the camera (`window.RR_VIEW`: view-projection matrix, 16 numbers) and the map's
+/// bounds (`window.RR_MAP`: lowest x y z, highest x y z), and answers
 /// its tap (`window.RR_PICK` = [x, y] from -1 to 1 → `window.RR_PICKED` = [x, height, z, 1], or
 /// [0, 0, 0, 0] when no ground is there).
 #[cfg(target_arch = "wasm32")]
-pub fn serve_page(view_proj: Mat4, eye: Vec3, ground: Option<&rr_nav::NavGrid>) {
+pub fn serve_page(view_proj: Mat4, eye: Vec3, ground: Option<&rr_nav::NavGrid>, map: (Vec3, Vec3)) {
     let g = js_sys::global();
+    let b = [map.0.x, map.0.y, map.0.z, map.1.x, map.1.y, map.1.z];
+    let _ = js_sys::Reflect::set(&g, &"RR_MAP".into(), &js_sys::Float32Array::from(&b[..]));
     let _ = js_sys::Reflect::set(
         &g,
         &"RR_VIEW".into(),
@@ -74,7 +77,29 @@ pub fn serve_page(view_proj: Mat4, eye: Vec3, ground: Option<&rr_nav::NavGrid>) 
 
 /// Outside the browser there is no page.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn serve_page(_: Mat4, _: Vec3, _: Option<&rr_nav::NavGrid>) {}
+pub fn serve_page(_: Mat4, _: Vec3, _: Option<&rr_nav::NavGrid>, _: (Vec3, Vec3)) {}
+
+/// Where the page's editor puts the camera (`window.RR_EYE` = eye x y z, looked-at x y z), when it
+/// has: it moves and zooms the view of a game with no one to play.
+#[cfg(target_arch = "wasm32")]
+pub fn page_camera() -> Option<(Vec3, Vec3)> {
+    let v = js_sys::Reflect::get(&js_sys::global(), &"RR_EYE".into()).ok()?;
+    if v.is_undefined() || v.is_null() {
+        return None;
+    }
+    let a = js_sys::Array::from(&v);
+    if a.length() < 6 {
+        return None;
+    }
+    let n = |i| a.get(i).as_f64().unwrap_or(0.0) as f32;
+    Some((Vec3::new(n(0), n(1), n(2)), Vec3::new(n(3), n(4), n(5))))
+}
+
+/// Outside the browser there is no page.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn page_camera() -> Option<(Vec3, Vec3)> {
+    None
+}
 
 #[cfg(test)]
 mod tests {

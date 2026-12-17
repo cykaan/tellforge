@@ -100,6 +100,8 @@ struct Config {
     cars: usize,
     /// How many walkers chase the character once it is near (the first ones).
     chasers: usize,
+    /// Where chasers start, when the page's editor put them (x, z each).
+    chasers_at: Vec<[f32; 2]>,
     /// The names of the character's actions, and whether the game has music.
     actions: Vec<String>,
     music: bool,
@@ -207,6 +209,20 @@ fn game_config() -> Config {
             }),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chasers: get(&c, "chasers").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
+            chasers_at: get(&c, "chasers_at")
+                .map(|v| {
+                    js_sys::Array::from(&v)
+                        .iter()
+                        .map(|p| {
+                            let p = js_sys::Array::from(&p);
+                            [
+                                p.get(0).as_f64().unwrap_or(0.0) as f32,
+                                p.get(1).as_f64().unwrap_or(0.0) as f32,
+                            ]
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             actions: get(&c, "actions").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -274,6 +290,7 @@ fn game_config() -> Config {
         night: night_asked(false),
         cars: 0,
         chasers: 0,
+        chasers_at: Vec::new(),
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
@@ -699,6 +716,7 @@ impl App {
                     _ => None,
                 };
                 w.chasers(cfg.chasers, rr_play::rules::CHASE, start);
+                w.chasers_at(&cfg.chasers_at);
                 w
             }
             _ => {
@@ -1134,7 +1152,7 @@ impl App {
         let mark_cap = if cfg.script.is_some() {
             cfg.walkers.max(cfg.chasers)
         } else {
-            cfg.chasers
+            cfg.chasers.max(cfg.chasers_at.len())
         };
         let marks = (mark_cap > 0 && hero.is_some()).then(|| effect(rr_play::MARK, mark_cap));
         let game = match (&cfg.goal, &hero) {
@@ -1403,6 +1421,8 @@ impl App {
                 let seen = rr_play::script::Seen {
                     caught: self.events.caught,
                     knocked: std::mem::take(&mut self.knocked_now),
+                    gems: game.total(),
+                    gems_taken: game.total() > 0 && game.taken() == game.total(),
                 };
                 let mut todo = Vec::new();
                 sc.step(dt, me, &seen, &mut todo);
@@ -1740,8 +1760,11 @@ impl App {
         let _ = dt;
         use rr_play::light;
         let aspect = self.config.width as f32 / self.config.height as f32;
+        let page = rr_play::edit::page_camera();
         let ((eye, at), close) = match (self.eye, &self.hero) {
             (_, Some((hero, ..))) => (hero.camera(), true),
+            // The editor moves and zooms the view.
+            _ if page.is_some() => (page.unwrap_or_default(), false),
             (Some([eye, at]), _) if !self.near => ((eye, at), false),
             _ => match (self.near, self.walkers.first()) {
                 // Following a walker: as near as it must be to keep trees and walls out of the way.
@@ -1769,7 +1792,7 @@ impl App {
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, eye, rr_play::sound::ear(eye, at));
         // The page's editor: where the camera looks, and the ground under a tap.
-        rr_play::edit::serve_page(vp, eye, self.walkers.ground());
+        rr_play::edit::serve_page(vp, eye, self.walkers.ground(), (self.map_lo, self.map_hi));
         self.move_effects(dt, at, eye);
         self.prof.lap(Stage::Rules, now());
         let mut g = Vec::with_capacity(72);

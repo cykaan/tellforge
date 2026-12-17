@@ -85,6 +85,9 @@ pub struct Seen {
     pub caught: bool,
     /// Walkers knocked down this step.
     pub knocked: u32,
+    /// The game's gems: how many there are, and whether all are taken (they count for `all`).
+    pub gems: usize,
+    pub gems_taken: bool,
 }
 
 /// The game's own things and rules.
@@ -277,8 +280,11 @@ impl Script {
                 }
             }
         }
-        let all = self.things.iter().any(|t| t.kind == Kind::Item)
-            && self.things.iter().all(|t| t.kind != Kind::Item || t.taken);
+        // Everything to take: the things to take and the game's gems, when there are any.
+        let items = self.things.iter().any(|t| t.kind == Kind::Item);
+        let all = (items || seen.gems > 0)
+            && self.things.iter().all(|t| t.kind != Kind::Item || t.taken)
+            && (seen.gems == 0 || seen.gems_taken);
         for r in &mut self.rules {
             if r.fired {
                 continue;
@@ -478,7 +484,7 @@ mod tests {
             Vec3::new(5.0, 0.0, 5.0),
             &Seen {
                 caught: true,
-                knocked: 0,
+                ..Seen::default()
             },
             &mut out,
         );
@@ -518,13 +524,32 @@ mod tests {
         .unwrap();
         let mut out = Vec::new();
         let hit = |n| Seen {
-            caught: false,
             knocked: n,
+            ..Seen::default()
         };
         s.step(0.1, Vec3::new(5.0, 0.0, 0.0), &hit(2), &mut out);
         assert!(out.is_empty());
         s.step(0.1, Vec3::new(-5.0, 0.0, 0.0), &hit(1), &mut out);
         assert_eq!(out, [Do::Win, Do::Say("Üç!".into())]);
+    }
+
+    #[test]
+    fn all_counts_the_games_gems_too() {
+        let mut s = Script::parse("rule hepsi => win").unwrap();
+        let mut out = Vec::new();
+        let gems = |done| Seen {
+            gems: 2,
+            gems_taken: done,
+            ..Seen::default()
+        };
+        s.step(0.1, Vec3::ZERO, &gems(false), &mut out);
+        assert!(out.is_empty());
+        s.step(0.1, Vec3::ZERO, &gems(true), &mut out);
+        assert_eq!(out, [Do::Win]);
+        // Nothing to take at all: "all" never happens.
+        let mut s = Script::parse("rule hepsi => win").unwrap();
+        s.step(0.1, Vec3::ZERO, &Seen::default(), &mut out);
+        assert!(out.is_empty());
     }
 
     #[test]

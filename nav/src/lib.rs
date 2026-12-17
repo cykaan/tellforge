@@ -867,6 +867,19 @@ impl Crowd {
         }
     }
 
+    /// Puts walker `i` at `at` (on the nearest cell someone can stand on), to walk on from there.
+    pub fn put(&mut self, g: &NavGrid, i: usize, at: [f32; 2]) {
+        let Some(p) = self.snap(g, at) else {
+            return;
+        };
+        if let Some(w) = self.walkers.get_mut(i) {
+            w.pos = p;
+            w.y = g.height_at(p).unwrap_or(w.y);
+            w.way.clear();
+            w.next = 0;
+        }
+    }
+
     /// Whether walker `i` is down just now.
     pub fn is_down(&self, i: usize) -> bool {
         self.down.get(i).is_some_and(|d| d.0 > 0.0)
@@ -1053,6 +1066,27 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_walker_is_put_on_ground_it_can_stand_on() {
+        let mut heights = vec![1.0f32; 400];
+        heights[10 * 20 + 10] = f32::NAN;
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 20,
+            h: 20,
+            max_step: 0.5,
+            heights,
+        };
+        let mut c = Crowd::new(&g, &[[2.0, 2.0]], 1.4, 1);
+        c.put(&g, 0, [15.5, 4.5]);
+        assert_eq!((c.walkers[0].pos, c.walkers[0].y), ([15.5, 4.5], 1.0));
+        // Onto a cell no one stands on: the nearest one that is.
+        c.put(&g, 0, [10.5, 10.5]);
+        assert!(g.walkable(g.cell_of(c.walkers[0].pos).unwrap()));
+        assert!(dist(c.walkers[0].pos, [10.5, 10.5]) < 1.5);
+    }
 
     #[test]
     fn a_knocked_walker_slides_lies_and_walks_on() {
