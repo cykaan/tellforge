@@ -70,6 +70,8 @@ jobs:
             grep -q '"walker.rra.gz"' out/$g/game.js
             grep -q '"ground.rrn.gz"' out/$g/game.js
           done
+          WASM_OPT=: sh scripts/build-anlat.sh
+          for f in index.html describe.js describe_bg.wasm mahalle/game.js tepe/game.js harabe/game.js; do test -s out/anlat/$f; done
           target/release/rr build games/kutu-yagmuru/recipe.toml -o out/kutu --player players/webgl/pkg
           test "$(stat -c %s out/kutu/rr_bg.wasm)" -gt 1000000   # physics player
           grep -q '"physics"' out/kutu/game.js

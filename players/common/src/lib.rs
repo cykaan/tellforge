@@ -7,6 +7,7 @@
 
 use glam::{Mat4, Quat, Vec3};
 
+pub mod describe;
 pub mod effects;
 mod hero;
 pub mod lamps;

@@ -4580,6 +4580,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rr-describe"
+version = "0.0.1"
+dependencies = [
+ "rr-play",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "rr-factory"
 version = "0.0.1"
 dependencies = [

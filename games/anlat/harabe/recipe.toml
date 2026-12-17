@@ -1,0 +1,28 @@
+# A base for games told on the "anlat" page: the sample town after the end of the world, in
+# winter, with a player, lamps and roads ready.
+name = "Harabe"
+
+[map]
+osm = "../../mahalle/ornek_mahalle.osm"
+season = "winter"
+ruin = "apocalyptic"
+ruin_level = 0.8
+
+[player]
+model = "../../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../../mahalle/walker.kimilti"
+count = 60
+spacing = 12
+
+[light]
+lamps = true
+
+[traffic]
+cars = 12
+
