@@ -124,6 +124,32 @@ pub fn plain(vertices: &[[f32; 9]]) -> Vec<f32> {
     out
 }
 
+/// Where a model's body is, along the ground, in its root's own terms (y is 0): the middle of all
+/// its triangles at the start of its show.
+pub fn body_centre(model: &rr_format::Model, rig: &mut Rig) -> Vec3 {
+    let mut mats = Vec::new();
+    rig.pose(0.0, &mut mats);
+    let Some(root) = mats.get(rig.root()).map(|m| m.inverse()) else {
+        return Vec3::ZERO;
+    };
+    let (mut sum, mut n) = (Vec3::ZERO, 0.0f32);
+    for part in &model.parts {
+        let Some(m) = mats.get(part.node as usize) else {
+            continue;
+        };
+        let to_root = root * *m;
+        for v in &part.vertices {
+            sum += to_root.transform_point3(Vec3::new(v[0], v[1], v[2]));
+            n += 1.0;
+        }
+    }
+    if n == 0.0 {
+        return Vec3::ZERO;
+    }
+    let c = sum / n;
+    Vec3::new(c.x, 0.0, c.z)
+}
+
 /// How a walk animation walks, from its feet: the way the model faces in its root's own terms and
 /// how fast its legs carry it (metres per second). The foot on the ground moves back under the body
 /// as fast as the body goes forward, so that is measured, in the body's own terms; corners in the
@@ -260,7 +286,16 @@ struct OwnWay {
     root: usize,
     /// Which way the model faces in its root's own terms.
     facing: Vec3,
+    /// Where the body is, along the ground, in its root's own terms: a model may be drawn away
+    /// from its root (kımıltı's walker stands 3 m from it), and the walker is placed so that the
+    /// body, not the root, is where the crowd has it.
+    centre: Vec3,
 }
+
+/// The colour of the mark over a chaser's head; above 1, so it glows at night.
+pub const MARK: [f32; 3] = [2.2, 0.12, 0.08];
+/// How high over the ground a chaser's mark floats, metres.
+pub const MARK_HEIGHT: f32 = 2.3;
 
 impl Walkers {
     /// Walkers playing the animation as it is, at these places.
@@ -311,6 +346,7 @@ impl Walkers {
             };
             (facing, speed)
         });
+        let centre = body_centre(model, &mut rig);
         let crowd = rr_nav::Crowd::new(&ground, starts, speed, 0x51de);
         let dur = rig.seconds();
         let clocks = crowd.walkers.iter().map(|w| w.phase * dur).collect();
@@ -321,6 +357,7 @@ impl Walkers {
                 crowd,
                 root,
                 facing,
+                centre,
             })),
             nodes,
             mats: Vec::new(),
@@ -384,6 +421,31 @@ impl Walkers {
     pub fn calm(&mut self, at: [f32; 2]) {
         if let Mode::OwnWay(o) = &mut self.mode {
             o.crowd.calm(at, 3.0, rules::GRACE + 1.0);
+        }
+    }
+
+    /// Over each chaser's head, a red mark that turns (bigger and bobbing while it is after the
+    /// character), at `t` seconds: its matrix (16 floats).
+    pub fn marks(&self, t: f32, out: &mut Vec<f32>) {
+        let Mode::OwnWay(o) = &self.mode else {
+            return;
+        };
+        let c = &o.crowd;
+        for (i, w) in c.walkers.iter().enumerate().take(c.chasers) {
+            let on = c.hunting(i);
+            let lift = if on {
+                0.12 * (t * 6.0 + i as f32).sin()
+            } else {
+                0.0
+            };
+            let at = Vec3::new(w.pos[0], w.y + MARK_HEIGHT + lift, w.pos[1]);
+            let turn = Quat::from_rotation_y(t * 2.0 + i as f32)
+                * Quat::from_rotation_x(std::f32::consts::FRAC_PI_4)
+                * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+            let size = if on { 0.3 } else { 0.18 };
+            out.extend(
+                Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, at).to_cols_array(),
+            );
         }
     }
 
@@ -458,7 +520,12 @@ impl Walkers {
                     .resize(o.crowd.walkers.len() * nodes, Mat4::IDENTITY);
                 // Legs go on as far as each walker went (at most as far as walking takes it in
                 // that time, so a push from a neighbour does not whirl them).
-                let most = o.crowd.speed * dt.min(0.1) * 1.2;
+                let fastest = if o.crowd.chasers > 0 {
+                    o.crowd.speed.max(o.crowd.chase_speed)
+                } else {
+                    o.crowd.speed
+                };
+                let most = fastest * dt.min(0.1) * 1.2;
                 for ((c, w), b) in self.clocks.iter_mut().zip(&o.crowd.walkers).zip(&before) {
                     let went = (w.pos[0] - b[0]).hypot(w.pos[1] - b[1]).min(most);
                     *c = (*c + went / self.legs) % dur.max(1e-3);
@@ -484,7 +551,8 @@ impl Walkers {
                         turn * r,
                         Vec3::new(w.pos[0], w.y + t.y, w.pos[1]),
                     );
-                    let to_place = place * anim.inverse();
+                    // The body, not the root, where the crowd has the walker.
+                    let to_place = place * Mat4::from_translation(-o.centre) * anim.inverse();
                     for (m, a) in self.mats[i * nodes..(i + 1) * nodes]
                         .iter_mut()
                         .zip(&self.scratch)
@@ -745,6 +813,35 @@ mod tests {
             assert!(
                 xs[..6].iter().all(|x| *x < 60.0) && xs[6..].iter().all(|x| *x >= 60.0),
                 "{xs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_body_is_drawn_where_the_crowd_has_it() {
+        // A body drawn 3 m to the side of its root (as kımıltı's walker is).
+        let mut m = walker();
+        let tri = |x: f32, z: f32| [x, 1.0, z, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0];
+        m.parts[0].vertices = vec![tri(-3.2, -0.2), tri(-2.8, -0.2), tri(-3.0, 0.2)];
+        let mut ws = Walkers::own_way(&m, ground(0.0), &[[30.0, 30.0]], 1.5);
+        for f in 0..90 {
+            ws.update(f as f32 / 30.0, 1.0 / 30.0);
+            let Mode::OwnWay(o) = &ws.mode else {
+                unreachable!()
+            };
+            let p = o.crowd.walkers[0].pos;
+            let mut inst = Vec::new();
+            ws.instances(1, &mut inst);
+            let mat = Mat4::from_cols_slice(&inst[..16]);
+            let c = m.parts[0]
+                .vertices
+                .iter()
+                .map(|v| mat.transform_point3(Vec3::new(v[0], v[1], v[2])))
+                .sum::<Vec3>()
+                / 3.0;
+            assert!(
+                (c.x - p[0]).hypot(c.z - p[1]) < 0.25,
+                "frame {f}: body at {c:?}, walker at {p:?}"
             );
         }
     }
