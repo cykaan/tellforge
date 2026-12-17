@@ -61,6 +61,8 @@ pub struct Plan {
     /// Animals walking about with the people, and which ("köpek" or "kedi").
     pub animals: usize,
     pub animal: &'static str,
+    /// A helicopter to fly, parked near the start.
+    pub heli: bool,
     /// Someone to play as.
     pub player: bool,
     pub goal: Option<Goal>,
@@ -105,6 +107,7 @@ impl Default for Plan {
             chaser_look: None,
             animals: 0,
             animal: "köpek",
+            heli: false,
             player: false,
             goal: None,
             notes: Vec::new(),
@@ -1082,12 +1085,21 @@ pub fn describe(text: &str) -> Plan {
                     None => p.animals.max(6),
                 }
             };
+        } else if is(
+            word,
+            &["uçak", "helikopter", "uçmak", "uçayım", "uçalım", "uçuş"],
+        ) || eq(word, &["uç", "uçsun"])
+        {
+            // Flying: a helicopter for the character (a plane is flown as one too).
+            p.heli = !not;
+            p.player |= !not;
+            if is(word, &["uçak"]) && !not {
+                notes.push("Uçak yerine helikopter var: yerinde kalkar, her yere iner".into());
+            }
         } else if let Some(n) = if is(word, &["arkadaş", "online", "oyunculu"]) {
             Some("Birden çok oyuncu henüz yok")
         } else if is(word, &["kaydet", "kayıt"]) {
             Some("Kaydetme henüz yok")
-        } else if is(word, &["uçak", "helikopter", "uçmak", "uçayım"]) {
-            Some("Uçmak henüz yok")
         } else {
             None
         } {
@@ -1274,6 +1286,12 @@ impl Plan {
                 }
             ));
         }
+        if self.heli && self.player {
+            out.push(
+                "Yakında bir helikopter var: yanına gidip E ile (ya da 🚁 Bin) binip uçabilirsin"
+                    .to_string(),
+            );
+        }
         if self.animals > 0 {
             out.push(format!(
                 "{} {} insanların arasında dolaşıyor",
@@ -1415,6 +1433,11 @@ impl Plan {
             }
             None => s += ",\"goal\":null",
         }
+        s += if self.heli {
+            ",\"heli\":true"
+        } else {
+            ",\"heli\":false"
+        };
         match self.animals {
             0 => s += ",\"animals\":0",
             n => s += &format!(",\"animals\":{n},\"animal\":\"{}\"", self.animal),
@@ -1701,6 +1724,12 @@ mod tests {
                 .any(|l| l == "5 kedi insanların arasında dolaşıyor")
         );
         assert_eq!(describe("köpeğim olsun").animals, 6);
+        let d = describe("helikopterle uçayım");
+        assert!(d.heli && d.player && d.notes.is_empty(), "{:?}", d.notes);
+        assert!(d.settings().contains("\"heli\":true"));
+        assert!(d.summary().iter().any(|l| l.contains("helikopter")));
+        let d = describe("uçak olsun");
+        assert!(d.heli && d.notes.iter().any(|n| n.starts_with("Uçak yerine")));
         let d = describe("araba süreyim, gece");
         assert!(
             d.player && d.cars >= 12 && d.notes.is_empty(),

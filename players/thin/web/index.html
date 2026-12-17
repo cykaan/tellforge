@@ -36,7 +36,9 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #acts button:active,#acts button.on{background:#ff6a1a;border-color:#ff6a1a}
 #acts .car{background:rgba(31,143,90,.85);border-color:#1f8f5a}
 #acts .car[hidden]{display:none}
-.driving #acts button:not(.car){display:none}
+.driving #acts button:not(.car):not(.lift){display:none}
+#acts .lift{display:none}
+.flying #acts .lift{display:block}
 #acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
 #snd{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #snd[hidden]{display:none}
@@ -198,7 +200,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // Collects keys, stick and drags into window.RR_INPUT = [right, ahead, run, action, turn]; the
   // player program reads it every frame and takes the action and the turn out.
   const controls = names => {
-    const I = window.RR_INPUT = [0, 0, 0, 0, 0], keys = new Set();
+    const I = window.RR_INPUT = [0, 0, 0, 0, 0, 0], keys = new Set();
+    let lifting = 0;
     let stick = [0, 0], gpStick = [0, 0], gpRun = false;
     const set = () => {
       const on = (...k) => k.some(x => keys.has(x)) ? 1 : 0;
@@ -206,6 +209,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const l = Math.hypot(x, y) || 1, pushed = Math.hypot(...stick);
       I[0] = x / l || stick[0] || gpStick[0]; I[1] = y / l || stick[1] || gpStick[1];
       I[2] = on('ShiftLeft', 'ShiftRight') || pushed > 0.92 || gpRun || Math.hypot(...gpStick) > 0.92 ? 1 : 0;
+      // Flying: up (Space, R) and down (F, C), or the ▲ ▼ buttons.
+      I[5] = (on('Space', 'KeyR') - on('KeyF', 'KeyC')) || lifting;
     };
     const act = i => { if (i >= 1 && i <= names.length) I[3] = i; };
     addEventListener('keydown', e => {
@@ -240,14 +245,24 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     car.onpointerdown = e => { e.preventDefault(); window.RR_CAR = 1; };
     car.onkeydown = e => { if (e.code === 'Enter') window.RR_CAR = 1; };
     $('acts').append(car);
+    // Up and down while flying, held.
+    for (const [text, way] of [['▲ Yüksel', 1], ['▼ Alçal', -1]]) {
+      const b = document.createElement('button'); b.textContent = text; b.className = 'lift';
+      b.onpointerdown = e => { e.preventDefault(); lifting = way; set(); };
+      b.onpointerup = b.onpointercancel = b.onpointerleave = () => { lifting = 0; set(); };
+      $('acts').append(b);
+    }
     let drive = -1;
     const watchCar = () => {
       const d = window.RR_DRIVE | 0;
       if (d !== drive) {
         if (d === 2) $('msg').textContent = 'Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in';
-        else if (drive === 2) $('msg').textContent = hint;
-        drive = d; car.hidden = d === 0; carText.textContent = d === 2 ? '🚪 İn' : '🚗 Bin';
-        document.body.classList.toggle('driving', d === 2);
+        else if (d === 4) $('msg').textContent = 'Uç: W/↑ ileri · S/↓ geri · A D/← → dön · Space/R yüksel · F/C alçal · Shift hızlı · yere inince E in';
+        else if (drive === 2 || drive === 4) $('msg').textContent = hint;
+        drive = d; car.hidden = d === 0;
+        carText.textContent = { 1: '🚗 Bin', 2: '🚪 İn', 3: '🚁 Bin', 4: '🚪 İn' }[d] || '';
+        document.body.classList.toggle('driving', d === 2 || d === 4);
+        document.body.classList.toggle('flying', d === 4);
       }
       requestAnimationFrame(watchCar);
     };
@@ -276,6 +291,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         [0, 1, 2, 3].forEach(i => { if (down(i) && !held[i] && !window.RR_PAUSE) act(i + 1); held[i] = down(i); });
         if (down(9) && !held[9] && $('end').hidden) pause(!window.RR_PAUSE);
         if (down(8) && !held[8] && !window.RR_PAUSE) window.RR_CAR = 1;
+        if (document.body.classList.contains('flying')) lifting = down(0) ? 1 : down(1) ? -1 : 0;
         held[8] = down(8);
         held[9] = down(9);
         set();

@@ -106,6 +106,7 @@ first clip.
 [player]
 model = "kahraman.kimilti"
 actions = ["savur", "tekme", "takla 2.5"]   # keys 1 2 3; "takla 2.5" goes 2.5 m ahead meanwhile
+# heli = true                # optional: a helicopter parked near the start, to fly
 # stand = "bekle", walk = "yürü", run = "koş"   the clips it uses, if they have other names
 ```
 
@@ -183,6 +184,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 35: driving](docs/measurements/2026-12-17-drive.md)
 - [Measurement 36: weapons, a pistol](docs/measurements/2026-12-17-weapons.md)
 - [Measurement 37: animals, dogs and cats](docs/measurements/2026-12-17-animals.md)
+- [Measurement 38: flying, a helicopter](docs/measurements/2026-12-17-fly.md)
 
 ## Data in the example games
 
