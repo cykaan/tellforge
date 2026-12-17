@@ -133,12 +133,18 @@ fn when(s: &str) -> Result<When, String> {
         }
     };
     Ok(match w.to_lowercase().as_str() {
-        "took" | "aldı" | "alındı" | "alınca" => When::Took(name()?),
-        "reached" | "ulaştı" | "ulaşınca" | "varınca" => When::Reached(name()?),
-        "all" | "hepsi" => When::All,
-        "caught" | "yakalandı" | "yakalanınca" => When::Caught,
-        "after" | "süre" | "sonra" => When::After(signed(rest)?),
-        "knocked" | "devirdi" | "devirince" => When::Knocked(signed(rest)? as u32),
+        "took" | "aldı" | "alındı" | "alınca" | "взято" | "взяв" => {
+            When::Took(name()?)
+        }
+        "reached" | "ulaştı" | "ulaşınca" | "varınca" | "дійшов" | "досяг" => {
+            When::Reached(name()?)
+        }
+        "all" | "hepsi" | "все" | "усе" => When::All,
+        "caught" | "yakalandı" | "yakalanınca" | "спіймано" | "спіймали" => {
+            When::Caught
+        }
+        "after" | "süre" | "sonra" | "через" => When::After(signed(rest)?),
+        "knocked" | "devirdi" | "devirince" | "збито" => When::Knocked(signed(rest)? as u32),
         _ => return Err(format!("unknown \"when\": {s:?}")),
     })
 }
@@ -153,14 +159,14 @@ fn action(s: &str) -> Result<Do, String> {
         }
     };
     Ok(match w.to_lowercase().as_str() {
-        "win" | "kazan" => Do::Win,
-        "lose" | "kaybet" => Do::Lose,
-        "lives" | "can" => Do::Lives(signed(rest)? as i32),
-        "time" | "süre" => Do::Time(signed(rest)?),
-        "say" | "söyle" | "yaz" => Do::Say(rest.to_string()),
-        "show" | "göster" | "aç" => Do::Show(name()?),
-        "hide" | "gizle" | "kapat" => Do::Hide(name()?),
-        "chasers" | "kovalayan" => Do::Chasers(signed(rest)? as i32),
+        "win" | "kazan" | "перемога" => Do::Win,
+        "lose" | "kaybet" | "поразка" => Do::Lose,
+        "lives" | "can" | "життя" => Do::Lives(signed(rest)? as i32),
+        "time" | "süre" | "час" => Do::Time(signed(rest)?),
+        "say" | "söyle" | "yaz" | "сказати" | "напис" => Do::Say(rest.to_string()),
+        "show" | "göster" | "aç" | "показати" | "відкрити" => Do::Show(name()?),
+        "hide" | "gizle" | "kapat" | "сховати" | "закрити" => Do::Hide(name()?),
+        "chasers" | "kovalayan" | "переслідувачі" => Do::Chasers(signed(rest)? as i32),
         _ => return Err(format!("unknown action: {s:?}")),
     })
 }

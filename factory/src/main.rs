@@ -2,6 +2,8 @@
 //! (moving models), and writes a folder that opens as the game in any browser.
 
 mod app;
+mod say;
+use rr_play::lang::Lang;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
@@ -13,6 +15,8 @@ USAGE:
   rr check <recipe.toml>             check the recipe and say in plain words what it will build
   rr build <recipe.toml> -o <dir>    build the game into <dir> (open <dir>/index.html via any web server)
   rr serve <dir> [page]              serve <dir> to this computer's browser and open [page] in it
+
+  --lang tr|en|uk    the language it speaks in (else RR_LANG, else the system's; Turkish if none)
 
 BUILD OPTIONS:
   --player <dir>     the built player (default: players/thin/pkg, made by scripts/build-player.sh);
@@ -27,43 +31,59 @@ Exit codes: 0 ok, 1 recipe or tool error, 2 bad command line.";
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Recipe {
+    #[serde(alias = "ad", alias = "назва")]
     name: String,
+    #[serde(alias = "harita", alias = "мапа")]
     map: Map,
     #[serde(default)]
+    #[serde(alias = "kalabalik", alias = "kalabalık", alias = "натовп")]
     crowd: Vec<Crowd>,
     #[serde(default)]
+    #[serde(alias = "kamera", alias = "камера")]
     camera: Camera,
     /// Someone to play as.
+    #[serde(alias = "oyuncu", alias = "гравець")]
     player: Option<Player>,
     /// Only games with this part get the player built with physics.
+    #[serde(alias = "fizik", alias = "фізика")]
     physics: Option<Physics>,
     #[serde(default)]
+    #[serde(alias = "isik", alias = "ışık", alias = "світло")]
     light: Light,
     #[serde(default)]
+    #[serde(alias = "ses", alias = "звук")]
     sound: Sound,
     #[serde(default)]
+    #[serde(alias = "hava", alias = "погода")]
     weather: Weather,
     /// What the player has to do (needs a [player]).
+    #[serde(alias = "gorev", alias = "görev", alias = "завдання")]
     goal: Option<Goal>,
     #[serde(default)]
+    #[serde(alias = "trafik", alias = "трафік")]
     traffic: Traffic,
     /// Things of the game's own to take or reach (needs a [player]).
     #[serde(default)]
+    #[serde(alias = "esya", alias = "eşya", alias = "річ")]
     thing: Vec<Thing>,
     /// "When this happens, do that" rules (see `rr_play::script`).
     #[serde(default)]
+    #[serde(alias = "kural", alias = "правило")]
     rule: Vec<Rule>,
     /// Models for things by name (a Sculta-TR `.sculta`, a kımıltı `.kimilti` or a `.glb`): a
     /// thing of that name, placed by the recipe or told on the "anlat" page, is drawn as it.
     #[serde(default)]
+    #[serde(alias = "gorunusler", alias = "görünüşler", alias = "вигляд")]
     looks: std::collections::BTreeMap<String, PathBuf>,
     /// Walking models for chasers by what they are ("zombi", "polis", "asker", "hayalet",
     /// "haydut"): chasers dressed as one (`chaser_look`, or told on the "anlat" page) walk in it.
     #[serde(default)]
+    #[serde(alias = "vucutlar", alias = "vücutlar", alias = "тіла")]
     bodies: std::collections::BTreeMap<String, PathBuf>,
     /// Other characters the player may play as instead, by name ("tavşan", "köpek"): each a
     /// model with its own clips, as `[player]` has them.
     #[serde(default)]
+    #[serde(alias = "karakterler", alias = "персонажі")]
     characters: std::collections::BTreeMap<String, Player>,
 }
 
@@ -72,19 +92,24 @@ struct Recipe {
 #[serde(deny_unknown_fields)]
 struct Thing {
     /// Its name, as the rules call it (one word).
+    #[serde(alias = "ad", alias = "назва")]
     name: String,
     /// "item" (eşya: taken when the character comes near, then gone) or "zone" (bölge: a place
     /// reached when it comes near).
     #[serde(default = "item")]
+    #[serde(alias = "tur", alias = "tür", alias = "вид")]
     kind: String,
     /// How far from the start along the ground: "near" (yakın, 30 m), "middle" (orta, 80 m), "far"
     /// (uzak, 200 m, or as far as the ground goes), or metres as a number.
     #[serde(default = "middle")]
+    #[serde(alias = "uzaklik", alias = "uzaklık", alias = "відстань")]
     at: toml::Value,
     /// Hidden at first (a rule can show it).
     #[serde(default)]
+    #[serde(alias = "gizli", alias = "схована")]
     hidden: bool,
     /// What it looks like: a Sculta-TR, kımıltı or `.glb` model (else a gem or a glowing post).
+    #[serde(alias = "модель")]
     model: Option<PathBuf>,
 }
 
@@ -134,7 +159,9 @@ impl Thing {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Rule {
+    #[serde(alias = "ne_zaman", alias = "коли")]
     when: String,
+    #[serde(alias = "yap", alias = "тоді")]
     then: Vec<String>,
 }
 
@@ -170,6 +197,7 @@ fn script_text(things: &[Thing], rules: &[Rule], places: &[[f32; 3]]) -> Result<
 struct Traffic {
     /// How many (none by default).
     #[serde(default)]
+    #[serde(alias = "araba", alias = "машини")]
     cars: usize,
 }
 
@@ -180,18 +208,23 @@ struct Goal {
     /// How many gems are spread over the map; taking them all wins. 0, with a clock: hold out
     /// till it runs out.
     #[serde(default = "ten")]
+    #[serde(alias = "topla", alias = "зібрати")]
     collect: usize,
     /// Instead of gems, one place far away to get to (as far as a good run takes in 70% of the
     /// clock, or 40 s without one).
     #[serde(default)]
+    #[serde(alias = "ulas", alias = "ulaş", alias = "дістатися")]
     reach: bool,
     /// A race: the gems are checkpoints, taken one after another in the order a good run takes
     /// them; the page keeps the best time.
     #[serde(default)]
+    #[serde(alias = "sirali", alias = "sıralı", alias = "по_черзі")]
     ordered: bool,
     /// Seconds to do it in; none: no clock.
+    #[serde(alias = "sure", alias = "süre", alias = "час")]
     time: Option<f32>,
     /// Lives; with them walkers who touch the character take one.
+    #[serde(alias = "can", alias = "життя")]
     lives: Option<u32>,
 }
 
@@ -227,9 +260,11 @@ impl Goal {
 struct Weather {
     /// "clear" (the default), "rain" or "snow" (or yağmur, kar, açık).
     #[serde(default = "clear")]
+    #[serde(alias = "tur", alias = "tür", alias = "вид")]
     kind: String,
     /// How much of it, 0 to 1.
     #[serde(default = "all")]
+    #[serde(alias = "miktar", alias = "кількість")]
     amount: f32,
 }
 
@@ -283,12 +318,15 @@ fn all() -> f32 {
 struct Sound {
     /// false: no sound at all.
     #[serde(default = "yes")]
+    #[serde(alias = "acik", alias = "açık", alias = "увімкнено")]
     on: bool,
     /// The sound of the place: "city" (a far hum, the default), "wind" or "none".
     #[serde(default = "city")]
+    #[serde(alias = "ortam", alias = "тло")]
     ambient: String,
     /// Quiet music made on the spot (on by default).
     #[serde(default = "yes")]
+    #[serde(alias = "muzik", alias = "müzik", alias = "музика")]
     music: bool,
 }
 
@@ -312,18 +350,23 @@ fn city() -> String {
 struct Light {
     /// Shadows from the sun (on by default; off makes slow devices faster).
     #[serde(default = "yes")]
+    #[serde(alias = "golge", alias = "gölge", alias = "тіні")]
     shadows: bool,
     /// "day" (the default) or "night" (gündüz, gece): at night the street lamps light the way.
     #[serde(default = "day")]
+    #[serde(alias = "saat", alias = "час")]
     time: String,
     /// Street lamps along the streets (where people walk), lit at night.
     #[serde(default = "yes")]
+    #[serde(alias = "lambalar", alias = "ліхтарі")]
     lamps: bool,
     /// Smooth edges (on by default; off makes slow devices faster).
     #[serde(default = "yes")]
+    #[serde(alias = "yumusak", alias = "yumuşak", alias = "гладко")]
     smooth: bool,
     /// Surface detail on the map, a grain and patches without textures (on by default).
     #[serde(default = "yes")]
+    #[serde(alias = "ayrinti", alias = "ayrıntı", alias = "деталі")]
     detail: bool,
 }
 
@@ -363,23 +406,35 @@ impl Default for Light {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Player {
+    #[serde(alias = "модель")]
     model: PathBuf,
     /// Its clips for standing, walking and running.
     #[serde(default = "stand")]
+    #[serde(alias = "dur", alias = "стоїть")]
     stand: String,
     #[serde(default = "walk")]
+    #[serde(alias = "yuru", alias = "yürü", alias = "ходить")]
     walk: String,
     #[serde(default = "run_clip")]
+    #[serde(alias = "kos", alias = "koş", alias = "бігає")]
     run: String,
     /// Clips for the keys 1, 2, 3...: "savur", or "takla 2" to go 2 metres ahead meanwhile.
     #[serde(default)]
+    #[serde(alias = "hareketler", alias = "рухи")]
     actions: Vec<String>,
     /// A helicopter parked near the start, for the character to fly.
     #[serde(default)]
+    #[serde(alias = "helikopter", alias = "гелікоптер")]
     heli: bool,
     /// How fast its walk and its run go, metres per second, when its feet cannot tell (a
     /// four-legged model whose front feet touch the ground too): it faces +x in kımıltı.
+    #[serde(
+        alias = "yurume_hizi",
+        alias = "yürüme_hızı",
+        alias = "швидкість_ходьби"
+    )]
     walk_speed: Option<f32>,
+    #[serde(alias = "kosma_hizi", alias = "koşma_hızı", alias = "швидкість_бігу")]
     run_speed: Option<f32>,
 }
 
@@ -388,11 +443,14 @@ struct Player {
 struct Physics {
     /// Boxes dropped over the map.
     #[serde(default)]
+    #[serde(alias = "kutular", alias = "ящики")]
     boxes: usize,
     #[serde(default = "box_size")]
+    #[serde(alias = "kutu_boyu", alias = "розмір_ящика")]
     box_size: f32,
     /// Half the side of the square they fall over, around the map's centre, metres.
     #[serde(default = "spread")]
+    #[serde(alias = "dagilim", alias = "dağılım", alias = "розкид")]
     spread: f32,
 }
 
@@ -400,44 +458,69 @@ struct Physics {
 #[serde(deny_unknown_fields)]
 struct Map {
     osm: Option<PathBuf>,
+    #[serde(alias = "yer", alias = "місце")]
     place: Option<String>,
     /// Real ground heights (ESRI ASCII grid, as Fl0wers takes them), for hills.
+    #[serde(alias = "arazi", alias = "рельєф")]
     terrain: Option<PathBuf>,
+    #[serde(alias = "yaricap", alias = "yarıçap", alias = "радіус")]
     radius: Option<u32>,
+    #[serde(alias = "mevsim", alias = "пора_року")]
     season: Option<String>,
+    #[serde(alias = "yikim", alias = "yıkım", alias = "руйнування")]
     ruin: Option<String>,
+    #[serde(
+        alias = "yikim_duzeyi",
+        alias = "yıkım_düzeyi",
+        alias = "рівень_руйнування"
+    )]
     ruin_level: Option<f32>,
     /// Any other Fl0wers build options, passed as they are.
     #[serde(default)]
+    #[serde(alias = "ek", alias = "додатково")]
     extra: Vec<String>,
 }
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Crowd {
+    #[serde(alias = "модель")]
     model: PathBuf,
     #[serde(default = "one")]
+    #[serde(alias = "sayi", alias = "sayı", alias = "кількість")]
     count: usize,
     #[serde(default = "sixteen")]
+    #[serde(alias = "aralik", alias = "aralık", alias = "відстань")]
     spacing: f32,
     /// Clips to play one after another: "koş" or "koş 4" (seconds). None: the first, over and over.
     #[serde(default)]
+    #[serde(alias = "oynat", alias = "грати")]
     play: Vec<String>,
     /// After the last clip, from the top again; otherwise stay in it.
     #[serde(default = "yes")]
+    #[serde(alias = "yeniden", alias = "знову")]
     again: bool,
     /// Seconds to ease from one clip into the next.
     #[serde(default = "blend")]
+    #[serde(alias = "gecis", alias = "geçiş", alias = "перехід")]
     blend: f32,
     /// How many of them come after the player's character once it is near (needs a [player]).
     #[serde(default)]
+    #[serde(alias = "kovalayanlar", alias = "переслідувачі")]
     chasers: usize,
     /// What the chasers are, for how they look: "zombi", "polis", "asker", "hayalet", "haydut".
+    #[serde(
+        alias = "kovalayan_gorunusu",
+        alias = "kovalayan_görünüşü",
+        alias = "вигляд_переслідувачів"
+    )]
     chaser_look: Option<String>,
     /// How many of them are animals walking about with the others (the last ones), and which
     /// ("köpek" or "kedi", from `[bodies]`).
     #[serde(default)]
+    #[serde(alias = "hayvanlar", alias = "тварини")]
     animals: usize,
+    #[serde(alias = "hayvan", alias = "тварина")]
     animal: Option<String>,
 }
 
@@ -445,6 +528,7 @@ struct Crowd {
 #[serde(deny_unknown_fields)]
 struct Camera {
     #[serde(default)]
+    #[serde(alias = "gorunum", alias = "görünüm", alias = "вигляд")]
     view: View,
 }
 
@@ -452,8 +536,11 @@ struct Camera {
 #[serde(rename_all = "lowercase")]
 enum View {
     #[default]
+    #[serde(alias = "uzak", alias = "далеко")]
     Far,
+    #[serde(alias = "yakin", alias = "yakın", alias = "близько")]
     Near,
+    #[serde(alias = "kalabalik", alias = "kalabalık", alias = "натовп")]
     Crowd,
 }
 
@@ -502,9 +589,115 @@ fn is_kimilti(dir: &Path, who: &str, model: &Path) -> Result<(), String> {
 }
 
 /// Reads a recipe and checks what the current player can do with it.
+/// A word of a recipe's value in Turkish, English or Ukrainian, as the factory reads it.
+fn word_for(w: &str, table: &[(&[&str], &str)]) -> Option<String> {
+    let w = w.trim().to_lowercase();
+    table
+        .iter()
+        .find(|(said, _)| said.contains(&w.as_str()))
+        .map(|(_, as_read)| as_read.to_string())
+}
+
+/// What chases, or what walks about: the engine's (Turkish) name for it.
+fn who_is(w: &str) -> String {
+    const WHO: &[(&[&str], &str)] = &[
+        (&["zombie", "zombies", "зомбі"], "zombi"),
+        (
+            &[
+                "police",
+                "cop",
+                "cops",
+                "поліція",
+                "поліцейський",
+                "поліцейські",
+            ],
+            "polis",
+        ),
+        (&["soldier", "soldiers", "солдат", "солдати"], "asker"),
+        (&["ghost", "ghosts", "привид", "привиди"], "hayalet"),
+        (&["bandit", "bandits", "бандит", "бандити"], "haydut"),
+        (&["dog", "dogs", "собака", "собаки", "пес"], "köpek"),
+        (&["cat", "cats", "кіт", "кішка", "коти"], "kedi"),
+        (&["rabbit", "bunny", "кролик", "заєць"], "tavşan"),
+    ];
+    word_for(w, WHO).unwrap_or_else(|| w.to_string())
+}
+
+/// A recipe's values said in English or Ukrainian (or Turkish), as the factory reads them.
+fn same_words(r: &mut Recipe) {
+    let put = |v: &mut String, table: &[(&[&str], &str)]| {
+        if let Some(w) = word_for(v, table) {
+            *v = w;
+        }
+    };
+    put(
+        &mut r.light.time,
+        &[
+            (&["gece", "ніч"], "night"),
+            (&["gündüz", "gunduz", "день"], "day"),
+        ],
+    );
+    put(
+        &mut r.weather.kind,
+        &[
+            (&["yağmur", "yagmur", "дощ"], "rain"),
+            (&["kar", "сніг"], "snow"),
+            (&["açık", "acik", "ясно"], "clear"),
+        ],
+    );
+    put(
+        &mut r.sound.ambient,
+        &[
+            (&["şehir", "sehir", "місто"], "city"),
+            (&["rüzgâr", "rüzgar", "ruzgar", "вітер"], "wind"),
+            (&["yok", "немає", "тиша"], "none"),
+        ],
+    );
+    if let Some(season) = &mut r.map.season {
+        put(
+            season,
+            &[
+                (&["yaz", "літо"], "summer"),
+                (&["sonbahar", "güz", "guz", "осінь"], "autumn"),
+                (&["kış", "kis", "зима"], "winter"),
+            ],
+        );
+    }
+    for t in &mut r.thing {
+        put(&mut t.kind, &[(&["річ"], "item"), (&["місце"], "zone")]);
+        if let toml::Value::String(at) = &mut t.at {
+            put(
+                at,
+                &[
+                    (&["близько"], "near"),
+                    (&["середина", "посередині"], "middle"),
+                    (&["далеко"], "far"),
+                ],
+            );
+        }
+    }
+    for c in &mut r.crowd {
+        if let Some(l) = &mut c.chaser_look {
+            *l = who_is(l);
+        }
+        if let Some(a) = &mut c.animal {
+            *a = who_is(a);
+        }
+    }
+    r.bodies = std::mem::take(&mut r.bodies)
+        .into_iter()
+        .map(|(k, v)| (who_is(&k), v))
+        .collect();
+    r.characters = std::mem::take(&mut r.characters)
+        .into_iter()
+        .map(|(k, v)| (who_is(&k), v))
+        .collect();
+}
+
 fn load(path: &Path) -> Result<Recipe, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let r: Recipe = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut r: Recipe = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
+    same_words(&mut r);
     let dir = path.parent().unwrap_or(Path::new("."));
     match (&r.map.osm, &r.map.place) {
         (Some(_), Some(_)) => return Err("map: give either osm or place, not both".into()),
@@ -693,117 +886,256 @@ fn load(path: &Path) -> Result<Recipe, String> {
 }
 
 fn summary(r: &Recipe) -> String {
-    let mut s = format!("Game: {}\n", r.name);
+    let p3 = say::pick;
+    let mut s = format!("{}: {}\n", p3("Oyun", "Game", "Гра"), r.name);
     match (&r.map.osm, &r.map.place) {
-        (Some(f), _) => s += &format!("Map: from {} (Fl0wers)", f.display()),
+        (Some(f), _) => {
+            s += &match say::lang() {
+                Lang::Tr => format!("Harita: {} dosyasından (Fl0wers)", f.display()),
+                Lang::En => format!("Map: from {} (Fl0wers)", f.display()),
+                Lang::Uk => format!("Мапа: з файлу {} (Fl0wers)", f.display()),
+            }
+        }
         (_, Some(p)) => {
             s += &format!(
-                "Map: {p}, {} m around (Fl0wers, downloaded)",
-                r.map.radius.unwrap_or(250)
+                "{}: {p}, {} m {} (Fl0wers, {})",
+                p3("Harita", "Map", "Мапа"),
+                r.map.radius.unwrap_or(250),
+                p3("çevresi", "around", "навколо"),
+                p3("indirilir", "downloaded", "завантажується")
             )
         }
         _ => {}
     }
     if let Some(x) = &r.map.season {
+        let x = match x.as_str() {
+            "summer" => p3("yaz", "summer", "літо"),
+            "autumn" => p3("sonbahar", "autumn", "осінь"),
+            "winter" => p3("kış", "winter", "зима"),
+            x => x,
+        };
         s += &format!(", {x}");
     }
     if let Some(x) = &r.map.ruin {
-        s += &format!(", ruin: {x}");
+        s += &format!(", {}: {x}", p3("yıkım", "ruin", "руйнування"));
     }
     if let Some(t) = &r.map.terrain {
-        s += &format!(", hills from {}", t.display());
+        s += &format!(
+            ", {} {}",
+            p3("tepeler:", "hills from", "пагорби з"),
+            t.display()
+        );
     }
     s += "\n";
     for c in &r.crowd {
         s += &format!(
-            "Crowd: {} x {} ({} m apart; kımıltı + Sculta-TR)\n",
+            "{}: {} x {} ({} {} {}; kımıltı + Sculta-TR)\n",
+            p3("Kalabalık", "Crowd", "Натовп"),
             c.count,
             c.model.display(),
-            c.spacing
+            c.spacing,
+            p3("m", "m", "м"),
+            p3("arayla", "apart", "один від одного")
         );
         if !c.play.is_empty() {
             let end = if c.again {
-                "and again"
+                p3("ve yeniden", "and again", "і знову")
             } else {
-                "and stays there"
+                p3("ve öyle kalır", "and stays there", "і так лишається")
             };
-            s += &format!("  does: {}, {end}\n", c.play.join(", "));
+            s += &format!(
+                "  {}: {}, {end}\n",
+                p3("yapar", "does", "робить"),
+                c.play.join(", ")
+            );
         }
     }
     if let Some(p) = &r.player {
         s += &format!(
-            "Player: {} (stands: {}, walks: {}, runs: {}",
+            "{}: {} ({}: {}, {}: {}, {}: {}",
+            p3("Oyuncu", "Player", "Гравець"),
             p.model.display(),
+            p3("durur", "stands", "стоїть"),
             p.stand,
+            p3("yürür", "walks", "ходить"),
             p.walk,
+            p3("koşar", "runs", "бігає"),
             p.run
         );
         for (i, a) in p.actions.iter().enumerate() {
             s += &format!(", {}: {a}", i + 1);
         }
         s += ")\n";
+        for (name, c) in &r.characters {
+            s += &format!(
+                "  {}: {} ({})\n",
+                p3("ya da", "or as", "або як"),
+                rr_play::lang::thing_name(name, say::lang()),
+                c.model.display()
+            );
+        }
     }
     if let Some(p) = &r.physics {
         s += &format!(
-            "Physics: {} boxes of {} m dropped within {} m of the centre (Rapier)\n",
-            p.boxes, p.box_size, p.spread
+            "{}: {} {} {} m, {} {} m (Rapier)\n",
+            p3("Fizik", "Physics", "Фізика"),
+            p.boxes,
+            p3("kutu, boyu", "boxes of", "ящиків розміром"),
+            p.box_size,
+            p3("ortadan en çok", "dropped within", "скинутих у межах"),
+            p.spread
         );
     }
     if !r.light.shadows {
-        s += "Light: no shadows\n";
+        s += p3(
+            "Işık: gölgesiz\n",
+            "Light: no shadows\n",
+            "Світло: без тіней\n",
+        );
     }
     if r.light.night() {
-        s += "Light: night\n";
+        s += p3("Işık: gece\n", "Light: night\n", "Світло: ніч\n");
     }
     if !r.light.smooth {
-        s += "Light: rough edges\n";
+        s += p3(
+            "Işık: keskin kenarlar\n",
+            "Light: rough edges\n",
+            "Світло: різкі краї\n",
+        );
     }
     if !r.light.detail {
-        s += "Light: plain surfaces\n";
+        s += p3(
+            "Işık: düz yüzeyler\n",
+            "Light: plain surfaces\n",
+            "Світло: прості поверхні\n",
+        );
     }
     if r.traffic.cars > 0 {
-        s += &format!("Traffic: {} cars\n", r.traffic.cars);
+        s += &format!(
+            "{}: {} {}\n",
+            p3("Trafik", "Traffic", "Трафік"),
+            r.traffic.cars,
+            p3("araba", "cars", "машин")
+        );
     }
     if let Some(c) = r.crowd.iter().find(|c| c.chasers > 0) {
-        s += &format!("Chasers: {} of the walkers\n", c.chasers);
+        s += &format!(
+            "{}: {} {}\n",
+            p3("Kovalayanlar", "Chasers", "Переслідувачі"),
+            c.chasers,
+            p3("yürüyen", "of the walkers", "з перехожих")
+        );
+    }
+    if let Some(c) = r.crowd.iter().find(|c| c.animals > 0) {
+        let cat = c.animal.as_deref() == Some("kedi");
+        let n = c.animals;
+        let said = match (say::lang(), cat) {
+            (Lang::Tr, true) => format!("{n} kedi"),
+            (Lang::Tr, false) => format!("{n} köpek"),
+            (Lang::En, true) => rr_play::lang::en_count(n, "cat", "cats"),
+            (Lang::En, false) => rr_play::lang::en_count(n, "dog", "dogs"),
+            (Lang::Uk, true) => rr_play::lang::uk_count(n, "кіт", "коти", "котів"),
+            (Lang::Uk, false) => rr_play::lang::uk_count(n, "собака", "собаки", "собак"),
+        };
+        s += &format!("{}: {said}\n", p3("Hayvanlar", "Animals", "Тварини"));
     }
     if let Some(g) = &r.goal {
+        let goal = p3("Görev", "Goal", "Завдання");
+        let n = g.collect;
         s += &if g.ordered {
-            format!("Goal: a race through {} checkpoints", g.collect)
+            match say::lang() {
+                Lang::Tr => format!("{goal}: {n} kontrol noktalı bir yarış"),
+                Lang::En => format!("{goal}: a race through {n} checkpoints"),
+                Lang::Uk => format!("{goal}: гонка через {n} контрольних точок"),
+            }
         } else if g.reach {
-            "Goal: get to a place far away".to_string()
-        } else if g.collect == 0 {
-            "Goal: hold out".to_string()
+            format!(
+                "{goal}: {}",
+                p3(
+                    "uzak bir yere ulaş",
+                    "get to a place far away",
+                    "дістатися далекого місця"
+                )
+            )
+        } else if n == 0 {
+            format!("{goal}: {}", p3("dayan", "hold out", "протриматися"))
         } else {
-            format!("Goal: collect {} gems", g.collect)
+            match say::lang() {
+                Lang::Tr => format!("{goal}: {n} taş topla"),
+                Lang::En => format!("{goal}: collect {n} gems"),
+                Lang::Uk => format!("{goal}: зібрати {n} камінців"),
+            }
         };
         if let Some(t) = g.time {
-            s += &format!(" in {t:.0} s");
+            let hold = n == 0 && !g.reach && !g.ordered;
+            s += &match (say::lang(), hold) {
+                (Lang::Tr, true) => format!(", {t:.0} sn boyunca"),
+                (Lang::Tr, false) => format!(", {t:.0} sn içinde"),
+                (Lang::En, true) => format!(" for {t:.0} s"),
+                (Lang::En, false) => format!(" in {t:.0} s"),
+                (Lang::Uk, true) => format!(" протягом {t:.0} с"),
+                (Lang::Uk, false) => format!(" за {t:.0} с"),
+            };
         }
         if let Some(l) = g.lives {
-            s += &format!(", {l} lives (walkers catch)");
+            s += &match say::lang() {
+                Lang::Tr => format!(", {l} can (yürüyenler yakalar)"),
+                Lang::En => format!(", {l} lives (walkers catch)"),
+                Lang::Uk => format!(
+                    ", {} (перехожі ловлять)",
+                    rr_play::lang::uk_count(l as usize, "життя", "життя", "життів")
+                ),
+            };
         }
         s += "\n";
     }
     if let Some(w) = r.weather.falls() {
-        s += &format!("Weather: {w} ({:.0}%)\n", r.weather.amount * 100.0);
+        let w = if w == "rain" {
+            p3("yağmur", "rain", "дощ")
+        } else {
+            p3("kar", "snow", "сніг")
+        };
+        s += &format!(
+            "{}: {w} ({:.0}%)\n",
+            p3("Hava", "Weather", "Погода"),
+            r.weather.amount * 100.0
+        );
     }
     if !r.sound.on {
-        s += "Sound: none\n";
+        s += p3("Ses: yok\n", "Sound: none\n", "Звук: немає\n");
     } else if r.sound.ambient != "city" || !r.sound.music {
         s += &format!(
-            "Sound: {}{}\n",
+            "{}: {}{}\n",
+            p3("Ses", "Sound", "Звук"),
             r.sound.ambient,
-            if r.sound.music { "" } else { ", no music" }
+            if r.sound.music {
+                ""
+            } else {
+                p3(", müziksiz", ", no music", ", без музики")
+            }
         );
     }
     s += &format!(
-        "Camera: {}\n",
+        "{}: {}\n",
+        p3("Kamera", "Camera", "Камера"),
         match r.camera.view {
-            _ if r.player.is_some() => "behind the player",
-            View::Near => "near (street level)",
-            View::Crowd => "crowd (in front of the crowd)",
-            View::Far => "far (whole map)",
+            _ if r.player.is_some() =>
+                p3("oyuncunun arkasında", "behind the player", "позаду гравця"),
+            View::Near => p3(
+                "yakın (sokak boyu)",
+                "near (street level)",
+                "близько (на рівні вулиці)"
+            ),
+            View::Crowd => p3(
+                "kalabalık (kalabalığın önünde)",
+                "crowd (in front of the crowd)",
+                "натовп (перед натовпом)"
+            ),
+            View::Far => p3(
+                "uzak (bütün harita)",
+                "far (whole map)",
+                "далеко (уся мапа)"
+            ),
         }
     );
     s
@@ -842,7 +1174,14 @@ fn serve(root: &Path, start: &str) -> Result<(), String> {
         .ok_or("no free port between 8767 and 8800")?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let url = format!("http://127.0.0.1:{port}/{}", start.trim_start_matches('/'));
-    println!("Rustreal açık: {url}\n(Bu pencereyi kapatınca durur.)");
+    println!(
+        "{}",
+        say::pick(
+            &format!("Rustreal açık: {url}\n(Bu pencereyi kapatınca durur.)"),
+            &format!("Rustreal is open: {url}\n(It stops when this window is closed.)"),
+            &format!("Rustreal відкрито: {url}\n(Зупиниться, коли закриєш це вікно.)"),
+        )
+    );
     open_browser(&url);
     for stream in listener.incoming().flatten() {
         let root = root.clone();
@@ -853,12 +1192,20 @@ fn serve(root: &Path, start: &str) -> Result<(), String> {
                 return;
             }
             let path = line.split_whitespace().nth(1).unwrap_or("/");
-            let (status, kind, body) = match file_for(&root, path) {
-                Some(f) => match fs::read(&f) {
-                    Ok(b) => ("200 OK", content_type(&f), b),
-                    Err(_) => ("404 Not Found", "text/plain", b"not found".to_vec()),
-                },
-                None => ("404 Not Found", "text/plain", b"not found".to_vec()),
+            let (status, kind, body) = if let Some(json) = api(&root, path) {
+                (
+                    "200 OK",
+                    "application/json; charset=utf-8",
+                    json.into_bytes(),
+                )
+            } else {
+                match file_for(&root, path) {
+                    Some(f) => match fs::read(&f) {
+                        Ok(b) => ("200 OK", content_type(&f), b),
+                        Err(_) => ("404 Not Found", "text/plain", b"not found".to_vec()),
+                    },
+                    None => ("404 Not Found", "text/plain", b"not found".to_vec()),
+                }
             };
             let head = format!(
                 "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
@@ -869,6 +1216,79 @@ fn serve(root: &Path, start: &str) -> Result<(), String> {
         });
     }
     Ok(())
+}
+
+/// What the start page asks of a ready-to-share package (`root` is its `site` folder, beside
+/// `tarifler` with the recipes and `oyuncu` with the player): the recipes there, or one built
+/// into `site/oyunlarim`. None for any other path.
+fn api(root: &Path, path: &str) -> Option<String> {
+    let (route, query) = path.split_once('?').unwrap_or((path, ""));
+    let top = root.parent()?;
+    let recipes = top.join("tarifler");
+    let arg = |k: &str| {
+        query.split('&').find_map(|kv| {
+            let (a, b) = kv.split_once('=')?;
+            (a == k).then(|| b.to_string())
+        })
+    };
+    match route {
+        "/api/tarifler" => {
+            let mut list = Vec::new();
+            for e in fs::read_dir(&recipes).ok()?.flatten() {
+                let f = e.path().join("recipe.toml");
+                let ad = e.file_name().to_string_lossy().into_owned();
+                if f.is_file() {
+                    let name = load(&f).map(|r| r.name).unwrap_or_else(|_| ad.clone());
+                    let built = root
+                        .join("oyunlarim")
+                        .join(&ad)
+                        .join("index.html")
+                        .is_file();
+                    list.push(format!(
+                        "{{\"ad\":{},\"name\":{},\"built\":{built}}}",
+                        json_str(&ad),
+                        json_str(&name)
+                    ));
+                }
+            }
+            list.sort();
+            Some(format!("[{}]", list.join(",")))
+        }
+        "/api/derle" => {
+            let ad = arg("ad")?;
+            let lang = Lang::of(&arg("lang").unwrap_or_default())
+                .unwrap_or_default()
+                .code();
+            // One folder of tarifler, by its plain name.
+            let plain = !ad.is_empty()
+                && ad
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            let recipe = recipes.join(&ad).join("recipe.toml");
+            if !plain || !recipe.is_file() {
+                return Some("{\"ok\":false,\"log\":\"?\"}".into());
+            }
+            let out = Command::new(env::current_exe().ok()?)
+                .arg("build")
+                .arg(&recipe)
+                .arg("-o")
+                .arg(root.join("oyunlarim").join(&ad))
+                .arg("--player")
+                .arg(top.join("oyuncu"))
+                .args(["--lang", lang])
+                .output()
+                .ok()?;
+            let log = String::from_utf8_lossy(&out.stderr).into_owned()
+                + &String::from_utf8_lossy(&out.stdout);
+            Some(format!(
+                "{{\"ok\":{},\"log\":{},\"url\":{}}}",
+                out.status.success(),
+                json_str(&log),
+                json_str(&format!("oyunlarim/{ad}/index.html?lang={lang}"))
+            ))
+        }
+        _ => None,
+    }
 }
 
 /// The file a request's path names under `root`: its query taken off, %-escapes read, never
@@ -931,12 +1351,19 @@ fn open_browser(url: &str) {
         c
     };
     if c.spawn().is_err() {
-        println!("Tarayıcıda şunu aç: {url}");
+        println!(
+            "{}",
+            say::pick(
+                &format!("Tarayıcıda şunu aç: {url}"),
+                &format!("Open this in your browser: {url}"),
+                &format!("Відкрий у браузері: {url}"),
+            )
+        );
     }
 }
 
 fn run(what: &str, mut cmd: Command) -> Result<(), String> {
-    eprintln!("  {what}...");
+    say::tell(&format!("  {what}..."));
     let out = cmd
         .output()
         .map_err(|e| format!("{what}: could not start {:?}: {e}", cmd.get_program()))?;
@@ -1645,12 +2072,12 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         let (mut ground, sky) = ground_grid(&map)?;
         if r.light.lamps {
             lamps = lamp_places(&mut ground, &sky);
-            eprintln!("  street lamps: {}", lamps.len());
+            say::tell(&format!("  street lamps: {}", lamps.len()));
         }
         if r.traffic.cars > 0 {
             let roads = road_cells(&map, &ground);
             let n = roads.iter().filter(|b| **b).count();
-            eprintln!("  roads: {n} m² cars can drive on");
+            say::tell(&format!("  roads: {n} m² cars can drive on"));
             if n < 200 {
                 return Err("traffic: this map has too little road for cars".into());
             }
@@ -1661,11 +2088,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             files.push(("roads.bits.gz", gzip(&bits)));
         }
         let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
-        eprintln!(
+        say::tell(&format!(
             "  ground: {walkable} of {} m² walkable, found in {:.1} s",
             ground.w * ground.h,
             t.elapsed().as_secs_f32()
-        );
+        ));
         files.push(("ground.rrn.gz", gzip(&rr_nav::encode(&ground))));
         // Where a camera can be: the player's, and one following a walker.
         files.push(("sky.bits.gz", gzip(&sky)));
@@ -1698,11 +2125,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         let Some([x, z]) = start_places(ground, 1.0, 1).first().copied() else {
             return Err("player: this map has no open ground to stand on".into());
         };
-        eprintln!(
+        say::tell(&format!(
             "  player walks {:.2} m/s, runs {:.2} m/s",
             w[0].hypot(w[1]),
             n[0].hypot(n[1])
-        );
+        ));
         let numbers: Vec<String> = [w[0], w[1], n[0], n[1], x, z]
             .iter()
             .chain(&carry)
@@ -1730,11 +2157,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 .map(|v| format!("{v:.3}"))
                 .collect();
             let names: Vec<String> = m.clips[3..].iter().map(|c| json_str(&c.name)).collect();
-            eprintln!(
+            say::tell(&format!(
                 "  {name} walks {:.2} m/s, runs {:.2} m/s",
                 w[0].hypot(w[1]),
                 n[0].hypot(n[1])
-            );
+            ));
             others.push(format!(
                 "{{\"name\":{},\"file\":\"hero-{k}.rra\",\"player\":[{}],\"actions\":[{}]}}",
                 json_str(name),
@@ -1794,16 +2221,19 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 goal.ordered
             );
             if goal.reach {
-                eprintln!("  goal: a place {:.0} m away (straight line)", secs * run);
+                say::tell(&format!(
+                    "  goal: a place {:.0} m away (straight line)",
+                    secs * run
+                ));
             } else if goal.collect == 0 && !r.rule.is_empty() {
-                eprintln!("  goal: the game's own rules");
+                say::tell("  goal: the game's own rules");
             } else if goal.collect == 0 {
-                eprintln!("  goal: hold out");
+                say::tell("  goal: hold out");
             } else {
-                eprintln!(
+                say::tell(&format!(
                     "  goal: {} gems; a good run takes about {secs:.0} s",
                     gems.len()
-                );
+                ));
             }
             if let Some(t) = goal.time
                 && secs > t
@@ -1829,12 +2259,12 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 ));
             }
             for (t, p) in r.thing.iter().zip(&places) {
-                eprintln!(
+                say::tell(&format!(
                     "  thing {} ({}) {:.0} m from the start (straight line)",
                     t.name,
                     t.kind()?,
                     (p[0] - x).hypot(p[2] - z)
-                );
+                ));
             }
             hero += &format!(
                 ",\"script\":{}",
@@ -1860,7 +2290,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         spots = start_places(ground, cr.spacing, cr.count.max(1000));
         let placed = spots.len().min(cr.count);
         if speed > 0.0 {
-            eprintln!("  crowd walks {speed:.2} m/s");
+            say::tell(&format!("  crowd walks {speed:.2} m/s"));
         }
         if r.camera.view == View::Crowd {
             let at: Vec<_> = spots[..placed]
@@ -1870,10 +2300,10 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             eye = Some(crowd_view(&map, &at)?);
         }
         if placed < cr.count {
-            eprintln!(
+            say::tell(&format!(
                 "  warning: room for only {placed} of {} walkers on this map",
                 cr.count
-            );
+            ));
         }
     }
 
@@ -2100,18 +2530,28 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         .map(|f| size(f))
         .sum();
     println!(
-        "Built {} -> {} ({:.1} MB: player {:.1} MB, models {:.1} MB)",
-        r.name,
-        o.out.display(),
-        total as f64 / 1e6,
-        (size("rr.js") + size("rr_bg.wasm")) as f64 / 1e6,
-        size("game.js") as f64 / 1e6
+        "{}",
+        say::t(&format!(
+            "Built {} -> {} ({:.1} MB: player {:.1} MB, models {:.1} MB)",
+            r.name,
+            o.out.display(),
+            total as f64 / 1e6,
+            (size("rr.js") + size("rr_bg.wasm")) as f64 / 1e6,
+            size("game.js") as f64 / 1e6
+        ))
     );
     Ok(())
 }
 
 fn main() -> ExitCode {
-    let args: Vec<String> = env::args().skip(1).collect();
+    let mut args: Vec<String> = env::args().skip(1).collect();
+    // The language it speaks in: --lang tr|en|uk, else RR_LANG or the system's.
+    let lang = args.iter().position(|a| a == "--lang").map(|i| {
+        let v = args.get(i + 1).cloned().unwrap_or_default();
+        args.drain(i..(i + 2).min(args.len()));
+        v
+    });
+    say::set(lang.as_deref());
     let usage = |m: &str| {
         eprintln!("{m}\n\n{HELP}");
         ExitCode::from(2)
@@ -2137,7 +2577,7 @@ fn main() -> ExitCode {
         return match serve(Path::new(root), start) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
-                eprintln!("serve error: {e}");
+                say::tell(&format!("serve error: {e}"));
                 ExitCode::from(1)
             }
         };
@@ -2165,7 +2605,7 @@ fn main() -> ExitCode {
     let r = match load(&recipe) {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("recipe error: {e}");
+            say::tell(&format!("recipe error: {e}"));
             return ExitCode::from(1);
         }
     };
@@ -2207,7 +2647,7 @@ fn main() -> ExitCode {
             match build(&recipe, &r, &o) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
-                    eprintln!("build error: {e}");
+                    say::tell(&format!("build error: {e}"));
                     ExitCode::from(1)
                 }
             }
@@ -2219,6 +2659,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recipes_can_be_written_in_three_languages() {
+        let en = "name='Night'\n[map]\nosm='a'\nseason='autumn'\n[light]\ntime='night'\n[[crowd]]\nmodel='w.kimilti'\ncount=40\nchasers=5\nchaser_look='zombie'";
+        let tr = "ad='Night'\n[harita]\nosm='a'\nmevsim='sonbahar'\n[isik]\nsaat='gece'\n[[kalabalik]]\nmodel='w.kimilti'\nsayi=40\nkovalayanlar=5\nkovalayan_gorunusu='zombi'";
+        let uk = "\"назва\"='Night'\n[\"мапа\"]\nosm='a'\n\"пора_року\"='осінь'\n[\"світло\"]\n\"час\"='ніч'\n[[\"натовп\"]]\nmodel='w.kimilti'\n\"кількість\"=40\n\"переслідувачі\"=5\n\"вигляд_переслідувачів\"='зомбі'";
+        for text in [en, tr, uk] {
+            let mut r: Recipe = toml::from_str(text).unwrap();
+            same_words(&mut r);
+            assert_eq!(r.name, "Night");
+            assert_eq!(r.map.season.as_deref(), Some("autumn"), "{text}");
+            assert!(r.light.night(), "{text}");
+            assert_eq!(r.crowd[0].count, 40);
+            assert_eq!(r.crowd[0].chasers, 5);
+            assert_eq!(r.crowd[0].chaser_look.as_deref(), Some("zombi"), "{text}");
+        }
+    }
 
     #[test]
     fn served_files_stay_in_their_folder() {
@@ -2440,7 +2897,7 @@ mod tests {
         assert!(r.goal.as_ref().unwrap().check(true, false).is_ok());
         let s = summary(&r);
         assert!(
-            s.contains("Chasers: 6 of the walkers") && s.contains("Goal: hold out in 120 s"),
+            s.contains("Chasers: 6 of the walkers") && s.contains("Goal: hold out for 120 s"),
             "{s}"
         );
         let r: Recipe =

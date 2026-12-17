@@ -13,6 +13,7 @@ pub mod effects;
 pub mod flight;
 mod hero;
 pub mod lamps;
+pub mod lang;
 pub mod light;
 pub mod pieces;
 pub mod prof;

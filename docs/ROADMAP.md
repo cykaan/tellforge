@@ -81,6 +81,8 @@ first three bring "make the game you want" closest):
      oynayayım", the editor's "Karakter" button)
    - next: a car or helicopter of a game's own model; weapons picked up as things; a dog that
      follows the character
+- Languages (done 2026-12-17): pages, telling a game, recipes, the factory and the package in
+  Turkish, English and Ukrainian.
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.

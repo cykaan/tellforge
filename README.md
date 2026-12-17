@@ -190,6 +190,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 38: flying, a helicopter](docs/measurements/2026-12-17-fly.md)
 - [Measurement 39: playing as an animal](docs/measurements/2026-12-17-play-as.md)
 - [Measurement 40: a package to share](docs/measurements/2026-12-17-package.md)
+- [Measurement 41: three languages](docs/measurements/2026-12-17-languages.md)
 
 ## Data in the example games
 

@@ -34,6 +34,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 .play #acts{display:flex;flex-direction:column;gap:10px;position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom))}
 #acts button{min-width:96px;min-height:52px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #acts button:active,#acts button.on{background:#ff6a1a;border-color:#ff6a1a}
+#pause div button[aria-pressed=false]{background:#2b3446;border-color:#5d6b82}
 #acts .car{background:rgba(31,143,90,.85);border-color:#1f8f5a}
 #acts .car[hidden]{display:none}
 .driving #acts button:not(.car):not(.lift){display:none}
@@ -113,6 +114,142 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
 {
   // game.js comes from the factory: the recipe's settings plus the model files.
   const $ = id => document.getElementById(id), samples = [];
+  // The page's words in Turkish, English and Ukrainian: ?lang=, else the language last chosen,
+  // else the browser's. Thing names stay Turkish inside the game; N() says them.
+  const LANG = (() => {
+    const q = new URLSearchParams(location.search).get('lang');
+    let saved = null;
+    try { saved = localStorage.getItem('rr-lang'); } catch (e) {}
+    const nav = (navigator.language || '').slice(0, 2);
+    const want = q || saved || (nav === 'tr' ? 'tr' : nav === 'uk' || nav === 'ru' ? 'uk' : 'en');
+    return ['tr', 'en', 'uk'].includes(want) ? want : 'tr';
+  })();
+  document.documentElement.lang = LANG;
+  const pick3 = (tr, en, uk) => ({ tr, en, uk })[LANG];
+  const NAMES = {
+    'anahtar': ['key', 'ключ'], 'sandık': ['chest', 'скриня'], 'kristal': ['crystal', 'кристал'], 'iksir': ['potion', 'зілля'],
+    'mektup': ['letter', 'лист'], 'kitap': ['book', 'книга'], 'çanta': ['bag', 'сумка'], 'bomba': ['bomb', 'бомба'],
+    'telsiz': ['radio', 'рація'], 'ilaç': ['medicine', 'ліки'], 'şifre': ['code', 'код'], 'kapı': ['door', 'двері'],
+    'çıkış': ['exit', 'вихід'], 'kule': ['tower', 'вежа'], 'köprü': ['bridge', 'міст'], 'kale': ['castle', 'замок'],
+    'sığınak': ['shelter', 'сховище'], 'liman': ['harbour', 'порт'], 'istasyon': ['station', 'станція'],
+    'meydan': ['square', 'площа'], 'tapınak': ['temple', 'храм'], 'insan': ['person', 'людина'], 'tavşan': ['rabbit', 'кролик'],
+    'köpek': ['dog', 'собака'], 'kedi': ['cat', 'кіт'], 'başlangıç': ['start', 'старт'], 'taş': ['gem', 'камінець'],
+    'kovalayan': ['chaser', 'переслідувач'],
+    // The character's moves (the names of its clips).
+    'savur': ['swing', 'замах'], 'tekme': ['kick', 'удар'], 'takla': ['roll', 'перекид'], 'ateş': ['shoot', 'постріл'],
+    'selam': ['wave', 'привіт'], 'zıpla': ['leap', 'стрибок'],
+  };
+  const N = n => LANG === 'tr' || !NAMES[n] ? n : NAMES[n][LANG === 'en' ? 0 : 1];
+  const L = {
+    load: pick3('Yükleniyor…', 'Loading…', 'Завантаження…'),
+    fps: pick3('kare/sn', 'fps', 'кадр/с'), avg: pick3('ortalama', 'average', 'середнє'), startup: pick3('açılış', 'start', 'запуск'),
+    edit: pick3('Düzenle', 'Edit', 'Редагування'),
+    editSay: pick3('Yerleştireceğin şeyi seç, sonra haritaya dokun. Sürükle: kaydır; iki parmak ya da + −: yakınlaş.',
+      'Pick what to place, then tap the map. Drag: move; two fingers or + −: zoom.',
+      'Вибери, що поставити, і торкнись мапи. Тягни: зсув; два пальці або + −: масштаб.'),
+    again: pick3('Tekrar oyna', 'Play again', 'Грати знову'),
+    paused: pick3('Duraklatıldı', 'Paused', 'Пауза'),
+    pausedHow: pick3('Esc, P ya da kolda Start ile de devam edersin', 'Esc, P or Start on a controller go on too', 'Продовжити можна й клавішами Esc, P або Start на геймпаді'),
+    resume: pick3('Devam et', 'Resume', 'Продовжити'), hold: pick3('Dur', 'Pause', 'Пауза'),
+    soundOn: pick3('Ses: açık', 'Sound: on', 'Звук: увімк.'), soundOff: pick3('Ses: kapalı', 'Sound: off', 'Звук: вимк.'),
+    hintFine: pick3('Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle', 'Walk: W A S D or the arrows · Run: Shift · Camera: drag with the mouse', 'Ходити: W A S D або стрілки · Бігти: Shift · Камера: тягни мишею'),
+    hintTouch: pick3('Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle', 'Walk with the stick at the bottom left, push it all the way to run · Camera: drag the screen', 'Ходи джойстиком унизу ліворуч, до краю — біг · Камера: тягни екран'),
+    another: pick3('Başka oyun anlat', 'Tell another game', 'Розказати іншу гру'),
+    reached: pick3('Ulaştın!', 'You made it!', 'Ти дістався!'), finished: pick3('Bitirdin!', 'Finished!', 'Фініш!'),
+    won: pick3('Kazandın!', 'You won!', 'Перемога!'), heldOut: pick3('Dayandın!', 'You held out!', 'Ти вистояв!'),
+    timeUp: pick3('Süre bitti', 'Time is up', 'Час вийшов'), caught: pick3('Yakalandın', 'You were caught', 'Тебе спіймали'),
+    lost: pick3('Kaybettin', 'You lost', 'Ти програв'),
+    yourTime: t => pick3(`Süren ${t}`, `Your time ${t}`, `Твій час ${t}`),
+    record: w => pick3(` · yeni rekor! (önceki ${w})`, ` · new record! (was ${w})`, ` · новий рекорд! (було ${w})`),
+    best: w => pick3(` · en iyi ${w}`, ` · best ${w}`, ` · найкращий ${w}`),
+    left: t => pick3(` · ${t} kala`, ` · ${t} left`, ` · залишилось ${t}`),
+    gemsOf: (a, b) => pick3(`${a} / ${b} taş`, `${a} / ${b} gems`, `${a} / ${b} камінців`),
+    up: pick3('▲ Yüksel', '▲ Up', '▲ Вгору'), down: pick3('▼ Alçal', '▼ Down', '▼ Вниз'),
+    drive: pick3('Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in', 'Drive: W/↑ gas · S/↓ brake, reverse · A D/← → steer · Shift faster · E get out', 'Кермуй: W/↑ газ · S/↓ гальмо, назад · A D/← → кермо · Shift швидше · E вийти'),
+    fly: pick3('Uç: W/↑ ileri · S/↓ geri · A D/← → dön · Space/R yüksel · F/C alçal · Shift hızlı · yere inince E in', 'Fly: W/↑ ahead · S/↓ back · A D/← → turn · Space/R up · F/C down · Shift faster · E gets out once landed', 'Лети: W/↑ вперед · S/↓ назад · A D/← → поворот · Space/R вгору · F/C вниз · Shift швидше · E вийти після посадки'),
+    getIn: pick3('Bin', 'Get in', 'Сісти'), getOut: pick3('İn', 'Get out', 'Вийти'),
+    pad: pick3('Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler, Select arabaya bin/in', 'Controller connected: left stick walks, a shoulder button runs, right stick turns the camera, A B X Y are the moves, Select gets in or out', 'Геймпад підключено: лівий стік — ходьба, плечова кнопка — біг, правий стік — камера, A B X Y — рухи, Select — сісти/вийти'),
+    robots: n => pick3(`${n} robot`, `${n} robots`, `${n} роботів`),
+    walking: n => pick3(`${n} robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.`, `${n} robots walking. The first seconds are a warm-up; wait 10 s, then look at the average.`, `${n} роботів ходять. Перші секунди — розминка; зачекай 10 с і дивись на середнє.`),
+    error: pick3('Hata: ', 'Error: ', 'Помилка: '), badTold: pick3('Anlatılan oyun okunamadı', 'The told game could not be read', 'Не вдалося прочитати описану гру'),
+    farView: pick3('Uzak görünüm', 'Far view', 'Далекий вигляд'), nearView: pick3('Yakın görünüm', 'Near view', 'Близький вигляд'),
+    shadowsOff: pick3('Gölge: kapalı', 'Shadows: off', 'Тіні: вимк.'), shadowsOn: pick3('Gölge: açık', 'Shadows: on', 'Тіні: увімк.'),
+    weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('açık', 'clear', 'ясно'), rain: pick3('yağmur', 'rain', 'дощ'), snow: pick3('kar', 'snow', 'сніг') })[w],
+    night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
+    profOn: pick3('Ölçüm: açık', 'Timings: on', 'Заміри: увімк.'), profOff: pick3('Ölçüm: kapalı', 'Timings: off', 'Заміри: вимк.'),
+    smooth: pick3('Kenar: yumuşak', 'Edges: smooth', 'Краї: гладкі'), sharp: pick3('Kenar: keskin', 'Edges: sharp', 'Краї: різкі'),
+    player: pick3('Oynatıcı: ', 'Player: ', 'Програвач: '),
+    zoomIn: pick3('Yakınlaş', 'Zoom in', 'Наблизити'), zoomOut: pick3('Uzaklaş', 'Zoom out', 'Віддалити'),
+    all: pick3('Tümü', 'All', 'Усе'), allMap: pick3('Bütün harita', 'The whole map', 'Уся мапа'),
+    // The editor.
+    added: n => pick3(`${n} eklendi: haritada nereye konsun? Dokun.`, `${n} added: where on the map? Tap.`, `${n} додано: де на мапі? Торкнись.`),
+    allPlaced: pick3('Hepsi haritada.', 'They are all on the map.', 'Усі вже на мапі.'),
+    cancel: pick3('Vazgeç', 'Cancel', 'Скасувати'),
+    pickThing: pick3('Bir şey seç, sonra haritaya dokun.', 'Pick something, then tap the map.', 'Вибери щось і торкнись мапи.'),
+    whereTo: n => pick3(`${n}: haritada nereye konsun? Dokun.`, `${n}: where on the map? Tap.`, `${n}: де на мапі? Торкнись.`),
+    gemSay: pick3('Taş: her dokunuşta bir taş. Hepsini toplayınca kazanılır.', 'Gem: one at each tap. Collect them all to win.', 'Камінець: один на кожен дотик. Збери всі — перемога.'),
+    chaserSay: pick3('Kovalayan: her dokunuşta biri, seni yakına gelince kovalar.', 'Chaser: one at each tap; it chases you once you come near.', 'Переслідувач: один на кожен дотик; жене за тобою, коли ти поруч.'),
+    addPlace: pick3('+ Yer', '+ Place', '+ Місце'), addThing: pick3('+ Eşya', '+ Thing', '+ Річ'),
+    whichPlace: pick3('Hangi yer? Seç.', 'Which place? Pick one.', 'Яке місце? Вибери.'), whichThing: pick3('Hangi eşya? Seç.', 'Which thing? Pick one.', 'Яка річ? Вибери.'),
+    character: pick3('Karakter: ', 'Character: ', 'Персонаж: '),
+    playAs: n => pick3(`Oynayacağın karakter: ${n}. Değiştirmek için yine dokun.`, `You will play as: ${n}. Tap again to change.`, `Ти гратимеш за: ${n}. Торкнись ще раз, щоб змінити.`),
+    rulesN: n => pick3(`Kurallar (${n})`, `Rules (${n})`, `Правила (${n})`),
+    undo: pick3('Geri al', 'Undo', 'Скасувати дію'), nothingToUndo: pick3('Geri alınacak bir şey yok.', 'Nothing to undo.', 'Нічого скасовувати.'),
+    undone: pick3('Geri alındı.', 'Undone.', 'Скасовано.'), play: pick3('Oyna', 'Play', 'Грати'),
+    rulesSay: pick3('Kurallar: ✕ siler. Yenisini aşağıdan seç.', 'Rules: ✕ deletes one. Pick a new one below.', 'Правила: ✕ видаляє. Нове вибери нижче.'),
+    noRules: pick3('Henüz kural yok: aşağıdan seç (yoksa en olağan kurallar kullanılır).', 'No rules yet: pick them below (else the usual ones are used).', 'Правил ще немає: вибери нижче (інакше будуть звичайні).'),
+    del: pick3('Sil: ', 'Delete: ', 'Видалити: '),
+    onScreen: pick3('ekrana yazı (isteğe bağlı)', 'text on screen (optional)', 'напис на екрані (необов’язково)'),
+    addRule: pick3('+ Kuralı ekle', '+ Add the rule', '+ Додати правило'), done: pick3('Tamam', 'Done', 'Готово'),
+    put: (g, n) => pick3(`${g ? 'Taş' : 'Kovalayan'} kondu (${n}). Devam et ya da başka bir şey seç.`, `${g ? 'Gem' : 'Chaser'} placed (${n}). Go on, or pick something else.`, `${g ? 'Камінець' : 'Переслідувача'} поставлено (${n}). Продовжуй або вибери інше.`),
+    placed: n => pick3(`${n} yerleştirildi. Başka bir şey seç ya da Oyna.`, `${n} placed. Pick something else, or Play.`, `${n} на місці. Вибери інше або Грати.`),
+    cannot: pick3('Oraya konamaz (bina, su ya da harita dışı). Yürünebilen bir yere dokun.', 'It cannot go there (a building, water or off the map). Tap somewhere one can walk.', 'Туди не можна (будівля, вода або поза мапою). Торкнись місця, де можна ходити.'),
+    opened: n => pick3(`${n} açıldı!`, `The ${n} is open!`, `Відкрито: ${n}!`),
+    // A rule said plainly.
+    when: (a, b = '') => ({
+      'aldı': pick3(`${N(b)} alınınca`, `when the ${N(b)} is taken`, `коли взято: ${N(b)}`),
+      'ulaştı': pick3(`${N(b)} yerine varınca`, `on reaching the ${N(b)}`, `коли дійдеш до: ${N(b)}`),
+      'hepsi': pick3('hepsi alınınca', 'when everything is taken', 'коли все зібрано'),
+      'yakalandı': pick3('yakalanınca', 'when caught', 'коли спіймали'),
+      'süre': pick3(`${b} saniye geçince`, `after ${b} seconds`, `через ${b} секунд`),
+      'devirdi': pick3(`${b} robot devrilince`, `when ${b} robots are knocked down`, `коли збито ${b} роботів`),
+    })[a],
+    did: (v, n = '') => ({
+      'kazan': pick3('kazanırsın', 'you win', 'перемога'), 'kaybet': pick3('kaybedersin', 'you lose', 'поразка'),
+      'göster': pick3(`${N(n)} ortaya çıkar`, `the ${N(n)} appears`, `з'являється: ${N(n)}`),
+      'gizle': pick3(`${N(n)} kaybolur`, `the ${N(n)} disappears`, `зникає: ${N(n)}`),
+      'kovalayan': pick3(`${n.replace('+', '')} robot kovalar`, `${n.replace('+', '')} robots chase`, `${n.replace('+', '')} роботів женуться`),
+      'can': pick3('can ' + n, 'lives ' + n, 'життя ' + n), 'süre': pick3(`süre ${n} sn`, `time ${n} s`, `час ${n} с`),
+      'söyle': '“' + n + '”',
+    })[v],
+    langs: pick3('Dil', 'Language', 'Мова'),
+  };
+
+  // The page's own words.
+  $('msg').textContent = L.load;
+  for (const [id, k] of [['fps', 'fps'], ['avg', 'avg'], ['ready', 'startup']]) $(id).nextElementSibling.textContent = L[k];
+  $('edit').querySelector('b').textContent = L.edit; $('edit-say').textContent = L.editSay;
+  $('end').querySelector('button').textContent = L.again;
+  $('pause').setAttribute('aria-label', L.paused); $('pause').querySelector('b').textContent = L.paused;
+  $('pause').querySelector('span').textContent = L.pausedHow; $('pause').querySelector('button').textContent = L.resume;
+  $('hold').textContent = L.hold; $('hold').setAttribute('aria-label', L.paused); $('snd').textContent = L.soundOff;
+  // The language, chosen while paused.
+  {
+    const box = document.createElement('div');
+    box.style.cssText = 'display:flex;gap:8px;justify-content:center';
+    box.setAttribute('aria-label', L.langs);
+    for (const [code, label] of [['tr', 'TR'], ['en', 'EN'], ['uk', 'UA']]) {
+      const b = document.createElement('button'); b.textContent = label; b.setAttribute('aria-pressed', code === LANG);
+      b.style.cssText = 'min-width:52px';
+      b.onclick = () => {
+        try { localStorage.setItem('rr-lang', code); } catch (e) {}
+        const q = new URLSearchParams(location.search); q.set('lang', code);
+        location.search = q.toString();
+      };
+      box.append(b);
+    }
+    $('pause').append(box);
+  }
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
   const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough');
@@ -126,20 +263,35 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const cpu = crowd + phys + rules + snd + up + draw, frame = fps > 0 ? 1000 / fps : 0;
       const f = x => x.toFixed(1).padStart(5);
       box.textContent =
-        `kare         ${f(frame)} ms  (${fps.toFixed(1)}/sn)\n` +
-        `işlemci      ${f(cpu)} ms\n` +
-        `  kalabalık  ${f(crowd)}\n  fizik      ${f(phys)}\n  kural/efekt${f(rules)}\n` +
-        `  ses        ${f(snd)}\n  yükleme    ${f(up)}\n  çizim emri ${f(draw)}\n` +
-        `ekran kartı + tarayıcı ${f(Math.max(0, frame - cpu))} ms\n` +
-        `çizim ${Math.round(draws)} · üçgen ${Math.round(tris / 1000)} bin\n` +
-        `robot: çizilen ${drawn} · yakın ${near} · hareketli ${posed}`;
+        pick3(
+          `kare         ${f(frame)} ms  (${fps.toFixed(1)}/sn)\n` +
+          `işlemci      ${f(cpu)} ms\n` +
+          `  kalabalık  ${f(crowd)}\n  fizik      ${f(phys)}\n  kural/efekt${f(rules)}\n` +
+          `  ses        ${f(snd)}\n  yükleme    ${f(up)}\n  çizim emri ${f(draw)}\n` +
+          `ekran kartı + tarayıcı ${f(Math.max(0, frame - cpu))} ms\n` +
+          `çizim ${Math.round(draws)} · üçgen ${Math.round(tris / 1000)} bin\n` +
+          `robot: çizilen ${drawn} · yakın ${near} · hareketli ${posed}`,
+          `frame        ${f(frame)} ms  (${fps.toFixed(1)}/s)\n` +
+          `processor    ${f(cpu)} ms\n` +
+          `  crowd      ${f(crowd)}\n  physics    ${f(phys)}\n  rules/fx   ${f(rules)}\n` +
+          `  sound      ${f(snd)}\n  upload     ${f(up)}\n  draw calls ${f(draw)}\n` +
+          `graphics card + browser ${f(Math.max(0, frame - cpu))} ms\n` +
+          `draws ${Math.round(draws)} · triangles ${Math.round(tris / 1000)} k\n` +
+          `robots: drawn ${drawn} · near ${near} · moving ${posed}`,
+          `кадр         ${f(frame)} мс  (${fps.toFixed(1)}/с)\n` +
+          `процесор     ${f(cpu)} мс\n` +
+          `  натовп     ${f(crowd)}\n  фізика     ${f(phys)}\n  правила/ефекти ${f(rules)}\n` +
+          `  звук       ${f(snd)}\n  завантаження ${f(up)}\n  виклики малювання ${f(draw)}\n` +
+          `відеокарта + браузер ${f(Math.max(0, frame - cpu))} мс\n` +
+          `малювань ${Math.round(draws)} · трикутників ${Math.round(tris / 1000)} тис.\n` +
+          `роботи: намальовано ${drawn} · близько ${near} · рухаються ${posed}`);
     }
   };
   setInterval(prof, 500);
   const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : ''); location.reload(); };
   const hint = matchMedia('(pointer:fine)').matches
-    ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
-    : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
+    ? L.hintFine
+    : L.hintTouch;
   // The game's rules: the player program reports in window.RR_GAME = [taken, total, seconds left
   // (-1: no clock), lives (-1: none), state (0 playing, 1 won, 2 out of time, 3 caught, 4 lost by a rule), metres to
   // the nearest gem, its way from where the camera looks (radians, right +), safe (1/0)].
@@ -158,7 +310,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // A game told on the "anlat" page: a way back to tell another.
     if (new URLSearchParams(location.search).has('p') && !end.querySelector('a')) {
       const a = document.createElement('a');
-      a.href = '../index.html'; a.textContent = 'Başka oyun anlat';
+      a.href = '../index.html?lang=' + LANG; a.textContent = L.another;
       a.style.cssText = 'color:#fff;justify-self:center';
       end.append(a);
     }
@@ -179,17 +331,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (state > 0 && !over) {
           over = true;
           window.RR_INPUT = [0, 0, 0, 0, 0];   // the character stands still from now on
-          const won = reach ? 'Ulaştın!' : race ? 'Bitirdin!' : total > 0 || ruled ? 'Kazandın!' : 'Dayandın!';
-          end.querySelector('b').textContent = ['', won, 'Süre bitti', 'Yakalandın', 'Kaybettin'][state];
+          const won = reach ? L.reached : race ? L.finished : total > 0 || ruled ? L.won : L.heldOut;
+          end.querySelector('b').textContent = ['', won, L.timeUp, L.caught, L.lost][state];
           let raced = '';
           if (race && state === 1) {
             const was = best(), now = played || 0;
             if (!was || now < was) keep(now);
-            raced = `Süren ${clock(now)}` + (was ? (now < was ? ` · yeni rekor! (önceki ${clock(was)})` : ` · en iyi ${clock(was)}`) : '');
+            raced = L.yourTime(clock(now)) + (was ? (now < was ? L.record(clock(was)) : L.best(clock(was))) : '');
           }
           end.querySelector('span').textContent = raced ? raced : reach || total === 0 || ruled
-            ? (lives >= 0 ? `❤️ ${lives}` : '') + (reach && state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '')
-            : `${taken} / ${total} taş` + (state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '');
+            ? (lives >= 0 ? `❤️ ${lives}` : '') + (reach && state === 1 && left >= 0 ? L.left(clock(left)) : '')
+            : L.gemsOf(taken, total) + (state === 1 && left >= 0 ? L.left(clock(left)) : '');
           end.hidden = false; end.querySelector('button').focus();
         }
       }
@@ -246,7 +398,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     car.onkeydown = e => { if (e.code === 'Enter') window.RR_CAR = 1; };
     $('acts').append(car);
     // Up and down while flying, held.
-    for (const [text, way] of [['▲ Yüksel', 1], ['▼ Alçal', -1]]) {
+    for (const [text, way] of [[L.up, 1], [L.down, -1]]) {
       const b = document.createElement('button'); b.textContent = text; b.className = 'lift';
       b.onpointerdown = e => { e.preventDefault(); lifting = way; set(); };
       b.onpointerup = b.onpointercancel = b.onpointerleave = () => { lifting = 0; set(); };
@@ -256,11 +408,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const watchCar = () => {
       const d = window.RR_DRIVE | 0;
       if (d !== drive) {
-        if (d === 2) $('msg').textContent = 'Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in';
-        else if (d === 4) $('msg').textContent = 'Uç: W/↑ ileri · S/↓ geri · A D/← → dön · Space/R yüksel · F/C alçal · Shift hızlı · yere inince E in';
+        if (d === 2) $('msg').textContent = L.drive;
+        else if (d === 4) $('msg').textContent = L.fly;
         else if (drive === 2 || drive === 4) $('msg').textContent = hint;
         drive = d; car.hidden = d === 0;
-        carText.textContent = { 1: '🚗 Bin', 2: '🚪 İn', 3: '🚁 Bin', 4: '🚪 İn' }[d] || '';
+        carText.textContent = { 1: '🚗 ' + L.getIn, 2: '🚪 ' + L.getOut, 3: '🚁 ' + L.getIn, 4: '🚪 ' + L.getOut }[d] || '';
         document.body.classList.toggle('driving', d === 2 || d === 4);
         document.body.classList.toggle('flying', d === 4);
       }
@@ -269,7 +421,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     watchCar();
     names.forEach((n, i) => {
       const b = document.createElement('button'), k = document.createElement('kbd');
-      k.textContent = i + 1; b.append(k, n);
+      k.textContent = i + 1; b.append(k, N(n));
       b.onpointerdown = e => { e.preventDefault(); act(i + 1); };
       b.onkeydown = e => { if (e.code === 'Enter') act(i + 1); };
       $('acts').append(b);
@@ -311,7 +463,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     $('pause').querySelector('button').onclick = () => pause(false);
     addEventListener('keydown', e => { if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && $('end').hidden) pause(!window.RR_PAUSE); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && $('end').hidden) pause(true); });
-    addEventListener('gamepadconnected', () => { $('msg').textContent = 'Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler, Select arabaya bin/in'; });
+    addEventListener('gamepadconnected', () => { $('msg').textContent = L.pad; });
     poll();
     document.body.classList.add('play');
   };
@@ -349,10 +501,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const plain = line => {
       const [w, t] = line.replace(/^rule\s+/, '').split('=>').map(x => x.trim());
       const [a, b] = [w.split(' ')[0], w.split(' ').slice(1).join(' ')];
-      const when = { 'aldı': b + ' alınınca', 'ulaştı': b + ' yerine varınca', 'hepsi': 'hepsi alınınca', 'yakalandı': 'yakalanınca', 'süre': b + ' saniye geçince', 'devirdi': b + ' robot devrilince' }[a] || w;
+      const when = L.when(a, b) || w;
       const did = t.split(';').map(x => x.trim()).map(d => {
         const [v, ...r] = d.split(' '), n = r.join(' ');
-        return { 'kazan': 'kazanırsın', 'kaybet': 'kaybedersin', 'göster': n + ' ortaya çıkar', 'gizle': n + ' kaybolur', 'kovalayan': n.replace('+', '') + ' robot kovalar', 'can': 'can ' + n, 'süre': 'süre ' + n + ' sn', 'söyle': '“' + n + '”' }[v] || d;
+        return L.did(v, n) || d;
       });
       return when + ' → ' + did.join(', ');
     };
@@ -364,51 +516,51 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         const names = (choosing === 'zone' ? ZONES : ITEMS).filter(n => !things.some(t => t.name === n));
         const ordered = [...names.filter(n => drawn.has(n)), ...names.filter(n => !drawn.has(n))];
         for (const name of ordered) {
-          const b = button((ICON[name] || '') + ' ' + name, () => {
+          const b = button((ICON[name] || '') + ' ' + N(name), () => {
             const t = { name, kind: choosing, at: null, far: '@80', hidden: false };
             things.push(t); pick = t; choosing = null;
-            say(name + ' eklendi: haritada nereye konsun? Dokun.'); tools();
+            say(L.added(N(name))); tools();
           });
           b.className = 'model';
           box.append(b);
         }
-        if (!ordered.length) say('Hepsi haritada.');
-        box.append(button('Vazgeç', () => { choosing = null; say('Bir şey seç, sonra haritaya dokun.'); tools(); }));
+        if (!ordered.length) say(L.allPlaced);
+        box.append(button(L.cancel, () => { choosing = null; say(L.pickThing); tools(); }));
         return;
       }
       for (const t of [start, ...things]) {
-        box.append(button((ICON[t.name] ? ICON[t.name] + ' ' : t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + t.name + (t.at ? ' ✓' : ''), () => { pick = t; say(t.name + ': haritada nereye konsun? Dokun.'); tools(); }, t === pick));
+        box.append(button((ICON[t.name] ? ICON[t.name] + ' ' : t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + N(t.name) + (t.at ? ' ✓' : ''), () => { pick = t; say(L.whereTo(N(t.name))); tools(); }, t === pick));
       }
-      box.append(button('💎 taş' + (gems.length ? ' ' + gems.length : ''), () => { pick = GEM; say('Taş: her dokunuşta bir taş. Hepsini toplayınca kazanılır.'); tools(); }, pick === GEM));
-      box.append(button('👹 kovalayan' + (chasers.length ? ' ' + chasers.length : ''), () => { pick = CHASER; say('Kovalayan: her dokunuşta biri, seni yakına gelince kovalar.'); tools(); }, pick === CHASER));
-      const add = kind => box.append(button(kind === 'zone' ? '+ Yer' : '+ Eşya', () => {
-        choosing = kind; say(kind === 'zone' ? 'Hangi yer? Seç.' : 'Hangi eşya? Seç.'); tools();
+      box.append(button('💎 ' + N('taş') + (gems.length ? ' ' + gems.length : ''), () => { pick = GEM; say(L.gemSay); tools(); }, pick === GEM));
+      box.append(button('👹 ' + N('kovalayan') + (chasers.length ? ' ' + chasers.length : ''), () => { pick = CHASER; say(L.chaserSay); tools(); }, pick === CHASER));
+      const add = kind => box.append(button(kind === 'zone' ? L.addPlace : L.addThing, () => {
+        choosing = kind; say(kind === 'zone' ? L.whichPlace : L.whichThing); tools();
       }));
       add('item'); add('zone');
       // Who to play as: a person, or one of the game's other characters (a rabbit, a dog).
       if (who.length) {
         const all = ['insan', ...who], now = plan.play_as || 'insan';
         const ICONS = { 'insan': '🧍', 'tavşan': '🐇', 'köpek': '🐕', 'kedi': '🐈' };
-        box.append(button('Karakter: ' + (ICONS[now] || '') + ' ' + now, () => {
+        box.append(button(L.character + (ICONS[now] || '') + ' ' + N(now), () => {
           const next = all[(all.indexOf(now) + 1) % all.length];
           plan.play_as = next === 'insan' ? null : next;
-          say('Oynayacağın karakter: ' + next + '. Değiştirmek için yine dokun.'); tools();
+          say(L.playAs(N(next))); tools();
         }));
       }
-      box.append(button('Kurallar (' + rules.length + ')', () => { ruling = true; tools(); }));
-      box.append(button('Geri al', () => {
+      box.append(button(L.rulesN(rules.length), () => { ruling = true; tools(); }));
+      box.append(button(L.undo, () => {
         const last = undo.pop();
-        if (!last) return say('Geri alınacak bir şey yok.');
-        last(); say('Geri alındı.'); tools();
+        if (!last) return say(L.nothingToUndo);
+        last(); say(L.undone); tools();
       }));
-      const go = button('Oyna', play); go.className = 'play'; box.append(go);
+      const go = button(L.play, play); go.className = 'play'; box.append(go);
     };
     // Rules chosen from lists: when, then; each made one by one, shown in plain Turkish.
     const rulesPanel = box => {
-      say(rules.length ? 'Kurallar: ✕ siler. Yenisini aşağıdan seç.' : 'Henüz kural yok: aşağıdan seç (yoksa en olağan kurallar kullanılır).');
+      say(rules.length ? L.rulesSay : L.noRules);
       rules.forEach((r, i) => {
         const b = button('✕ ' + plain(r), () => { rules.splice(i, 1); tools(); });
-        b.setAttribute('aria-label', 'Sil: ' + plain(r)); box.append(b);
+        b.setAttribute('aria-label', L.del + plain(r)); box.append(b);
       });
       const select = opts => {
         const s = document.createElement('select');
@@ -417,20 +569,20 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         return s;
       };
       const when = select([
-        ...things.filter(t => t.kind === 'item').map(t => ['aldı ' + t.name, t.name + ' alınınca']),
-        ...things.filter(t => t.kind === 'zone').map(t => ['ulaştı ' + t.name, t.name + ' yerine varınca']),
-        ['hepsi', 'hepsi alınınca'], ['yakalandı', 'yakalanınca'], ['süre 60', '60 saniye geçince'], ['süre 120', '120 saniye geçince'], ['devirdi 5', '5 robot devrilince'],
+        ...things.filter(t => t.kind === 'item').map(t => ['aldı ' + t.name, L.when('aldı', t.name)]),
+        ...things.filter(t => t.kind === 'zone').map(t => ['ulaştı ' + t.name, L.when('ulaştı', t.name)]),
+        ...[['hepsi', ''], ['yakalandı', ''], ['süre', '60'], ['süre', '120'], ['devirdi', '5']].map(([a, b]) => [(a + ' ' + b).trim(), L.when(a, b)]),
       ]);
       const then = select([
-        ['kazan', 'kazanırsın'], ['kaybet', 'kaybedersin'],
-        ...things.map(t => ['göster ' + t.name, t.name + ' ortaya çıksın']),
-        ['kovalayan +5', '5 robot kovalasın'], ['can +1', 'bir can'], ['süre +30', '30 saniye ekle'],
+        ['kazan', L.did('kazan')], ['kaybet', L.did('kaybet')],
+        ...things.map(t => ['göster ' + t.name, L.did('göster', t.name)]),
+        ['kovalayan +5', L.did('kovalayan', '+5')], ['can +1', L.did('can', '+1')], ['süre +30', L.did('süre', '+30')],
       ]);
       const text = document.createElement('input');
-      text.placeholder = 'ekrana yazı (isteğe bağlı)';
+      text.placeholder = L.onScreen;
       text.style.cssText = 'min-height:44px;border-radius:10px;background:#121b2b;color:#fff;border:1px solid #5d6b82;padding:0 10px;font:15px system-ui,sans-serif';
       box.append(when, then, text);
-      box.append(button('+ Kuralı ekle', () => {
+      box.append(button(L.addRule, () => {
         const did = [then.value];
         const words = text.value.replace(/[;=>]/g, ' ').replace(/\s+/g, ' ').trim();
         if (words) did.push('söyle ' + words);
@@ -438,7 +590,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (then.value.startsWith('göster ')) { const t = things.find(t => 'göster ' + t.name === then.value); if (t) t.hidden = true; }
         rules.push(`rule ${when.value} => ${did.join('; ')}`); tools();
       }));
-      box.append(button('Tamam', () => { ruling = false; say('Yerleştireceğin şeyi seç, sonra haritaya dokun.'); tools(); }));
+      box.append(button(L.done, () => { ruling = false; say(L.editSay); tools(); }));
     };
     // Rules: as chosen; with none, the same as a told story would make (see describe::story).
     const play = () => {
@@ -448,7 +600,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (items.length && zones.length) {
           const z = zones[zones.length - 1];
           z.hidden = true;
-          rs.push(`rule aldı ${items[0].name} => göster ${z.name}; söyle ${z.name} açıldı!`, `rule ulaştı ${z.name} => kazan`);
+          rs.push(`rule aldı ${items[0].name} => göster ${z.name}; söyle ${L.opened(N(z.name))}`, `rule ulaştı ${z.name} => kazan`);
         } else if (zones.length) rs.push(`rule ulaştı ${zones[zones.length - 1].name} => kazan`);
         else rs.push('rule hepsi => kazan');
       }
@@ -470,7 +622,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       }
       next.goal = goal;
       if (player) next.player = [...player.slice(0, 4), start.at ? start.at[0] : player[4], start.at ? start.at[2] : player[5], ...player.slice(6)];
-      location.search = '?p=' + encodeURIComponent(JSON.stringify(next));
+      location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(next));
     };
     // The view: dragged to move, pinched (or the wheel, or the buttons) to zoom; a tap that does
     // not move places. The player takes the camera from window.RR_EYE.
@@ -492,7 +644,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     whole();
     const zoom = k => { view.d *= k; aim(); };
     const zb = document.createElement('div'); zb.id = 'zoom';
-    for (const [t, f, l] of [['+', () => zoom(0.7), 'Yakınlaş'], ['−', () => zoom(1.4), 'Uzaklaş'], ['Tümü', whole, 'Bütün harita']]) {
+    for (const [t, f, l] of [['+', () => zoom(0.7), L.zoomIn], ['−', () => zoom(1.4), L.zoomOut], [L.all, whole, L.allMap]]) {
       const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-label', l); b.onclick = f; zb.append(b);
     }
     document.body.append(zb);
@@ -544,14 +696,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           if (pick === GEM || pick === CHASER) {
             const list = pick === GEM ? gems : chasers;
             list.push(at); undo.push(() => list.pop());
-            say((pick === GEM ? 'Taş' : 'Kovalayan') + ' kondu (' + list.length + '). Devam et ya da başka bir şey seç.');
+            say(L.put(pick === GEM, list.length));
           } else {
             const t = pick, was = t.at; t.at = at; undo.push(() => { t.at = was; });
-            say(t.name + ' yerleştirildi. Başka bir şey seç ya da Oyna.');
+            say(L.placed(N(t.name)));
           }
           tools();
         }
-        else say('Oraya konamaz (bina, su ya da harita dışı). Yürünebilen bir yere dokun.');
+        else say(L.cannot);
       };
       wait();
     };
@@ -568,7 +720,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           if (w <= 0) continue;
           const sx = (v[0] * x + v[4] * y + v[8] * z + v[12]) / w, sy = (v[1] * x + v[5] * y + v[9] * z + v[13]) / w;
           const i = document.createElement('i');
-          i.className = t.kind; i.textContent = t.name;
+          i.className = t.kind; i.textContent = N(t.name);
           i.style.left = ((sx + 1) / 2 * innerWidth) + 'px'; i.style.top = ((1 - sy) / 2 * innerHeight) + 'px';
           box.append(i);
         }
@@ -582,14 +734,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   console.log = (...a) => {
     log(...a);
     const s = String(a[0]);
-    if (s.startsWith('rr-ready')) { $('ready').textContent = (performance.now() / 1000).toFixed(2) + ' sn'; $('msg').textContent = window.RR_INPUT ? hint : s.slice(17) + ' robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.'; }
+    if (s.startsWith('rr-ready')) { $('ready').textContent = (performance.now() / 1000).toFixed(2) + pick3(' sn', ' s', ' с'); $('msg').textContent = window.RR_INPUT ? hint : L.walking(s.slice(17)); }
     if (s.startsWith('rr-fps')) {
       const f = parseFloat(s.slice(7)); $('fps').textContent = Math.round(f);
       samples.push(f); const use = samples.slice(1);
       if (use.length) $('avg').textContent = Math.round(use.reduce((x, y) => x + y, 0) / use.length);
     }
   };
-  console.error = (...a) => { err(...a); $('msg').textContent = 'Hata: ' + a.join(' '); };
+  console.error = (...a) => { err(...a); $('msg').textContent = L.error + a.join(' '); };
   // Sound: browsers allow it only after a tap or a key, so the audio context is made then; the
   // player program picks it up from window.RR_AUDIO. The button turns it off and on again.
   const sound = on => {
@@ -598,7 +750,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     if (on && !window.RR_AUDIO) window.RR_AUDIO = new A();
     const a = window.RR_AUDIO;
     if (a) on ? a.resume() : a.suspend();
-    $('snd').textContent = on ? 'Ses: açık' : 'Ses: kapalı';
+    $('snd').textContent = on ? L.soundOn : L.soundOff;
     $('snd').setAttribute('aria-pressed', on);
   };
   let heard = false;
@@ -619,7 +771,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     let plan = null;
     if (told) {
       try { plan = JSON.parse(told); for (const k in plan) { if (plan[k] === null) delete c[k]; else c[k] = plan[k]; } }
-      catch (e) { $('msg').textContent = 'Anlatılan oyun okunamadı'; }
+      catch (e) { $('msg').textContent = L.badTold; }
     }
     // Playing as someone else (a rabbit, a dog): their model, moves and speeds.
     const as = c.play_as && (c.characters || []).find(x => x.name === c.play_as);
@@ -642,39 +794,39 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     if (c.player && c.goal) rules({ ...c.goal, script: !!c.script });
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {
       const b = document.createElement('button');
-      b.textContent = k + ' robot'; b.setAttribute('aria-pressed', k === c.walkers);
+      b.textContent = L.robots(k); b.setAttribute('aria-pressed', k === c.walkers);
       b.onclick = () => set(k, c.near); $('btns').append(b);
     }
     const v = document.createElement('button');
-    v.textContent = c.near ? 'Uzak görünüm' : 'Yakın görünüm';
+    v.textContent = c.near ? L.farView : L.nearView;
     v.onclick = () => set(c.walkers, !c.near); $('btns').append(v);
     const sh = document.createElement('button');
-    sh.textContent = c.shadows === false ? 'Gölge: kapalı' : 'Gölge: açık';
+    sh.textContent = c.shadows === false ? L.shadowsOff : L.shadowsOn;
     sh.onclick = () => set(c.walkers, c.near, c.shadows !== false); $('btns').append(sh);
     // The weather: the page's choice over the recipe's, round and round.
     const now = sky || (c.weather ? c.weather[0] : 'clear'), next = { clear: 'rain', rain: 'snow', snow: 'clear' }[now];
     const wb = document.createElement('button');
-    wb.textContent = 'Hava: ' + { clear: 'açık', rain: 'yağmur', snow: 'kar' }[now];
+    wb.textContent = L.weather(now);
     wb.onclick = () => set(c.walkers, c.near, c.shadows === false, next); $('btns').append(wb);
     // Day or night: the page's choice over the recipe's.
     const dark = hour ? hour === 'night' : !!c.night;
     const tb = document.createElement('button');
-    tb.textContent = dark ? 'Saat: gece' : 'Saat: gündüz';
+    tb.textContent = dark ? L.night : L.day;
     tb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, dark ? 'day' : 'night'); $('btns').append(tb);
     // Where the time goes: a panel that says it, on and off.
     const pb = document.createElement('button');
-    const pt = () => { pb.textContent = profOn ? 'Ölçüm: açık' : 'Ölçüm: kapalı'; };
+    const pt = () => { pb.textContent = profOn ? L.profOn : L.profOff; };
     pt(); pb.onclick = () => { profOn = !profOn; pt(); prof(); }; $('btns').append(pb);
     // Smooth edges: on unless the recipe or the page turns them off.
     const smooth = c.smooth !== false && !rough;
     const eb = document.createElement('button');
-    eb.textContent = smooth ? 'Kenar: yumuşak' : 'Kenar: keskin';
+    eb.textContent = smooth ? L.smooth : L.sharp;
     eb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, hour, smooth); $('btns').append(eb);
     // A test page may carry the other player in a "wgpu" folder: one button switches between them.
     if (g.config.compare) {
       const inWgpu = location.pathname.includes('/wgpu/');
       const sw = document.createElement('button');
-      sw.textContent = inWgpu ? 'Oynatıcı: wgpu → WebGL' : 'Oynatıcı: WebGL → wgpu';
+      sw.textContent = L.player + (inWgpu ? 'wgpu → WebGL' : 'WebGL → wgpu');
       sw.onclick = () => { location.href = (inWgpu ? '../' : 'wgpu/') + 'index.html' + location.hash; };
       $('btns').append(sw);
     }
@@ -689,7 +841,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.fetch = (u, o) => { const k = String(u).split('/').pop(); return files[k] ? Promise.resolve(new Response(files[k])) : realFetch(u, o); };
     return import('./rr.js');
     });
-  }).then(r => r.default()).catch(e => { $('msg').textContent = 'Hata: ' + e; });
+  }).then(r => r.default()).catch(e => { $('msg').textContent = L.error + e; });
 }
 </script>
 </body></html>
