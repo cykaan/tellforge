@@ -375,6 +375,9 @@ struct App {
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Part)>,
     /// The game's rules and the gems' mesh, and what happened in the last step.
+    /// The camera that follows a walker, and where it has open sky.
+    follow: rr_play::Follow,
+    sky_bits: Vec<u8>,
     /// Where the character was last frame (to tell the crowd how it moves).
     hero_was: Option<[f32; 2]>,
     game: Option<(rr_play::rules::Game, Part)>,
@@ -532,6 +535,15 @@ impl App {
             }
         };
         let n = walkers.count();
+        // Where a camera has open sky (one bit per ground cell), for the one following a walker.
+        let sky_bits = match walkers.ground() {
+            Some(g) if cfg.near => fetch("sky.bits")
+                .await
+                .ok()
+                .filter(|b| b.len() == (g.w * g.h).div_ceil(8))
+                .unwrap_or_default(),
+            _ => Vec::new(),
+        };
         let hero = match cfg.player[..] {
             [wx, wz, rx, rz, x, z, ref carry @ ..] => {
                 let err = |e: String| JsValue::from_str(&e);
@@ -830,6 +842,8 @@ impl App {
             lamps,
             game,
             hero_was: None,
+            follow: Default::default(),
+            sky_bits,
             events: Default::default(),
         })
     }
@@ -1077,10 +1091,15 @@ impl App {
         let ((eye, at), close) = match (self.eye, &self.hero) {
             (_, Some((hero, ..))) => (hero.camera(), true),
             (Some([eye, at]), _) if !self.near => ((eye, at), false),
-            _ => (
-                rr_play::camera(self.map_lo, self.map_hi, self.walkers.first(), self.near),
-                self.near,
-            ),
+            _ => match (self.near, self.walkers.first()) {
+                // Following a walker: as near as it must be to keep trees and walls out of the way.
+                (true, Some(f)) => (
+                    self.follow
+                        .camera(dt, f, self.walkers.ground(), &self.sky_bits),
+                    true,
+                ),
+                (near, f) => (rr_play::camera(self.map_lo, self.map_hi, f, near), near),
+            },
         };
         #[allow(deprecated)]
         let vp =

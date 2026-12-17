@@ -41,6 +41,62 @@ pub fn camera(map_lo: Vec3, map_hi: Vec3, follow: Option<(Vec3, f32)>, near: boo
     }
 }
 
+/// A camera that follows someone from behind and above, as near as it must be to keep trees and
+/// walls out from between them: it comes in quickly when something is in the way and eases back
+/// out when there is room again.
+pub struct Follow {
+    /// How far back it is, from 0.25 (close, low) to 1 (9 m behind, 5 m up).
+    back: f32,
+}
+
+impl Default for Follow {
+    fn default() -> Follow {
+        Follow { back: 1.0 }
+    }
+}
+
+impl Follow {
+    /// The camera (eye, what it looks at) behind `follow` (a place and the way it faces), `dt`
+    /// seconds after the last call. `sky`: one bit per cell of `ground`, open sky (no leaves or roof
+    /// over it); without it the camera stays as far back as it likes.
+    pub fn camera(
+        &mut self,
+        dt: f32,
+        follow: (Vec3, f32),
+        ground: Option<&rr_nav::NavGrid>,
+        sky: &[u8],
+    ) -> (Vec3, Vec3) {
+        let (p, yaw) = follow;
+        let ahead = Vec3::new(yaw.sin(), 0.0, yaw.cos());
+        let room = match ground {
+            Some(g) if !sky.is_empty() => {
+                let open = |c: usize| sky.get(c / 8).is_some_and(|b| b >> (c % 8) & 1 == 1);
+                let mut room = 1.5f32;
+                while room < 9.0 {
+                    let q = p - ahead * (room + 0.5);
+                    // A wall (no ground) or leaves and roofs overhead stop it.
+                    let Some(c) = g.cell_of([q.x, q.z]).filter(|c| g.walkable(*c)) else {
+                        break;
+                    };
+                    if !open(c) {
+                        break;
+                    }
+                    room += 0.5;
+                }
+                room / 9.0
+            }
+            _ => 1.0,
+        };
+        let quick = if room < self.back { 12.0 } else { 1.5 };
+        self.back += (room - self.back) * (1.0 - (-quick * dt.clamp(0.0, 0.1)).exp());
+        let k = self.back.clamp(0.15, 1.0);
+        (
+            p - ahead * 9.0 * k + Vec3::Y * (1.6 + 3.4 * k),
+            p + ahead * 4.0 + Vec3::Y * 1.0,
+        )
+    }
+}
+
 /// How a walk animation walks, from its feet: the way the model faces in its root's own terms and
 /// how fast its legs carry it (metres per second). The foot on the ground moves back under the body
 /// as fast as the body goes forward, so that is measured, in the body's own terms; corners in the
@@ -251,6 +307,14 @@ impl Walkers {
         match &self.mode {
             Mode::Fixed(p) => p.len(),
             Mode::OwnWay(o) => o.crowd.walkers.len(),
+        }
+    }
+
+    /// The ground walkers find their way over, when they do.
+    pub fn ground(&self) -> Option<&rr_nav::NavGrid> {
+        match &self.mode {
+            Mode::OwnWay(o) => Some(&o.ground),
+            Mode::Fixed(_) => None,
         }
     }
 
@@ -623,5 +687,43 @@ mod tests {
             ws.first().unwrap().0.distance(before) > 1.0,
             "it kept going"
         );
+    }
+
+    #[test]
+    fn the_follow_camera_comes_in_under_trees_and_out_again() {
+        // Open ground with a row of trees (no open sky) from x = 20 to 25.
+        let g = ground(0.0);
+        let mut sky = vec![0u8; (g.w * g.h).div_ceil(8)];
+        for c in 0..g.w * g.h {
+            let x = c % g.w;
+            if !(20..26).contains(&x) {
+                sky[c / 8] |= 1 << (c % 8);
+            }
+        }
+        let mut f = Follow::default();
+        // Walking +x just past the trees: the way back to the camera goes under them.
+        let me = (Vec3::new(27.0, 0.0, 30.0), std::f32::consts::FRAC_PI_2);
+        for _ in 0..60 {
+            f.camera(1.0 / 60.0, me, Some(&g), &sky);
+        }
+        let (eye, _) = f.camera(1.0 / 60.0, me, Some(&g), &sky);
+        assert!(
+            eye.x > 25.4,
+            "the camera came in to {eye:?}, out of the trees"
+        );
+        assert!(eye.y < 3.0);
+        // Out in the open again: it eases back out to 9 m.
+        let open = (Vec3::new(45.0, 0.0, 30.0), std::f32::consts::FRAC_PI_2);
+        for _ in 0..600 {
+            f.camera(1.0 / 60.0, open, Some(&g), &sky);
+        }
+        let (eye, _) = f.camera(1.0 / 60.0, open, Some(&g), &sky);
+        assert!(
+            (eye.x - 36.0).abs() < 0.3 && (eye.y - 5.0).abs() < 0.2,
+            "{eye:?}"
+        );
+        // Without a sky map it stays back.
+        let (eye, _) = Follow::default().camera(0.016, me, Some(&g), &[]);
+        assert!((eye.x - 18.0).abs() < 1e-3);
     }
 }
