@@ -145,6 +145,9 @@ struct Sound {
     /// The sound of the place: "city" (a far hum, the default), "wind" or "none".
     #[serde(default = "city")]
     ambient: String,
+    /// Quiet music made on the spot (on by default).
+    #[serde(default = "yes")]
+    music: bool,
 }
 
 impl Default for Sound {
@@ -152,6 +155,7 @@ impl Default for Sound {
         Sound {
             on: true,
             ambient: city(),
+            music: true,
         }
     }
 }
@@ -505,8 +509,12 @@ fn summary(r: &Recipe) -> String {
     }
     if !r.sound.on {
         s += "Sound: none\n";
-    } else if r.sound.ambient != "city" {
-        s += &format!("Sound: {}\n", r.sound.ambient);
+    } else if r.sound.ambient != "city" || !r.sound.music {
+        s += &format!(
+            "Sound: {}{}\n",
+            r.sound.ambient,
+            if r.sound.music { "" } else { ", no music" }
+        );
     }
     s += &format!(
         "Camera: {}\n",
@@ -1390,7 +1398,15 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         ",\"shadows\":false"
     };
     let sound = if r.sound.on {
-        format!(",\"sound\":{}", json_str(&r.sound.ambient))
+        format!(
+            ",\"sound\":{}{}",
+            json_str(&r.sound.ambient),
+            if r.sound.music {
+                ""
+            } else {
+                ",\"music\":false"
+            }
+        )
     } else {
         ",\"sound\":false".to_string()
     };
@@ -1612,7 +1628,9 @@ mod tests {
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[sound]\non=false").unwrap();
         assert!(!r.sound.on);
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
-        assert!(r.sound.on && r.sound.ambient == "city");
+        assert!(r.sound.on && r.sound.ambient == "city" && r.sound.music);
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[sound]\nmusic=false").unwrap();
+        assert!(!r.sound.music && summary(&r).contains("no music"));
     }
 
     #[test]

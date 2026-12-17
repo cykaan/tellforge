@@ -76,6 +76,9 @@ struct Config {
     smooth: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
+    /// The names of the character's actions, and whether the game has music.
+    actions: Vec<String>,
+    music: bool,
     /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
     goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
 }
@@ -168,6 +171,13 @@ fn game_config() -> Config {
                     num("lives").map(|l| l as u32),
                 )
             }),
+            actions: get(&c, "actions").map_or(Vec::new(), |v| {
+                js_sys::Array::from(&v)
+                    .iter()
+                    .filter_map(|v| v.as_string())
+                    .collect()
+            }),
+            music: get(&c, "music").and_then(|v| v.as_bool()).unwrap_or(true) && !hash_has("quiet"),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
@@ -224,6 +234,8 @@ fn game_config() -> Config {
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
+        actions: Vec::new(),
+        music: false,
         smooth: smooth_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
@@ -447,6 +459,12 @@ struct App {
     /// The camera that follows a walker, and where it has open sky.
     follow: rr_play::Follow,
     sky_bits: Vec<u8>,
+    /// The character knocked down (or not), and how its body is drawn this frame.
+    stumble: rr_play::stumble::Stumble,
+    hero_draw: Mat4,
+    /// The names of the character's actions (for their sounds), and whether there is music.
+    actions: Vec<String>,
+    music: bool,
     /// Where the character was last frame (to tell the crowd how it moves).
     hero_was: Option<[f32; 2]>,
     game: Option<(rr_play::rules::Game, Effect)>,
@@ -1069,6 +1087,10 @@ impl App {
             lamps,
             game,
             hero_was: None,
+            stumble: Default::default(),
+            hero_draw: Mat4::IDENTITY,
+            actions: cfg.actions.clone(),
+            music: cfg.music,
             follow: Default::default(),
             sky_bits,
             events: Default::default(),
@@ -1209,10 +1231,24 @@ impl App {
             {
                 a.rain(self.rain);
             }
+            if let Some(a) = &mut self.audio
+                && self.music
+            {
+                a.music(if self.night {
+                    rr_audio::Mood::Night
+                } else {
+                    rr_audio::Mood::Day
+                });
+            }
         }
         let Some(audio) = &mut self.audio else {
             return;
         };
+        // Faster music while the clock is running out.
+        let urgent = self.game.as_ref().is_some_and(|g| {
+            g.0.state == rr_play::rules::State::Playing && g.0.time.is_some_and(|t| t < 30.0)
+        });
+        audio.tick_music(urgent);
         let ear = rr_play::sound::ear(eye, at);
         audio.listen(ear.to_array(), at.to_array());
         let ear = ear.to_array();
@@ -1250,19 +1286,48 @@ impl App {
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
         if let Some((hero, ground, _)) = &mut self.hero {
             self.walkers.places(&mut self.others);
-            hero.update(dt, &rr_play::Input::read(), ground, &self.others);
-            // The crowd makes way for the character (from the next step on).
+            // While knocked down it takes no orders (they are read all the same, so none wait).
+            let input = rr_play::Input::read();
+            let input = if self.stumble.down() {
+                rr_play::Input::default()
+            } else {
+                input
+            };
+            if input.act > 0
+                && let (Some(a), Some(name)) = (&mut self.audio, self.actions.get(input.act - 1))
+            {
+                a.action(name);
+            }
+            hero.update(dt, &input, ground, &self.others);
+            // It cannot pass through a walker; running into one knocks it down.
+            let drawn_at = hero.pos;
+            let hit = rr_play::stumble::keep_out(&mut hero.pos, &self.others, ground);
             let vel = match self.hero_was {
-                Some(p) if dt > 1e-4 => [(hero.pos[0] - p[0]) / dt, (hero.pos[1] - p[1]) / dt],
+                Some(p) if dt > 1e-4 => [(drawn_at[0] - p[0]) / dt, (drawn_at[1] - p[1]) / dt],
                 _ => [0.0; 2],
             };
+            self.stumble.going(vel[0].hypot(vel[1]), dt);
+            if hit.is_some() && self.stumble.knocked() {
+                self.stumble.fall(vel);
+                log(&format!("rr-fall speed={:.1}", vel[0].hypot(vel[1])));
+                if let Some(a) = &mut self.audio {
+                    a.thud(0.0, 1.0);
+                    a.thud(0.35, 0.8);
+                }
+            }
+            self.stumble.step(dt);
+            // The body is drawn where it ended up, tipped over if it is down.
+            let feet = Vec3::new(drawn_at[0], hero.y, drawn_at[1]);
+            let moved = Vec3::new(hero.pos[0] - drawn_at[0], 0.0, hero.pos[1] - drawn_at[1]);
+            self.hero_draw = Mat4::from_translation(moved) * self.stumble.tilt(feet);
+            // The crowd makes way for the character (from the next step on).
             self.hero_was = Some(hero.pos);
             self.walkers.guest(Some((hero.pos, vel)));
         }
         self.play_rules(dt);
         if let Some((hero, _, parts)) = &self.hero {
             for (part, buf) in parts {
-                let m = hero.node(part.node).to_cols_array();
+                let m = (self.hero_draw * hero.node(part.node)).to_cols_array();
                 self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&m));
             }
         }

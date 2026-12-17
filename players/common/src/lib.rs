@@ -14,6 +14,7 @@ pub mod light;
 pub mod pieces;
 pub mod rules;
 pub mod sound;
+pub mod stumble;
 pub use hero::{Hero, Input, ground_speed};
 
 pub use rr_anim::Rig;
