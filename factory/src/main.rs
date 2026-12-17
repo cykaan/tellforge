@@ -827,6 +827,11 @@ fn crowd_view(map: &rr_format::MapMesh, people: &[[f32; 3]]) -> Result<[[f32; 3]
 
 /// Walking speed that matches the walk animation: the length of its walk over its duration.
 fn walk_speed(m: &rr_format::Model) -> f32 {
+    // How fast its legs carry it, from its feet; the clip's own path can go faster than its legs
+    // (round its corners), and walkers going that fast slide their feet.
+    if let Some((_, legs)) = rr_play::stride(m) {
+        return legs;
+    }
     let path = walk_path(m);
     let len: f32 = path
         .windows(2)
@@ -1843,6 +1848,88 @@ mod tests {
     }
 
     /// What walkers finding their own way cost per frame, on the test town (native, release).
+    /// How walkers move, frame by frame: jumps (farther in a frame than they can walk), going
+    /// sideways (more than 40° off the way they face while walking), and walking on the spot.
+    fn crowd_motion(spacing: f32, count: usize) -> (f32, f32, f32, usize) {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
+        let map = map_from_glb(&fs::read(format!("{dir}map.glb")).unwrap()).unwrap();
+        let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        direct(&mut model, &crowd("")).unwrap();
+        let (g, _) = ground_grid(&map).unwrap();
+        let speed = walk_speed(&model);
+        let starts = start_places(&g, spacing, count);
+        let mut c = rr_nav::Crowd::new(&g, &starts, speed, 7);
+        let dt = 1.0 / 60.0;
+        let (mut jumps, mut side, mut spot, mut moving, mut all) =
+            (0usize, 0usize, 0usize, 0usize, 0usize);
+        let mut biggest = 0.0f32;
+        let mut yjumps = 0usize;
+        for f in 0..1800 {
+            let before: Vec<([f32; 2], f32)> = c.walkers.iter().map(|w| (w.pos, w.y)).collect();
+            c.step(&g, dt);
+            if f < 60 {
+                continue;
+            }
+            for (w, (p, y0)) in c.walkers.iter().zip(&before) {
+                let (dx, dz) = (w.pos[0] - p[0], w.pos[1] - p[1]);
+                let d = dx.hypot(dz);
+                if (w.y - y0).abs() > 0.25 {
+                    yjumps += 1;
+                }
+                all += 1;
+                biggest = biggest.max(d);
+                if d > speed * dt * 2.0 + 0.02 {
+                    jumps += 1;
+                }
+                if d / dt > 0.5 * speed {
+                    moving += 1;
+                    let face = [w.yaw.sin(), w.yaw.cos()];
+                    if (face[0] * dx + face[1] * dz) / d < 40f32.to_radians().cos() {
+                        side += 1;
+                    }
+                } else {
+                    spot += 1;
+                }
+            }
+        }
+        eprintln!(
+            "{} walkers {spacing} m apart: up or down jumps {yjumps}, jumps {jumps} of {all} (biggest {biggest:.2} m in a frame), sideways {side} of {moving} moving, slow or still {spot} of {all}",
+            c.walkers.len()
+        );
+        (
+            jumps as f32 / all as f32,
+            side as f32 / moving.max(1) as f32,
+            spot as f32 / all as f32,
+            c.walkers.len(),
+        )
+    }
+
+    #[test]
+    fn the_walker_faces_where_its_legs_carry_it() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
+        let mut model = model_from_glb(&fs::read(format!("{dir}walker.glb")).unwrap()).unwrap();
+        direct(&mut model, &crowd("")).unwrap();
+        let (facing, legs) = rr_play::stride(&model).unwrap();
+        // kımıltı models face along one of their own axes.
+        let off_axis = facing.x.abs().min(facing.z.abs());
+        assert!(off_axis < 0.09, "faces {facing:?}");
+        assert!((0.8..2.5).contains(&legs), "legs carry it {legs} m/s");
+        assert_eq!(walk_speed(&model), legs);
+    }
+
+    #[test]
+    fn walkers_move_the_way_they_face() {
+        for (spacing, count) in [(16.0, 50), (4.0, 300)] {
+            let (jumps, side, _, _) = crowd_motion(spacing, count);
+            assert_eq!(jumps, 0.0);
+            assert!(
+                side < 0.05,
+                "{:.1}% of moving frames sideways",
+                side * 100.0
+            );
+        }
+    }
+
     #[test]
     fn own_way_cost_per_frame() {
         let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../assets/test/");
