@@ -37,4 +37,4 @@ In Chromium, on the "anlat" page:
 
 There were no errors.
 
-A browser's own storage is per browser and may be cleared, so the file is the lasting copy.
+A browser's own storage is per browser and may be cleared, so the file is the lasting copy. On the Claude page the file is handed over through the page's `downloads` capability (the viewer confirms it); in the package and under `rr serve` it is an ordinary download.

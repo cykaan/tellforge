@@ -145,6 +145,24 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   })();
   document.documentElement.lang = LANG;
   const pick3 = (tr, en, uk) => ({ tr, en, uk })[LANG];
+// A file given to the viewer: through the Claude page's own saving when the page runs there,
+  // else (the package, "rr serve") as an ordinary download. Gives "saved", "declined" or "failed".
+  const giveFile = async (filename, text) => {
+    const c = window.claude;
+    if (c && typeof c.use === 'function') {
+      try {
+        const d = await c.use('downloads');
+        if (d) { await d.save({ filename, data: text }); return 'saved'; }
+        return 'failed';
+      } catch (e) { return e && e.code === 'declined' ? 'declined' : 'failed'; }
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    a.download = filename;
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+    return 'saved';
+  };
   // Games kept in this browser from the editor (the "anlat" page lists them too).
   const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
   const NAMES = {
@@ -182,6 +200,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     saveSay: pick3('Bir ad ver. Bu tarayıcıda kaydedilir ("Oyununu anlat" sayfasında "Kaydettiklerim"de çıkar); dosya olarak da indirebilirsin.', 'Give it a name. It is kept in this browser ("My games" on the "tell your game" page); you can also download it as a file.', 'Дай назву. Гру збережено в цьому браузері ("Мої ігри" на сторінці розповіді); можна й завантажити файлом.'),
     kept: n => pick3(`Kaydedildi: ${n}. Düzenlemeye devam edebilirsin.`, `Saved: ${n}. You can go on editing.`, `Збережено: ${n}. Можна редагувати далі.`),
     notKept: pick3('Bu tarayıcı kaydetmeye izin vermedi; dosya olarak indir.', 'This browser would not keep it; download it as a file.', 'Цей браузер не дозволив зберегти; завантаж файлом.'),
+    cancelled: pick3('İndirme iptal edildi.', 'The download was cancelled.', 'Завантаження скасовано.'),
+    noFile: pick3('Burada dosya indirilemiyor; oyun bu tarayıcıda kaydedildi.', 'A file cannot be downloaded here; keep the game in this browser.', 'Тут не можна завантажити файл; збережи гру в цьому браузері.'),
     filed: n => pick3(`${n} dosya olarak indirildi.`, `${n} downloaded as a file.`, `${n} завантажено файлом.`),
     wall: pick3('🧱 Duvar', '🧱 Wall', '🧱 Стіна'), house: pick3('🏠 Ev', '🏠 House', '🏠 Будинок'), road: pick3('🛣 Yol', '🛣 Road', '🛣 Дорога'),
     roadSay: pick3('Yolun bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the road, then the other.', 'Торкнись одного кінця дороги, потім іншого.'),
@@ -658,7 +678,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         const n = () => name.value.trim() || L.myGame;
         const ok = button(L.keep, () => { say(keep(n()) ? L.kept(n()) : L.notKept); saving = false; tools(); });
         ok.className = 'play'; box.append(ok);
-        box.append(button(L.toFile, () => { download(n()); say(L.filed(n())); }));
+        box.append(button(L.toFile, async () => { const r = await download(n()); say(r === 'saved' ? L.filed(n()) : r === 'declined' ? L.cancelled : L.noFile); }));
         box.append(button(L.cancel, () => { saving = false; say(L.editSay); tools(); }));
         say(L.saveSay);
         return;
@@ -840,14 +860,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (at >= 0) games[at] = game; else games.unshift(game);
       try { localStorage.setItem('rr-games', JSON.stringify(games)); savedAs = id; return true; } catch (e) { return false; }
     };
-    const download = name => {
-      const game = { rustreal: 1, name, base, plan: current() };
-      const a = document.createElement('a');
-      a.href = URL.createObjectURL(new Blob([JSON.stringify(game)], { type: 'application/json' }));
-      a.download = (name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.rustreal.json';
-      document.body.append(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-    };
+    const download = name => giveFile((name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.rustreal.json',
+      JSON.stringify({ rustreal: 1, name, base, plan: current() }));
     // The view: dragged to move, pinched (or the wheel, or the buttons) to zoom; a tap that does
     // not move places. The player takes the camera from window.RR_EYE.
     const view = { x: 0, z: 0, d: 300, lo: null, hi: null };
