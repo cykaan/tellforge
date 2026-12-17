@@ -146,6 +146,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 20: where a frame's time goes](docs/measurements/2026-12-17-prof.md)
 - [Measurement 21: cars](docs/measurements/2026-12-17-traffic.md)
 - [Measurement 22: games as apps](docs/measurements/2026-12-17-app.md)
+- [Measurement 23: tell a game](docs/measurements/2026-12-17-describe.md)
 
 ## Data in the example games
 

@@ -213,6 +213,111 @@ impl Game {
     }
 }
 
+/// The gems of a game: the ones the factory placed (x, y, z each), or, for a game told on the
+/// spot, `collect` of them placed here from where the player starts (`player` as the factory
+/// writes it: walk x z, run x z, start x z, ...).
+pub fn gems_or_placed(
+    gems: &[f32],
+    collect: usize,
+    time: Option<f32>,
+    ground: Option<&rr_nav::NavGrid>,
+    player: &[f32],
+) -> Vec<f32> {
+    match (gems.is_empty(), ground, player) {
+        (true, Some(g), [_, _, rx, rz, x, z, ..]) if collect > 0 => {
+            gems_for(g, [*x, *z], collect, time, rx.hypot(*rz).max(1.0))
+                .0
+                .into_iter()
+                .flatten()
+                .collect()
+        }
+        _ => gems.to_vec(),
+    }
+}
+
+// Where gems go (the factory places them when it builds a game; a player places them itself
+// for a game told on the spot).
+
+/// How long a good run takes to take every gem, seconds: the nearest gem each time, along the
+/// streets (about 1.4 times the straight line), running at `run` metres per second.
+pub fn gem_run(start: [f32; 2], gems: &[[f32; 3]], run: f32) -> f32 {
+    let mut at = start;
+    let mut left: Vec<[f32; 2]> = gems.iter().map(|g| [g[0], g[2]]).collect();
+    let mut way = 0.0;
+    while !left.is_empty() {
+        let d = |q: &[f32; 2]| (q[0] - at[0]).hypot(q[1] - at[1]);
+        let k = (0..left.len())
+            .min_by(|&a, &b| d(&left[a]).total_cmp(&d(&left[b])))
+            .expect("not empty");
+        way += d(&left[k]);
+        at = left.swap_remove(k);
+    }
+    way * 1.4 / run.max(0.5)
+}
+
+/// Gems for a goal: over the whole map without a clock; with one, as near the start as needed
+/// for a good run to take about 70% of the time. Also returns that run's seconds.
+pub fn gems_for(
+    g: &rr_nav::NavGrid,
+    start: [f32; 2],
+    collect: usize,
+    time: Option<f32>,
+    run: f32,
+) -> (Vec<[f32; 3]>, f32) {
+    let mut within = (g.w.max(g.h) as f32) * g.cell;
+    loop {
+        let gems = gem_places(g, start, collect, within);
+        let secs = gem_run(start, &gems, run);
+        match time {
+            Some(t) if secs > 0.7 * t && within > 40.0 && gems.len() == collect => {
+                within *= 0.85;
+            }
+            _ => return (gems, secs),
+        }
+    }
+}
+
+/// Places for `n` gems on ground the player can reach (the ground file is one connected piece),
+/// no farther than `within` metres from where it starts: spread out, as far apart as they fit,
+/// none right next to the start.
+pub fn gem_places(g: &rr_nav::NavGrid, start: [f32; 2], n: usize, within: f32) -> Vec<[f32; 3]> {
+    let mut cells: Vec<usize> = (0..g.heights.len())
+        .filter(|&i| {
+            let p = g.centre(i);
+            g.walkable(i) && (p[0] - start[0]).hypot(p[1] - start[1]) <= within
+        })
+        .collect();
+    // The same shuffle every build, so a recipe always makes the same game.
+    let mut seed = 0x2545_f491u32;
+    for k in (1..cells.len()).rev() {
+        seed ^= seed << 13;
+        seed ^= seed >> 17;
+        seed ^= seed << 5;
+        cells.swap(k, seed as usize % (k + 1));
+    }
+    let size = ((g.w.max(g.h) as f32) * g.cell).min(within * 2.0);
+    let mut apart = size / (n as f32).sqrt();
+    let away = 15.0f32;
+    loop {
+        let mut out: Vec<[f32; 3]> = Vec::new();
+        for &i in &cells {
+            let p = g.centre(i);
+            let d2 = |q: [f32; 2]| (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+            if d2(start) < away * away || out.iter().any(|q| d2([q[0], q[2]]) < apart * apart) {
+                continue;
+            }
+            out.push([p[0], g.heights[i], p[1]]);
+            if out.len() == n {
+                return out;
+            }
+        }
+        if apart < 2.0 {
+            return out;
+        }
+        apart *= 0.85;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

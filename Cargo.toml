@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["anim", "factory", "format", "nav", "physics", "players/audio", "players/bevy", "players/common", "players/thin", "players/webgl"]
+members = ["anim", "factory", "format", "nav", "physics", "players/audio", "players/bevy", "players/common", "players/describe", "players/thin", "players/webgl"]
 
 [workspace.package]
 edition = "2024"

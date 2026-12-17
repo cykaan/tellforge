@@ -1,0 +1,26 @@
+# A base for games told on the "anlat" page: the sample town in autumn, with a player, lamps
+# and roads ready; the page sets the rest (night, weather, walkers, cars, the goal).
+name = "Mahalle"
+
+[map]
+osm = "../../mahalle/ornek_mahalle.osm"
+season = "autumn"
+
+[player]
+model = "../../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../../mahalle/walker.kimilti"
+count = 60
+spacing = 12
+
+[light]
+lamps = true
+
+[traffic]
+cars = 12
+

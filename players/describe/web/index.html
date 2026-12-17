@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="tr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Rustreal: Oyununu anlat</title>
+<meta name="theme-color" content="#0a101c">
+<meta name="claude:search" content="Describe a small 3D game in plain Turkish; the page shows what it understood (map, day or night, weather, robots, cars, the goal) and opens the game, built by the Rustreal engine, in the browser.">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#0a101c;color:#e8eef7;font:16px/1.45 system-ui,-apple-system,sans-serif}
+main{max-width:640px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:grid;gap:16px}
+h1{margin:0;font-size:24px}
+h1 span{color:#ff8a4a}
+p{margin:0;color:#b9c6d8}
+textarea{width:100%;min-height:110px;padding:12px;border-radius:12px;border:1px solid #5d6b82;background:#121b2b;color:#fff;font:inherit;resize:vertical}
+textarea:focus{outline:2px solid #ff6a1a;outline-offset:1px}
+#ex{display:flex;gap:8px;flex-wrap:wrap}
+#ex button{font:14px system-ui,sans-serif;min-height:38px;padding:0 12px;border-radius:19px;border:1px solid #3c4a60;background:#152033;color:#d6deea;text-align:left}
+section{border:1px solid #2a3850;border-radius:14px;padding:14px 16px;background:#111a29;display:grid;gap:8px}
+section h2{margin:0;font-size:15px;color:#b9c6d8;font-weight:600}
+#name{font-size:20px;font-weight:700;color:#fff}
+ul{margin:0;padding-left:20px}
+li{margin:2px 0}
+#go{font:700 17px system-ui,sans-serif;min-height:52px;border-radius:12px;border:0;background:#ff6a1a;color:#fff}
+#go:disabled{background:#3c4a60;color:#9aa8bd}
+#msg{color:#ffb38a;font-size:14px;min-height:1em}
+small{color:#8796ad}
+</style></head>
+<body><main>
+<h1>Oyununu <span>anlat</span></h1>
+<p>Nasıl bir oyun istediğini düz Türkçe yaz. Ne anladığımı aşağıda gösteririm; doğruysa oyunu açarsın.</p>
+<label for="text" hidden>Oyunun anlatımı</label>
+<textarea id="text" placeholder="Örnek: Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun"></textarea>
+<div id="ex" aria-label="Örnekler"></div>
+<section aria-live="polite">
+  <h2>Anladığım oyun</h2>
+  <div id="name">…</div>
+  <ul id="sum"></ul>
+</section>
+<button id="go" disabled>Onayla ve oyna</button>
+<div id="msg"></div>
+<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar (hafif, yoğun), robot ve araba sayısı, taş toplama, süre (dakika, saniye), can. Anlamadığım kısımlar varsayılan kalır.</small>
+</main>
+<script type="module">
+import init, { describe } from './describe.js';
+const $ = id => document.getElementById(id);
+const examples = [
+  'Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
+  'Karlı bir harabede kalabalığı izlemek istiyorum',
+  'Tepede gündüz 2 dakikada on iki altın topla, trafik olsun',
+  'Sakin bir sabah, 30 robot, karakterle gezeyim',
+];
+let plan = null;
+const show = () => {
+  const t = $('text').value.trim();
+  if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('go').disabled = true; return; }
+  plan = JSON.parse(describe(t));
+  $('name').textContent = plan.name;
+  $('sum').replaceChildren(...plan.summary.map(l => { const li = document.createElement('li'); li.textContent = l; return li; }));
+  $('go').disabled = false;
+};
+init().then(() => {
+  for (const e of examples) {
+    const b = document.createElement('button');
+    b.textContent = e;
+    b.onclick = () => { $('text').value = e; show(); };
+    $('ex').append(b);
+  }
+  $('text').addEventListener('input', show);
+  show();
+}).catch(e => { $('msg').textContent = 'Çevirici açılamadı: ' + e; });
+$('go').onclick = () => {
+  if (!plan) return;
+  location.href = plan.base + '/index.html?p=' + encodeURIComponent(JSON.stringify(plan.settings));
+};
+</script>
+</body></html>

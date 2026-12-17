@@ -112,6 +112,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const box = $('goal'), end = $('end'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
     let over = false;
     end.querySelector('button').onclick = () => location.reload();
+    // A game told on the "anlat" page: a way back to tell another.
+    if (new URLSearchParams(location.search).has('p') && !end.querySelector('a')) {
+      const a = document.createElement('a');
+      a.href = '../index.html'; a.textContent = 'Başka oyun anlat';
+      a.style.cssText = 'color:#fff;justify-self:center';
+      end.append(a);
+    }
     const tick = () => {
       const r = window.RR_GAME;
       if (r) {
@@ -217,11 +224,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       addEventListener('keydown', first, true);
     }
     const c = { ...g.config };
+    // A game told on the "anlat" page: its settings over the built game's (null takes one away).
+    const told = new URLSearchParams(location.search).get('p');
+    if (told) {
+      try { const p = JSON.parse(told); for (const k in p) { if (p[k] === null) delete c[k]; else c[k] = p[k]; } }
+      catch (e) { $('msg').textContent = 'Anlatılan oyun okunamadı'; }
+    }
     if (m) c.walkers = +m[1];
     if (h) c.near = h.includes('near');
     if (flat) c.shadows = false;
     window.RR_CONFIG = c;
-    if (g.config.name) document.title = g.config.name;
+    if (c.name) document.title = c.name;
     // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
     if (c.credits && c.credits.length) { $('credits').textContent = c.credits.join(' · '); $('credits').hidden = false; }
     if (c.player) controls(c.actions || []);

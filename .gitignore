@@ -4,3 +4,4 @@
 /out
 /players/webgl/pkg
 /players/*/pkg-physics
+/players/describe/pkg

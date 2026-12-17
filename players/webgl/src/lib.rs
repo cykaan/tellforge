@@ -62,7 +62,7 @@ struct Config {
     actions: Vec<String>,
     music: bool,
     /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
-    goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
+    goal: Option<Goal>,
 }
 
 /// Whether the page's address has `word` in it (for trying things without a new build).
@@ -97,6 +97,10 @@ fn weather_asked(
         .unwrap_or_default();
     rr_play::effects::asked(&hash, recipe)
 }
+
+/// A game's rules: gems placed by the factory (x, y, z each), seconds, lives, and how many gems
+/// to place here when the factory placed none (a game told on the spot).
+type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize);
 
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
@@ -151,6 +155,7 @@ fn game_config() -> Config {
                     gems,
                     num("time").map(|t| t as f32),
                     num("lives").map(|l| l as u32),
+                    num("collect").map_or(0, |c| c as usize),
                 )
             }),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
@@ -919,8 +924,15 @@ impl App {
             _ => 0.0,
         };
         let game = match (&cfg.goal, &hero) {
-            (Some((gems, time, lives)), Some(_)) => {
-                let game = rr_play::rules::Game::from_flat(gems, *time, *lives);
+            (Some((gems, time, lives, collect)), Some(_)) => {
+                let gems = rr_play::rules::gems_or_placed(
+                    gems,
+                    *collect,
+                    *time,
+                    walkers.ground(),
+                    &cfg.player,
+                );
+                let game = rr_play::rules::Game::from_flat(&gems, *time, *lives);
                 let part = Part {
                     node: 0,
                     count: 36,

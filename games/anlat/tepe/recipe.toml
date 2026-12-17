@@ -1,0 +1,26 @@
+# A base for games told on the "anlat" page: Malatya's hillside, with a player, lamps and roads
+# ready. Map data (c) OpenStreetMap contributors, ODbL. Elevation: see ../../tepe/malatya_pilot_dem.source.txt.
+name = "Tepe"
+
+[map]
+osm = "../../tepe/malatya_pilot.osm"
+terrain = "../../tepe/malatya_pilot_dem.asc"
+
+[player]
+model = "../../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../../mahalle/walker.kimilti"
+count = 60
+spacing = 12
+
+[light]
+lamps = true
+
+[traffic]
+cars = 12
+
