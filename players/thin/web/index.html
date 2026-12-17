@@ -61,6 +61,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #edit span{color:#ffcfa8}
 #tools{display:flex;gap:8px;flex-wrap:wrap}
 #tools button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
+#tools .model{background:#2b2f45}
 #tools .play{background:#1f8f5a;border-color:#1f8f5a}
 #marks{position:fixed;inset:0;pointer-events:none;z-index:1}
 #zoom{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;gap:6px;z-index:2}
@@ -275,7 +276,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.body.classList.add('play');
   };
   // The editor. `plan` is the told game; `player` the character's numbers (its start at 4 and 5).
-  const editor = (plan, player) => {
+  const editor = (plan, player, looks) => {
     document.body.classList.add('editing');
     $('edit').hidden = false;
     // The told things, from the rules' own lines; placed ones have x y z, others "@metres".
@@ -286,13 +287,18 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       else if (w[0] === 'rule') rules.push(line.trim());
     }
     const start = { name: 'başlangıç', kind: 'start', at: player ? [player[4], 0, player[5]] : null };
-    const ITEMS = ['anahtar', 'sandık', 'kristal', 'iksir', 'mektup', 'kitap'], ZONES = ['kapı', 'çıkış', 'kule', 'kale', 'sığınak', 'liman'];
+    // What can be added, item or place; those the game has a model for come first, the rest are
+    // drawn as a plain marker.
+    const ITEMS = ['anahtar', 'sandık', 'kristal', 'iksir', 'mektup', 'kitap', 'çanta', 'bomba', 'telsiz', 'ilaç', 'şifre'];
+    const ZONES = ['kapı', 'çıkış', 'kule', 'kale', 'sığınak', 'liman', 'köprü', 'istasyon', 'meydan', 'tapınak'];
+    const drawn = new Set(looks || []);
+    const ICON = { 'anahtar': '🔑', 'sandık': '🧰', 'kristal': '🔮', 'iksir': '🧪', 'mektup': '✉️', 'kitap': '📕', 'çanta': '🎒', 'bomba': '💣', 'telsiz': '📻', 'ilaç': '💊', 'şifre': '🔢', 'kapı': '🚪', 'çıkış': '🏁', 'kule': '🗼', 'kale': '🏰', 'sığınak': '⛺', 'liman': '⚓', 'köprü': '🌉', 'istasyon': '🚉', 'meydan': '⛲', 'tapınak': '🛕' };
     // Gems and chasers are placed one per tap, as many as wanted; "Geri al" takes the last back.
     const gems = (plan.goal && plan.goal.gems ? plan.goal.gems : []).reduce((a, v, i, all) => (i % 3 ? a : [...a, all.slice(i, i + 3)]), []);
     const chasers = (plan.chasers_at || []).map(p => [p[0], 0, p[1]]);
     const GEM = { name: 'taş', kind: 'gem' }, CHASER = { name: 'kovalayan', kind: 'chaser' };
     const undo = [];
-    let pick = start, waiting = false, ruling = false;
+    let pick = start, waiting = false, ruling = false, choosing = null;
     const say = t => { $('edit-say').textContent = t; };
     const button = (text, on, pressed) => {
       const b = document.createElement('button'); b.textContent = text; b.onclick = on;
@@ -313,17 +319,32 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const tools = () => {
       const box = $('tools'); box.replaceChildren();
       if (ruling) return rulesPanel(box);
+      if (choosing) {
+        // Which model: every one not on the map yet.
+        const names = (choosing === 'zone' ? ZONES : ITEMS).filter(n => !things.some(t => t.name === n));
+        const ordered = [...names.filter(n => drawn.has(n)), ...names.filter(n => !drawn.has(n))];
+        for (const name of ordered) {
+          const b = button((ICON[name] || '') + ' ' + name, () => {
+            const t = { name, kind: choosing, at: null, far: '@80', hidden: false };
+            things.push(t); pick = t; choosing = null;
+            say(name + ' eklendi: haritada nereye konsun? Dokun.'); tools();
+          });
+          b.className = 'model';
+          box.append(b);
+        }
+        if (!ordered.length) say('Hepsi haritada.');
+        box.append(button('Vazgeç', () => { choosing = null; say('Bir şey seç, sonra haritaya dokun.'); tools(); }));
+        return;
+      }
       for (const t of [start, ...things]) {
-        box.append(button((t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + t.name + (t.at ? ' ✓' : ''), () => { pick = t; say(t.name + ': haritada nereye konsun? Dokun.'); tools(); }, t === pick));
+        box.append(button((ICON[t.name] ? ICON[t.name] + ' ' : t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + t.name + (t.at ? ' ✓' : ''), () => { pick = t; say(t.name + ': haritada nereye konsun? Dokun.'); tools(); }, t === pick));
       }
       box.append(button('💎 taş' + (gems.length ? ' ' + gems.length : ''), () => { pick = GEM; say('Taş: her dokunuşta bir taş. Hepsini toplayınca kazanılır.'); tools(); }, pick === GEM));
       box.append(button('👹 kovalayan' + (chasers.length ? ' ' + chasers.length : ''), () => { pick = CHASER; say('Kovalayan: her dokunuşta biri, seni yakına gelince kovalar.'); tools(); }, pick === CHASER));
-      const add = (kind, names) => box.append(button(kind === 'zone' ? '+ Yer' : '+ Eşya', () => {
-        const name = names.find(n => !things.some(t => t.name === n)) || kind + things.length;
-        const t = { name, kind, at: null, far: '@80', hidden: false };
-        things.push(t); pick = t; say(name + ' eklendi: haritada nereye konsun? Dokun.'); tools();
+      const add = kind => box.append(button(kind === 'zone' ? '+ Yer' : '+ Eşya', () => {
+        choosing = kind; say(kind === 'zone' ? 'Hangi yer? Seç.' : 'Hangi eşya? Seç.'); tools();
       }));
-      add('item', ITEMS); add('zone', ZONES);
+      add('item'); add('zone');
       box.append(button('Kurallar (' + rules.length + ')', () => { ruling = true; tools(); }));
       box.append(button('Geri al', () => {
         const last = undo.pop();
@@ -553,7 +574,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // The editor: the map from above, things placed by tapping, then played.
     if (plan && plan.edit) {
       const body = { ...g.config, ...c };
-      editor(plan, body.player);
+      editor(plan, body.player, body.looks);
       delete c.player; delete c.goal; delete c.script; delete c.chasers;
       c.near = false; c.walkers = Math.min(c.walkers || 20, 20);
     }
