@@ -22,6 +22,7 @@ season = "summer"
 [[crowd]]                    # kımıltı + Sculta-TR
 model = "walker.kimilti"
 count = 100
+# chasers = 10               # optional, needs [player]: that many come after the character
 
 [camera]
 view = "far"
@@ -44,6 +45,7 @@ music = false                # quiet music made on the spot is on unless turned 
 collect = 12                 # taking them all wins
 time = 180                   # optional clock, seconds
 lives = 3                    # optional: walkers who touch the character take one
+# collect = 0 with a time: hold out till it runs out; reach = true: get to one place far away
 
 [traffic]                    # optional: cars on the map's roads
 cars = 14

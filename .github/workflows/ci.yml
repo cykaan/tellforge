@@ -64,7 +64,7 @@ jobs:
       - name: Build both example games
         run: |
           export PATH="$PWD/tools/fl0wers/target/release:$PWD/tools/kimilti/target/release:$PWD/tools/sculta-tr/target/release:$PATH"
-          for g in mahalle kis-harabe tepe nobetciler kahraman gece tas-avi; do
+          for g in mahalle kis-harabe tepe nobetciler kahraman gece tas-avi kacis; do
             target/release/rr build games/$g/recipe.toml -o out/$g
             for f in index.html rr.js rr_bg.wasm game.js sw.js manifest.webmanifest icon-192.png icon-512.png; do test -s out/$g/$f; done
             grep -q '"walker.rra.gz"' out/$g/game.js
@@ -72,6 +72,7 @@ jobs:
           done
           WASM_OPT=: sh scripts/build-anlat.sh
           for f in index.html describe.js describe_bg.wasm mahalle/game.js tepe/game.js harabe/game.js; do test -s out/anlat/$f; done
+          grep -q '"chasers":10' out/kacis/game.js
           target/release/rr build games/kutu-yagmuru/recipe.toml -o out/kutu --player players/webgl/pkg
           test "$(stat -c %s out/kutu/rr_bg.wasm)" -gt 1000000   # physics player
           grep -q '"physics"' out/kutu/game.js

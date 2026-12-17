@@ -25,13 +25,14 @@ What is asked for but missing is mapped to the nearest thing the engine has, and
 - what has no stand-in yet (weapons, animals, flying, saving, playing with friends) is listed as
   "not yet"
 
-## 3. New kinds of games (chasers, holding out, getting there: done 2026-12-17; races next)
+## 3. New kinds of games (chasers, holding out, getting there: done 2026-12-17, also in recipes; races next)
 
 Rules in `players/common/src/rules.rs`, apart from the character's own code:
 
 - done: chasers (zombies, police, "run"), getting to a place far away, holding out
 - done: a red mark over each chaser
-- next: chasers in recipes
+- done: chasers, holding out and getting there in recipes (`games/kacis`)
+- next: races
 - races: checkpoints and a best time
 
 ## 4. A summary that can be changed
