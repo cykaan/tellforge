@@ -81,6 +81,7 @@ mod tests {
     use super::*;
 
     #[test]
+    #[allow(deprecated)] // glam's older camera functions, as the players use
     fn a_tap_finds_the_ground_under_it() {
         // Flat ground 100 x 100 at height 2, with a block no one can stand on in the middle.
         let mut heights = vec![2.0f32; 100 * 100];
@@ -100,7 +101,6 @@ mod tests {
         // Looking straight down from 80 m over (20, 20); both depth conventions.
         let eye = Vec3::new(20.0, 80.0, 20.0);
         let view = Mat4::look_at_rh(eye, Vec3::new(20.0, 0.0, 20.0), -Vec3::Z);
-        #[allow(deprecated)]
         for proj in [
             Mat4::perspective_rh_gl(0.8, 1.0, 1.0, 2000.0),
             Mat4::perspective_rh(0.8, 1.0, 1.0, 2000.0),
@@ -116,7 +116,6 @@ mod tests {
         }
         // Onto the block no one can stand on, from straight above it: nothing.
         let eye = Vec3::new(50.0, 80.0, 50.0);
-        #[allow(deprecated)]
         let vp = Mat4::perspective_rh_gl(0.2, 1.0, 1.0, 2000.0)
             * Mat4::look_at_rh(eye, Vec3::new(50.0, 0.0, 50.0), -Vec3::Z);
         assert!(pick(vp, eye, [0.0, 0.0], &g).is_none());
