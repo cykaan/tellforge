@@ -189,6 +189,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 37: animals, dogs and cats](docs/measurements/2026-12-17-animals.md)
 - [Measurement 38: flying, a helicopter](docs/measurements/2026-12-17-fly.md)
 - [Measurement 39: playing as an animal](docs/measurements/2026-12-17-play-as.md)
+- [Measurement 40: a package to share](docs/measurements/2026-12-17-package.md)
 
 ## Data in the example games
 
