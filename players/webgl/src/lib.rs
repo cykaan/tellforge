@@ -646,8 +646,6 @@ fn program(gl: &GL, vs: &str, fs: &str) -> Result<WebGlProgram, JsValue> {
 
 /// The most walls, and the most houses, drawn.
 const BUILT_MOST: usize = 400;
-/// The most hills drawn.
-const HILLS_MOST: usize = 32;
 
 fn upload(gl: &GL, target: u32, data: &[f32], usage: u32) -> Result<WebGlBuffer, JsValue> {
     let b = gl.create_buffer().ok_or("no buffer")?;
@@ -1316,7 +1314,7 @@ impl App {
             vbuf: upload(
                 &gl,
                 GL::ARRAY_BUFFER,
-                &vec![0.0; HILLS_MOST * rr_play::built::HILL_FLOATS],
+                &vec![0.0; rr_play::built::SHAPE_FLOATS],
                 GL::DYNAMIC_DRAW,
             )?,
             inst: upload(
@@ -1796,8 +1794,8 @@ impl App {
         };
         self.built = rr_play::built::parse(&flat);
         self.built_blocked = self.built_blocked.min(self.built.len());
-        let mesh = rr_play::built::hill_mesh(&self.built);
-        let mesh = &mesh[..mesh.len().min(HILLS_MOST * rr_play::built::HILL_FLOATS)];
+        let mesh = rr_play::built::shape_mesh(&self.built, rr_play::built::SHAPE_FLOATS);
+        let mesh = &mesh[..];
         self.hills.1 = (mesh.len() / 9) as u32;
         if !mesh.is_empty() {
             self.gl

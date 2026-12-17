@@ -62,8 +62,9 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      `.rustreal.json` file, listed on the "anlat" page to play, edit again, download or delete
    - step 5 (done 2026-12-17): hills (3 to 20 m, kept gentle enough to walk up), the ground
      lifted under them for walkers and the character
-   - next: pits (lowering the ground: the ground's mesh has to be cut); trees and rocks to put
-     down
+   - step 6 (done 2026-12-17): trees (one tap), groves of seven, rocks (three sizes), in the way
+     in the game
+   - next: pits (lowering the ground: the ground's mesh has to be cut); water (a pond, a river)
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
 C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.

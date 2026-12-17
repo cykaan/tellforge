@@ -89,7 +89,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #zoom button{min-width:44px;background:rgba(10,16,28,.75)}
 #marks i{position:absolute;transform:translate(-50%,-100%);font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
 #marks i.held{background:#ff6a1a;transform:translate(-50%,-110%) scale(1.15)}
-#marks i.person{border-color:#c58bff}#marks i.piece{border-color:#b9a78f}
+#marks i.person{border-color:#c58bff}#marks i.piece{border-color:#b9a78f}#marks i.small{font-size:10px;padding:1px 4px;border-width:1px}
 #tools .del{background:#5a1f24;border-color:#b3434d}
 #marks i.zone{border-color:#2fd6c3}#marks i.item{border-color:#f5c02a}#marks i.start{border-color:#ff6a1a}#marks i.gem{border-color:#ffd84a}#marks i.chaser{border-color:#ff3b30}
 .editing #hud{display:none}
@@ -204,6 +204,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     noFile: pick3('Burada dosya indirilemiyor; oyun bu tarayıcıda kaydedildi.', 'A file cannot be downloaded here; keep the game in this browser.', 'Тут не можна завантажити файл; збережи гру в цьому браузері.'),
     filed: n => pick3(`${n} dosya olarak indirildi.`, `${n} downloaded as a file.`, `${n} завантажено файлом.`),
     wall: pick3('🧱 Duvar', '🧱 Wall', '🧱 Стіна'), house: pick3('🏠 Ev', '🏠 House', '🏠 Будинок'), road: pick3('🛣 Yol', '🛣 Road', '🛣 Дорога'), hill: pick3('⛰ Tepe', '⛰ Hill', '⛰ Пагорб'),
+    tree: pick3('🌳 Ağaç', '🌳 Tree', '🌳 Дерево'), forest: pick3('🌲 Koru', '🌲 Grove', '🌲 Гай'), rock: pick3('🪨 Kaya', '🪨 Rock', '🪨 Камінь'),
+    treeSay: pick3('Ağacın duracağı yere dokun.', 'Tap where the tree stands.', 'Торкнись, де стоятиме дерево.'),
+    forestSay: pick3('Dokun: oraya yedi ağaçlık bir koru dikilir.', 'Tap: a grove of seven trees is planted there.', 'Торкнись: там виросте гай із семи дерев.'),
+    rockSay: pick3('Kayanın duracağı yere dokun.', 'Tap where the rock lies.', 'Торкнись, де лежатиме камінь.'),
+    size: n => pick3(`Boy: ${['küçük', 'orta', 'büyük'][n]}`, `Size: ${['small', 'medium', 'big'][n]}`, `Розмір: ${['малий', 'середній', 'великий'][n]}`),
+    planted: n => pick3(`Dikildi (${n} ağaç).`, `Planted (${n} trees).`, `Посаджено (${n} дерев).`),
     hillSay: pick3('Tepenin ortasına dokun, sonra eteğine (ne kadar geniş olacağı).', 'Tap the middle of the hill, then its foot (how wide it is).', 'Торкнись середини пагорба, потім підніжжя (наскільки широкий).'),
     tall: n => pick3(`Yükseklik: ${n} m`, `Height: ${n} m`, `Висота: ${n} м`),
     roadSay: pick3('Yolun bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the road, then the other.', 'Торкнись одного кінця дороги, потім іншого.'),
@@ -211,8 +217,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     wallSay: pick3('Duvarın bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the wall, then the other.', 'Торкнись одного кінця стіни, потім іншого.'),
     houseSay: pick3('Evin bir köşesine dokun, sonra karşı köşesine.', 'Tap one corner of the house, then the opposite one.', 'Торкнись одного кута будинку, потім протилежного.'),
     second: pick3('Şimdi öbür uca dokun.', 'Now tap the other end.', 'Тепер торкнись іншого кінця.'),
-    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
-    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб')][k],
+    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe', 'Ağaç', 'Kaya'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill', 'Tree', 'Rock'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб', 'Дерево', 'Камінь'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
+    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб'), pick3('ağaç', 'tree', 'дерево'), pick3('kaya', 'rock', 'камінь')][k],
     saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
     again: pick3('Tekrar oyna', 'Play again', 'Грати знову'),
     paused: pick3('Duraklatıldı', 'Paused', 'Пауза'),
@@ -639,7 +645,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const GEM = { name: 'taş', kind: 'gem' }, CHASER = { name: 'kovalayan', kind: 'chaser' };
     // Walls and houses built on the map: two taps each (a wall's ends, a house's corners).
     const WALL = { name: 'duvar', kind: 'wall' }, HOUSE = { name: 'ev', kind: 'house' }, ROAD = { name: 'yol', kind: 'road' }, HILL = { name: 'tepe', kind: 'hill' };
-    const BUILD = [WALL, HOUSE, ROAD, HILL], ICONS3 = ['🧱', '🏠', '🛣', '⛰'];
+    const TREE = { name: 'ağaç', kind: 'tree' }, ROCK = { name: 'kaya', kind: 'rock' }, FOREST = { name: 'koru', kind: 'forest' };
+    const BUILD = [WALL, HOUSE, ROAD, HILL, TREE, ROCK], ICONS3 = ['🧱', '🏠', '🛣', '⛰', '🌳', '🪨'];
+    // One tap each: trees, a grove of them, rocks.
+    const ONE = [TREE, ROCK, FOREST], SIZES = [1, 2, 3.5];
+    let size = 1;
     const TALL = [3, 6, 10, 20];
     let tall = 6;
     const pieces = [];
@@ -736,10 +746,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         });
         del.className = 'del'; box.append(del);
       }
-      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay]].forEach(([label, how], k) => {
+      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay], [L.tree, L.treeSay], [L.rock, L.rockSay]].forEach(([label, how], k) => {
         const n = pieces.filter(p => p.kind === k).length;
         box.append(button(label + (n ? ' ' + n : ''), () => { pick = BUILD[k]; first = null; say(how); tools(); }, pick === BUILD[k]));
       });
+      box.append(button(L.forest, () => { pick = FOREST; first = null; say(L.forestSay); tools(); }, pick === FOREST));
+      if (pick === ROCK) box.append(button(L.size(size), () => { size = (size + 1) % SIZES.length; tools(); }));
       if (pick === HILL) box.append(button(L.tall(tall), () => { tall = TALL[(TALL.indexOf(tall) + 1) % TALL.length]; tools(); }));
       if (pick === HOUSE) box.append(button(L.floors(floors), () => { floors = FLOORS[(FLOORS.indexOf(floors) + 1) % FLOORS.length]; tools(); }));
       if (pieces.includes(pick)) {
@@ -978,7 +990,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         waiting = false;
         if (got[3]) {
           const at = [got[0], got[1], got[2]];
-          if (BUILD.includes(pick)) {
+          if (ONE.includes(pick)) {
+            // A tree a little taller or shorter each time; a grove of seven round the tap.
+            const tall = () => 5 + Math.random() * 5;
+            const made = pick === ROCK ? [{ kind: 5, a: at, b: [at[0], at[2]], h: SIZES[size] }]
+              : pick === TREE ? [{ kind: 4, a: at, b: [at[0], at[2]], h: tall() }]
+              : [[0, 0], ...[0, 1, 2, 3, 4, 5].map(i => { const a = i * Math.PI / 3 + Math.random() * 0.5, d = 5 + Math.random() * 4; return [Math.cos(a) * d, Math.sin(a) * d]; })]
+                .map(([dx, dz]) => ({ kind: 4, a: [at[0] + dx, at[1], at[2] + dz], b: [at[0] + dx, at[2] + dz], h: tall() }));
+            pieces.push(...made);
+            undo.push(() => made.forEach(p => { const i = pieces.indexOf(p); if (i >= 0) pieces.splice(i, 1); }));
+            say(pick === FOREST ? L.planted(pieces.filter(p => p.kind === 4).length) : L.built(made[0].kind, pieces.filter(p => p.kind === made[0].kind).length));
+          } else if (BUILD.includes(pick)) {
             if (!first) { first = at; say(L.second); return; }
             const kind = BUILD.indexOf(pick);
             const p = { kind, a: first, b: [at[0], at[2]], h: [3, 1 + 3.2 * floors, 0.1, tall][kind] };
@@ -1014,10 +1036,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           // A piece is moved whole: both its points go along.
           ...pieces.map((p, i) => {
             // A hill's mark is at its middle (its first point); the others' halfway between.
-            const mid = () => p.kind === 3 ? [p.a[0], p.a[1], p.a[2]] : [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
+            const mid = () => p.kind >= 3 ? [p.a[0], p.a[1], p.a[2]] : [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
             const m = mid();
             return {
-              name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + (p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.h), m[2]], obj: p, get: mid,
+              name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + (p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.kind === 5 ? p.h * 0.5 : p.h), m[2]], obj: p, get: mid, small: p.kind >= 4,
               set: at => { const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2]; p.a = [p.a[0] + dx, p.kind === 3 ? p.a[1] : at[1], p.a[2] + dz]; p.b = [p.b[0] + dx, p.b[1] + dz]; },
             };
           }),
@@ -1034,7 +1056,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           if (w <= 0) continue;
           const sx = (v[0] * x + v[4] * y + v[8] * z + v[12]) / w, sy = (v[1] * x + v[5] * y + v[9] * z + v[13]) / w;
           const i = document.createElement('i');
-          i.className = t.kind; i.textContent = N(t.name);
+          i.className = t.kind + (t.small ? ' small' : ''); i.textContent = N(t.name);
           i.style.left = ((sx + 1) / 2 * innerWidth) + 'px'; i.style.top = ((1 - sy) / 2 * innerHeight) + 'px';
           if (drag && moved > 6 && drag.name === N(t.name)) i.classList.add('held');
           box.append(i); els.push([i, t]);

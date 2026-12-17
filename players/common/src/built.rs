@@ -4,7 +4,8 @@
 //!
 //! A wall goes from the first point to the second, and so does a road (painted on the ground, not
 //! in the way); a house fills the rectangle between them; a hill rises round the first point, as
-//! far out as the second, and the ground is lifted under it so it can be walked up.
+//! far out as the second, and the ground is lifted under it so it can be walked up. A tree or a
+//! rock stands at the first point (one tap), the height its size.
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -17,8 +18,15 @@ pub const HOUSE: [f32; 3] = [0.82, 0.66, 0.48];
 pub const ROAD: [f32; 3] = [0.2, 0.2, 0.22];
 pub const ROAD_WIDTH: f32 = 6.0;
 const ROAD_THICK: f32 = 0.06;
-/// How many numbers one hill's mesh has (see `hill_mesh`).
+/// How many numbers one hill's mesh has (see `shape_mesh`).
 pub const HILL_FLOATS: usize = 10 * 28 * 6 * 9;
+/// The most numbers the players keep for the meshes of hills, trees and rocks together (a whole
+/// number of triangles).
+pub const SHAPE_FLOATS: usize = 27 * 40_000;
+/// A tree's bark and leaves, a rock's stone.
+pub const BARK: [f32; 3] = [0.42, 0.29, 0.18];
+pub const LEAVES: [f32; 3] = [0.1, 0.3, 0.1];
+pub const STONE: [f32; 3] = [0.5, 0.49, 0.46];
 /// A hill's grass.
 pub const HILL: [f32; 3] = [0.33, 0.52, 0.26];
 /// A hill is at most this steep: its height to its radius (gentle enough to walk up).
@@ -35,6 +43,8 @@ pub enum Kind {
     House,
     Road,
     Hill,
+    Tree,
+    Rock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,6 +70,8 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 1 => Kind::House,
                 2 => Kind::Road,
                 3 => Kind::Hill,
+                4 => Kind::Tree,
+                5 => Kind::Rock,
                 _ => return None,
             };
             Some(Piece {
@@ -102,8 +114,8 @@ impl Piece {
                     Vec3::new(mid.x, self.a.y + 0.02, mid.z),
                 )
             }
-            // A hill is its own mesh (see `hill_mesh`); the matrix is not used.
-            Kind::Hill => Mat4::IDENTITY,
+            // Hills, trees and rocks are meshes of their own (see `shape_mesh`); no matrix.
+            Kind::Hill | Kind::Tree | Kind::Rock => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -122,6 +134,14 @@ impl Piece {
         let (bx, bz) = (self.b[0], self.b[1]);
         match self.kind {
             Kind::Road | Kind::Hill => Vec::new(),
+            Kind::Tree | Kind::Rock => {
+                let r = if self.kind == Kind::Tree {
+                    0.4
+                } else {
+                    self.height.clamp(0.5, 4.0) * 0.5
+                };
+                vec![[ax - r, az - r, ax + r, az + r]]
+            }
             Kind::Wall => {
                 let len = (bx - ax).hypot(bz - az);
                 let steps = (len / 0.5).ceil().max(1.0) as usize;
@@ -163,13 +183,130 @@ fn rise(d: f32, r: f32, h: f32) -> f32 {
     }
 }
 
-/// The hills among `pieces` as one mesh, in the map's own terms: position, normal, colour for each
-/// corner (nine numbers), three corners a triangle.
-pub fn hill_mesh(pieces: &[Piece]) -> Vec<f32> {
+/// A number from 0 to 1 that stays the same for one place (so a tree keeps its look).
+fn hash(x: f32, z: f32, k: u32) -> f32 {
+    let mut h = (x.to_bits() ^ z.to_bits().rotate_left(13) ^ k.wrapping_mul(0x9e37_79b9))
+        .wrapping_mul(0x85eb_ca6b);
+    h ^= h >> 13;
+    h = h.wrapping_mul(0xc2b2_ae35);
+    h ^= h >> 16;
+    (h & 0xffff) as f32 / 65535.0
+}
+
+/// One flat-shaded triangle.
+fn tri(v: &mut Vec<f32>, a: Vec3, b: Vec3, c: Vec3, colour: [f32; 3]) {
+    let n = (b - a).cross(c - a).normalize_or(Vec3::Y);
+    for p in [a, b, c] {
+        v.extend(p.to_array());
+        v.extend(n.to_array());
+        v.extend(colour);
+    }
+}
+
+/// A cone (or a cut cone) of `sides` round `foot`, from radius `r0` there to `r1` at `top`.
+fn cone(v: &mut Vec<f32>, foot: Vec3, r0: f32, top: Vec3, r1: f32, sides: usize, colour: [f32; 3]) {
+    let at = |c: Vec3, r: f32, i: usize| {
+        let a = std::f32::consts::TAU * i as f32 / sides as f32;
+        c + Vec3::new(a.cos() * r, 0.0, a.sin() * r)
+    };
+    for i in 0..sides {
+        let (a0, a1) = (at(foot, r0, i), at(foot, r0, i + 1));
+        if r1 > 0.0 {
+            let (b0, b1) = (at(top, r1, i), at(top, r1, i + 1));
+            tri(v, a0, b1, a1, colour);
+            tri(v, a0, b0, b1, colour);
+            tri(v, top, b1, b0, colour);
+        } else {
+            tri(v, a0, top, a1, colour);
+        }
+        // Its underside, seen from below a slope.
+        tri(v, foot, a0, a1, colour);
+    }
+}
+
+/// A tree: a trunk and two cones of leaves, `h` metres high, its shades and lean its own.
+fn tree(v: &mut Vec<f32>, at: Vec3, h: f32) {
+    let h = h.clamp(2.0, 20.0);
+    let (x, z) = (at.x, at.z);
+    let shade = 0.8 + 0.4 * hash(x, z, 1);
+    let leaves = LEAVES.map(|c| (c * shade).min(1.0));
+    let trunk = 0.08 * h + 0.1;
+    cone(v, at, trunk, at + Vec3::Y * h * 0.45, trunk * 0.8, 6, BARK);
+    let wide = h * (0.3 + 0.1 * hash(x, z, 2));
+    cone(
+        v,
+        at + Vec3::Y * h * 0.3,
+        wide,
+        at + Vec3::Y * h * 0.75,
+        0.0,
+        8,
+        leaves,
+    );
+    cone(
+        v,
+        at + Vec3::Y * h * 0.55,
+        wide * 0.7,
+        at + Vec3::Y * h,
+        0.0,
+        8,
+        leaves,
+    );
+}
+
+/// A rock: a lumpy, flattened ball `size` metres across.
+fn rock(v: &mut Vec<f32>, at: Vec3, size: f32) {
+    let s = size.clamp(0.5, 4.0) * 0.5;
+    let (x, z) = (at.x, at.z);
+    // An octahedron cut once more: 18 corners, each pushed in or out a little.
+    let rings: [(f32, usize); 4] = [(-0.2, 5), (0.35, 6), (0.8, 5), (1.0, 1)];
+    let mut pts: Vec<Vec<Vec3>> = Vec::new();
+    for (k, &(y, n)) in rings.iter().enumerate() {
+        let r = (1.0 - y * y).max(0.0).sqrt();
+        pts.push(
+            (0..n)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * (i as f32 + 0.5 * k as f32) / n as f32;
+                    let j = 0.75 + 0.5 * hash(x + i as f32, z + k as f32, 3);
+                    at + Vec3::new(
+                        a.cos() * r * s * j,
+                        (y + 0.2) * s * 0.7,
+                        a.sin() * r * s * j,
+                    )
+                })
+                .collect(),
+        );
+    }
+    let shade = 0.85 + 0.3 * hash(x, z, 4);
+    let stone = STONE.map(|c| c * shade);
+    for k in 0..pts.len() - 1 {
+        let (lo, hi) = (&pts[k], &pts[k + 1]);
+        let steps = lo.len().max(hi.len());
+        for i in 0..steps {
+            let a0 = lo[i * lo.len() / steps % lo.len()];
+            let a1 = lo[((i + 1) * lo.len() / steps) % lo.len()];
+            let b0 = hi[i * hi.len() / steps % hi.len()];
+            let b1 = hi[((i + 1) * hi.len() / steps) % hi.len()];
+            tri(v, a0, b0, a1, stone);
+            if b0 != b1 {
+                tri(v, a1, b0, b1, stone);
+            }
+        }
+    }
+}
+
+/// The hills, trees and rocks among `pieces` as one mesh, in the map's own terms: position,
+/// normal, colour for each corner (nine numbers), three corners a triangle; at most `most`
+/// numbers (whole triangles).
+pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
     const RINGS: usize = 10;
     const SIDES: usize = 28;
     let mut v = Vec::new();
     for p in pieces {
+        match p.kind {
+            Kind::Tree => tree(&mut v, p.a, p.height),
+            Kind::Rock => rock(&mut v, p.a, p.height),
+            _ => {}
+        }
         let Some((c, r, h)) = p.hill() else {
             continue;
         };
@@ -202,6 +339,7 @@ pub fn hill_mesh(pieces: &[Piece]) -> Vec<f32> {
             }
         }
     }
+    v.truncate(most.min(v.len()) / 27 * 27);
     v
 }
 
@@ -292,7 +430,7 @@ mod tests {
         let (c, r, h) = hills[0].hill().unwrap();
         assert_eq!(c, [10.0, 10.0]);
         assert!((r - 20.0).abs() < 1e-4 && (h - 5.0).abs() < 1e-4, "{r} {h}");
-        let mesh = hill_mesh(&hills);
+        let mesh = shape_mesh(&hills, SHAPE_FLOATS);
         assert_eq!(mesh.len(), 10 * 28 * 6 * 9);
         let top = mesh.chunks(9).map(|c| c[1]).fold(0.0f32, f32::max);
         assert!((top - 5.01).abs() < 0.05, "{top}");
@@ -321,6 +459,22 @@ mod tests {
             g.heights.iter().all(|h| h.is_nan() || *h == 0.0),
             "put back"
         );
+        // Trees and rocks: one tap each, in the way of no one but at their foot.
+        let more = parse(&[
+            4.0, 1.0, 0.0, 1.0, 1.0, 1.0, 8.0, 5.0, 9.0, 0.0, 9.0, 9.0, 9.0, 2.0,
+        ]);
+        assert_eq!((more[0].kind, more[1].kind), (Kind::Tree, Kind::Rock));
+        assert_eq!(more[0].rects(), vec![[0.6, 0.6, 1.4, 1.4]]);
+        assert_eq!(more[1].rects(), vec![[8.0, 8.0, 10.0, 10.0]]);
+        let m = shape_mesh(&more, SHAPE_FLOATS);
+        assert!(!m.is_empty() && m.len().is_multiple_of(27));
+        let tops = m.chunks(9).map(|c| c[1]).fold(0.0f32, f32::max);
+        assert!((tops - 8.0).abs() < 1e-3, "the tree is 8 m: {tops}");
+        assert!(
+            m.chunks(9).all(|c| c[1] >= -0.5),
+            "nothing deep under the ground"
+        );
+        assert!(shape_mesh(&more, 30).len() == 27, "cut to whole triangles");
         // A wall turned along z.
         let w = parse(&[0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 3.0])[0];
         let end = w.matrix().transform_point3(Vec3::new(0.5, 0.0, 0.0));

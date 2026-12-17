@@ -28,8 +28,6 @@ struct Effect {
 
 /// The most walls, and the most houses, drawn.
 const BUILT_MOST: usize = 400;
-/// The most hills drawn.
-const HILLS_MOST: usize = 32;
 
 /// A mesh (`vertices`) with room for `most` copies.
 fn effect_from(device: &wgpu::Device, vertices: &[f32], most: usize) -> Effect {
@@ -1389,7 +1387,7 @@ impl App {
         let hills = Effect {
             vbuf: device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("hills"),
-                size: (HILLS_MOST * rr_play::built::HILL_FLOATS * 4) as u64,
+                size: (rr_play::built::SHAPE_FLOATS * 4) as u64,
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }),
@@ -1791,8 +1789,8 @@ impl App {
         };
         self.built = rr_play::built::parse(&flat);
         self.built_blocked = self.built_blocked.min(self.built.len());
-        let mesh = rr_play::built::hill_mesh(&self.built);
-        let mesh = &mesh[..mesh.len().min(HILLS_MOST * rr_play::built::HILL_FLOATS)];
+        let mesh = rr_play::built::shape_mesh(&self.built, rr_play::built::SHAPE_FLOATS);
+        let mesh = &mesh[..];
         self.hills.1 = (mesh.len() / 9) as u32;
         if !mesh.is_empty() {
             self.queue
