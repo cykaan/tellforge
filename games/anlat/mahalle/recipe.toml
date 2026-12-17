@@ -11,7 +11,7 @@ model = "../../kahraman/kahraman.kimilti"
 stand = "bekle"
 walk = "yürü"
 run = "koş"
-actions = ["savur", "tekme", "takla 2.5", "selam"]
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
 
 [[crowd]]
 model = "../../mahalle/walker.kimilti"

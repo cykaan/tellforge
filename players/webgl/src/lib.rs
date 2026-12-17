@@ -553,6 +553,8 @@ struct App {
     script: Option<(rr_play::script::Script, Part, Part, [usize; 2])>,
     /// Walkers knocked down since the rules last looked.
     knocked_now: u32,
+    /// A shot's streak (from, to) and how long it still shows, seconds.
+    streak: Option<(Vec3, Vec3, f32)>,
     /// The car the character drives (one of the traffic's), if it is in one.
     driving: Option<usize>,
     /// Models of things by name, and which thing each draws this frame.
@@ -1057,7 +1059,11 @@ impl App {
         } else {
             cfg.chasers.max(cfg.chasers_at.len())
         };
-        let marks = if mark_cap > 0 && hero.is_some() {
+        let shoots = cfg
+            .actions
+            .iter()
+            .any(|a| rr_play::strike::blow(a).is_some_and(|b| b.shot));
+        let marks = if (mark_cap > 0 || shoots) && hero.is_some() {
             Some(Part {
                 node: 0,
                 count: 36,
@@ -1070,7 +1076,7 @@ impl App {
                 inst: upload(
                     &gl,
                     GL::ARRAY_BUFFER,
-                    &vec![0.0; mark_cap * 16],
+                    &vec![0.0; (mark_cap + 1) * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
             })
@@ -1237,6 +1243,7 @@ impl App {
             mark_cap,
             script,
             knocked_now: 0,
+            streak: None,
             driving: None,
             looks,
             look_draw: Vec::new(),
@@ -1279,6 +1286,10 @@ impl App {
             self.mats.clear();
             self.walkers.marks((now() / 1000.0) as f32, &mut self.mats);
             self.mats.truncate(self.mark_cap * 16);
+            // A shot's streak, as long as it shows.
+            if let Some((from, to, _)) = self.streak {
+                self.mats.extend(rr_play::strike::streak(from, to));
+            }
             self.mark_count = self.mats.len() / 16;
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
             gl.buffer_sub_data_with_i32_and_array_buffer_view(
@@ -1731,6 +1742,12 @@ impl App {
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
         let mut hero_guest = None;
+        if let Some(s) = &mut self.streak {
+            s.2 -= dt;
+            if s.2 <= 0.0 {
+                self.streak = None;
+            }
+        }
         if let Some((hero, ground, _)) = &mut self.hero {
             self.walkers.places(&mut self.others);
             // While knocked down it takes no orders (they are read all the same, so none wait).
@@ -1819,6 +1836,22 @@ impl App {
                 {
                     let blow = s.blow;
                     let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &self.others);
+                    // A shot shows its streak, to whoever it hit or as far as it goes.
+                    if blow.shot {
+                        let from = Vec3::new(hero.pos[0], hero.y + 1.3, hero.pos[1]);
+                        let to = match hits.first() {
+                            Some(&(i, _)) => {
+                                let w = self.others[i];
+                                Vec3::new(w[0], hero.y + 1.2, w[1])
+                            }
+                            None => {
+                                from + Vec3::new(hero.yaw.sin(), 0.0, hero.yaw.cos())
+                                    * rr_play::strike::SHOT_REACH
+                            }
+                        };
+                        self.streak = Some((from, to, 0.18));
+                        log(&format!("rr-shot {}", hits.len()));
+                    }
                     for &(i, way) in &hits {
                         self.walkers.knock(i, way, blow.push);
                         if let Some(a) = &mut self.audio {

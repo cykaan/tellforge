@@ -456,8 +456,17 @@ impl Audio {
         );
     }
 
+    /// A shot `after` seconds from now: a sharp crack and a low boom under it.
+    pub fn bang(&mut self, after: f64) {
+        let t = self.ctx.current_time() + after;
+        let out: AudioNode = self.out.clone().into();
+        let _ = self.burst(t, BiquadFilterType::Highpass, 1500.0, 0.7, 0.5, 0.09, &out);
+        let _ = self.burst(t, BiquadFilterType::Lowpass, 400.0, 0.8, 0.45, 0.35, &out);
+        let _ = self.knock(t, 90.0, 35.0, 0.3, 0.2, &out);
+    }
+
     /// The sound of a player's action, by its name: a swing, a kick (a swing and a hit), a roll (a
-    /// long swing and a landing); a greeting makes none.
+    /// long swing and a landing), a shot; a greeting makes none.
     pub fn action(&mut self, name: &str) {
         let n = name.to_lowercase();
         if ["selam", "wave", "greet", "bekle"]
@@ -466,7 +475,12 @@ impl Audio {
         {
             return;
         }
-        if !n.contains("savur")
+        if ["ateş", "ates", "shoot", "fire", "tüfek", "tabanca", "silah"]
+            .iter()
+            .any(|w| n.contains(w))
+        {
+            self.bang(0.35);
+        } else if !n.contains("savur")
             && ["tekme", "kick", "vur", "punch", "yumruk"]
                 .iter()
                 .any(|w| n.contains(w))

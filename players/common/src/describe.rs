@@ -1055,11 +1055,12 @@ pub fn describe(text: &str) -> Plan {
             hard = true;
         }
         // Asked for, but not in the engine yet.
-        else if let Some(n) = if is(word, &["silah", "tüfek", "tabanca", "kılıç", "bıçak"])
+        else if is(word, &["silah", "tüfek", "tabanca", "kılıç", "bıçak"])
             || eq(word, &["ateş", "ateşle", "vur", "vurayım"])
         {
-            Some("Silah henüz yok; karakterin tekme ve savurma hareketleri var")
-        } else if is(word, &["köpek", "kedi", "hayvan"]) {
+            // The character has a sword and a pistol (its "savur" and "ateş").
+            p.player = true;
+        } else if let Some(n) = if is(word, &["köpek", "kedi", "hayvan"]) {
             Some("Hayvanlar henüz yok")
         } else if is(word, &["arkadaş", "online", "oyunculu"]) {
             Some("Birden çok oyuncu henüz yok")
@@ -1589,7 +1590,10 @@ mod tests {
         assert_eq!(p.base, Base::Harabe);
         assert!(p.night && p.player && p.chasers == 8);
         assert_eq!(p.goal.map(|g| (g.collect, g.lives)), Some((10, Some(3))));
-        assert!(p.notes.iter().any(|n| n.starts_with("Silah")));
+        assert!(
+            !p.notes.iter().any(|n| n.starts_with("Silah")),
+            "the character has weapons"
+        );
         assert!(p.notes.iter().any(|n| n.contains("taş olarak")));
         assert!(p.unknown.is_empty(), "{:?}", p.unknown);
         let p = describe("sisli bir köyde yarış");
