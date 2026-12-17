@@ -88,6 +88,9 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #zoom{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;gap:6px;z-index:2}
 #zoom button{min-width:44px;background:rgba(10,16,28,.75)}
 #marks i{position:absolute;transform:translate(-50%,-100%);font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
+#marks i.held{background:#ff6a1a;transform:translate(-50%,-110%) scale(1.15)}
+#marks i.person{border-color:#c58bff}
+#tools .del{background:#5a1f24;border-color:#b3434d}
 #marks i.zone{border-color:#2fd6c3}#marks i.item{border-color:#f5c02a}#marks i.start{border-color:#ff6a1a}#marks i.gem{border-color:#ffd84a}#marks i.chaser{border-color:#ff3b30}
 .editing #hud{display:none}
 #prof{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 64px);padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.78);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;pointer-events:none;z-index:2}
@@ -162,9 +165,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     load: pick3('Yükleniyor…', 'Loading…', 'Завантаження…'),
     fps: pick3('kare/sn', 'fps', 'кадр/с'), avg: pick3('ortalama', 'average', 'середнє'), startup: pick3('açılış', 'start', 'запуск'),
     edit: pick3('Düzenle', 'Edit', 'Редагування'),
-    editSay: pick3('Yerleştireceğin şeyi seç, sonra haritaya dokun. Sürükle: kaydır; iki parmak ya da + −: yakınlaş.',
-      'Pick what to place, then tap the map. Drag: move; two fingers or + −: zoom.',
-      'Вибери, що поставити, і торкнись мапи. Тягни: зсув; два пальці або + −: масштаб.'),
+    editSay: pick3('Yerleştireceğin şeyi seç, sonra haritaya dokun. Konmuş bir şeyi tutup sürükle: taşı. Boş yeri sürükle: kaydır; iki parmak ya da + −: yakınlaş.',
+      'Pick what to place, then tap the map. Hold and drag a placed thing: move it. Drag empty ground: pan; two fingers or + −: zoom.',
+      'Вибери, що поставити, і торкнись мапи. Утримуй і тягни поставлене: перемістити. Тягни порожнє місце: зсув; два пальці або + −: масштаб.'),
+    addPerson: pick3('+ Kişi', '+ Person', '+ Людина'), whichPerson: pick3('Kim? Seç.', 'Who? Pick one.', 'Хто? Вибери.'),
+    moved: n => pick3(`${n} taşındı.`, `${n} moved.`, `${n} переміщено.`),
+    deleted: n => pick3(`${n} silindi (Geri al ile geri gelir).`, `${n} deleted (Undo brings it back).`, `${n} видалено (Скасувати поверне).`),
+    lock: n => pick3(`🔒 Kilit: ${n}`, `🔒 Lock: ${n}`, `🔒 Замок: ${n}`), lockNone: pick3('yok', 'none', 'немає'),
+    locked2: (a, b) => pick3(`${a} artık ${b} ister.`, `The ${a} now needs the ${b}.`, `${a}: тепер потрібно ${b}.`),
+    unlocked: a => pick3(`${a} kilitsiz.`, `The ${a} is not locked.`, `${a}: без замка.`),
+    saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
     again: pick3('Tekrar oyna', 'Play again', 'Грати знову'),
     paused: pick3('Duraklatıldı', 'Paused', 'Пауза'),
     pausedHow: pick3('Esc, P ya da kolda Start ile de devam edersin', 'Esc, P or Start on a controller go on too', 'Продовжити можна й клавішами Esc, P або Start на геймпаді'),
@@ -556,16 +566,34 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const things = [], rules = [];
     for (const line of String(plan.script || '').split('\n')) {
       const w = line.trim().split(/\s+/);
-      if (w[0] === 'thing') things.push({ name: w[1], kind: w[2], at: w.length === 7 ? [+w[3], +w[4], +w[5]] : null, far: w.length === 5 ? w[3] : '@80', hidden: w[w.length - 1] === 'hidden' });
+      if (w[0] === 'thing') {
+        // After the rest: "person", "needs X".
+        let person = false, needs = null;
+        for (;;) {
+          if (w[w.length - 2] === 'needs') { needs = w.pop(); w.pop(); }
+          else if (w[w.length - 1] === 'person') { person = true; w.pop(); }
+          else break;
+        }
+        things.push({ name: w[1], kind: person ? 'person' : w[2], at: w.length === 7 ? [+w[3], +w[4], +w[5]] : null, far: w.length === 5 ? w[3] : '@80', hidden: w[w.length - 1] === 'hidden', needs, says: '' });
+      }
       else if (w[0] === 'rule') rules.push(line.trim());
     }
+    // What a person says lives with them (their own rule is made again when played).
+    for (const t of things.filter(t => t.kind === 'person')) {
+      const i = rules.findIndex(r => r.startsWith(`rule ulaştı ${t.name} =>`) || r.startsWith(`rule reached ${t.name} =>`));
+      if (i < 0) continue;
+      t.says = rules[i].split('=>')[1].split(';').map(d => d.trim().replace(/^(söyle|say)\s+/, '').replace(/^[^:]{1,24}:\s*/, '')).filter(x => x && x !== '…').join(' / ');
+      rules.splice(i, 1);
+    }
+    const title = n => (n[0] === 'i' ? 'İ' : n[0] === 'ı' ? 'I' : n[0].toUpperCase()) + n.slice(1);
     const start = { name: 'başlangıç', kind: 'start', at: player ? [player[4], 0, player[5]] : null };
     // What can be added, item or place; those the game has a model for come first, the rest are
     // drawn as a plain marker.
     const ITEMS = ['anahtar', 'sandık', 'kristal', 'iksir', 'mektup', 'kitap', 'çanta', 'bomba', 'telsiz', 'ilaç', 'şifre'];
     const ZONES = ['kapı', 'çıkış', 'kule', 'kale', 'sığınak', 'liman', 'köprü', 'istasyon', 'meydan', 'tapınak'];
+    const PEOPLE = ['bekçi', 'satıcı', 'komutan', 'büyücü', 'köylü', 'doktor', 'yaşlı'];
     const drawn = new Set(looks || []);
-    const ICON = { 'anahtar': '🔑', 'sandık': '🧰', 'kristal': '🔮', 'iksir': '🧪', 'mektup': '✉️', 'kitap': '📕', 'çanta': '🎒', 'bomba': '💣', 'telsiz': '📻', 'ilaç': '💊', 'şifre': '🔢', 'kapı': '🚪', 'çıkış': '🏁', 'kule': '🗼', 'kale': '🏰', 'sığınak': '⛺', 'liman': '⚓', 'köprü': '🌉', 'istasyon': '🚉', 'meydan': '⛲', 'tapınak': '🛕' };
+    const ICON = { 'anahtar': '🔑', 'sandık': '🧰', 'kristal': '🔮', 'iksir': '🧪', 'mektup': '✉️', 'kitap': '📕', 'çanta': '🎒', 'bomba': '💣', 'telsiz': '📻', 'ilaç': '💊', 'şifre': '🔢', 'kapı': '🚪', 'çıkış': '🏁', 'kule': '🗼', 'kale': '🏰', 'sığınak': '⛺', 'liman': '⚓', 'köprü': '🌉', 'istasyon': '🚉', 'meydan': '⛲', 'tapınak': '🛕', 'bekçi': '💂', 'satıcı': '🧑‍💼', 'komutan': '🎖', 'büyücü': '🧙', 'köylü': '🧑‍🌾', 'doktor': '🧑‍⚕️', 'yaşlı': '👴' };
     // Gems and chasers are placed one per tap, as many as wanted; "Geri al" takes the last back.
     const gems = (plan.goal && plan.goal.gems ? plan.goal.gems : []).reduce((a, v, i, all) => (i % 3 ? a : [...a, all.slice(i, i + 3)]), []);
     const chasers = (plan.chasers_at || []).map(p => [p[0], 0, p[1]]);
@@ -594,11 +622,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (ruling) return rulesPanel(box);
       if (choosing) {
         // Which model: every one not on the map yet.
-        const names = (choosing === 'zone' ? ZONES : ITEMS).filter(n => !things.some(t => t.name === n));
+        const names = (choosing === 'zone' ? ZONES : choosing === 'person' ? PEOPLE : ITEMS).filter(n => !things.some(t => t.name === n));
         const ordered = [...names.filter(n => drawn.has(n)), ...names.filter(n => !drawn.has(n))];
         for (const name of ordered) {
           const b = button((ICON[name] || '') + ' ' + N(name), () => {
-            const t = { name, kind: choosing, at: null, far: '@80', hidden: false };
+            const t = { name, kind: choosing, at: null, far: choosing === 'person' ? '@40' : '@80', hidden: false, needs: null, says: '' };
             things.push(t); pick = t; choosing = null;
             say(L.added(N(name))); tools();
           });
@@ -610,7 +638,36 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         return;
       }
       for (const t of [start, ...things]) {
-        box.append(button((ICON[t.name] ? ICON[t.name] + ' ' : t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + N(t.name) + (t.at ? ' ✓' : ''), () => { pick = t; say(L.whereTo(N(t.name))); tools(); }, t === pick));
+        box.append(button((ICON[t.name] ? ICON[t.name] + ' ' : t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + N(t.name) + (t.needs ? ' 🔒' : '') + (t.at ? ' ✓' : ''), () => { pick = t; say(L.whereTo(N(t.name))); tools(); }, t === pick));
+      }
+      // The picked thing: delete it; lock a place with a thing; what a person says.
+      if (things.includes(pick)) {
+        const t = pick, at = things.indexOf(t);
+        if (t.kind === 'zone') {
+          const items = things.filter(x => x.kind === 'item'), all = [null, ...items.map(x => x.name)];
+          if (items.length) box.append(button(L.lock(t.needs ? N(t.needs) : L.lockNone), () => {
+            const was = t.needs; t.needs = all[(all.indexOf(t.needs) + 1) % all.length];
+            undo.push(() => { t.needs = was; });
+            say(t.needs ? L.locked2(N(t.name), N(t.needs)) : L.unlocked(N(t.name))); tools();
+          }));
+        }
+        if (t.kind === 'person') {
+          const said = document.createElement('input');
+          said.value = t.says; said.placeholder = L.saysPh(N(t.name));
+          said.style.cssText = 'min-height:44px;border-radius:10px;background:#121b2b;color:#fff;border:1px solid #5d6b82;padding:0 10px;font:15px system-ui,sans-serif;min-width:200px';
+          said.oninput = () => { t.says = said.value.replace(/[;=>]/g, ' '); };
+          box.append(said);
+        }
+        const del = button('🗑 ' + L.del + N(t.name), () => {
+          const keptRules = rules.slice(), keptNeeds = new Map(things.map(x => [x, x.needs]));
+          things.splice(at, 1);
+          // Rules about it go too, and locks it opened.
+          for (let i = rules.length - 1; i >= 0; i--) if (rules[i].split(/[\s;]+/).includes(t.name)) rules.splice(i, 1);
+          things.forEach(x => { if (x.needs === t.name) x.needs = null; });
+          undo.push(() => { things.splice(at, 0, t); rules.splice(0, rules.length, ...keptRules); keptNeeds.forEach((v, x) => { x.needs = v; }); });
+          pick = start; say(L.deleted(N(t.name))); tools();
+        });
+        del.className = 'del'; box.append(del);
       }
       box.append(button('💎 ' + N('taş') + (gems.length ? ' ' + gems.length : ''), () => { pick = GEM; say(L.gemSay); tools(); }, pick === GEM));
       box.append(button('👹 ' + N('kovalayan') + (chasers.length ? ' ' + chasers.length : ''), () => { pick = CHASER; say(L.chaserSay); tools(); }, pick === CHASER));
@@ -618,6 +675,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         choosing = kind; say(kind === 'zone' ? L.whichPlace : L.whichThing); tools();
       }));
       add('item'); add('zone');
+      box.append(button(L.addPerson, () => { choosing = 'person'; say(L.whichPerson); tools(); }));
       // Who to play as: a person, or one of the game's other characters (a rabbit, a dog).
       if (who.length) {
         const all = ['insan', ...who], now = plan.play_as || 'insan';
@@ -651,7 +709,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       };
       const when = select([
         ...things.filter(t => t.kind === 'item').map(t => ['aldı ' + t.name, L.when('aldı', t.name)]),
-        ...things.filter(t => t.kind === 'zone').map(t => ['ulaştı ' + t.name, L.when('ulaştı', t.name)]),
+        ...things.filter(t => t.kind === 'zone' || t.kind === 'person').map(t => ['ulaştı ' + t.name, L.when('ulaştı', t.name)]),
         ...[['hepsi', ''], ['yakalandı', ''], ['süre', '60'], ['süre', '120'], ['devirdi', '5']].map(([a, b]) => [(a + ' ' + b).trim(), L.when(a, b)]),
       ]);
       const then = select([
@@ -677,15 +735,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const play = () => {
       let rs = rules.slice();
       const items = things.filter(t => t.kind === 'item'), zones = things.filter(t => t.kind === 'zone');
+      const locked = zones.some(z => z.needs);
       if (!rs.length && things.length) {
-        if (items.length && zones.length) {
+        if (items.length && zones.length && !locked) {
           const z = zones[zones.length - 1];
           z.hidden = true;
           rs.push(`rule aldı ${items[0].name} => göster ${z.name}; söyle ${L.opened(N(z.name))}`, `rule ulaştı ${z.name} => kazan`);
         } else if (zones.length) rs.push(`rule ulaştı ${zones[zones.length - 1].name} => kazan`);
         else rs.push('rule hepsi => kazan');
       }
-      const lines = things.map(t => `thing ${t.name} ${t.kind} ${t.at ? t.at.map(v => v.toFixed(2)).join(' ') : t.far} ${t.hidden ? 'hidden' : 'shown'}`);
+      const lines = things.map(t => `thing ${t.name} ${t.kind === 'person' ? 'zone' : t.kind} ${t.at ? t.at.map(v => v.toFixed(2)).join(' ') : t.far} ${t.hidden ? 'hidden' : 'shown'}${t.kind === 'person' ? ' person' : ''}${t.needs && things.some(x => x.name === t.needs) ? ' needs ' + t.needs : ''}`);
+      // What people say: their own rule, a line each ("/" between lines).
+      for (const t of things.filter(t => t.kind === 'person')) {
+        const said = t.says.split('/').map(x => x.trim()).filter(Boolean);
+        rs.push(`rule ulaştı ${t.name} => ${(said.length ? said : ['…']).map(x => `söyle ${title(t.name)}: ${x}`).join('; ')}`);
+      }
       const next = { ...plan, edit: false };
       let goal = plan.goal ? { ...plan.goal } : null;
       if (things.length) {
@@ -731,11 +795,18 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.body.append(zb);
     const cv = $('rr'), down = new Map();
     let moved = 0, pinch = 0;
+    // Dragging a placed thing: which (its mark's spot), where it was, and the ground asked for.
+    let spots = [], drag = null;
     cv.style.touchAction = 'none';
     cv.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0015)); }, { passive: false });
     cv.addEventListener('pointerdown', e => {
       cv.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]);
-      if (down.size === 1) moved = 0;
+      if (down.size === 1) {
+        moved = 0;
+        // On a mark (or just under it): that thing is dragged, not the view.
+        const hit = spots.find(p => e.clientX > p.r.left - 8 && e.clientX < p.r.right + 8 && e.clientY > p.r.top - 8 && e.clientY < p.r.bottom + 4);
+        drag = hit && !waiting ? { ...hit, was: hit.get() } : null;
+      } else drag = null;
       if (down.size === 2) { const [a, b] = [...down.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); }
     });
     cv.addEventListener('pointermove', e => {
@@ -743,7 +814,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (!was) return;
       const dx = e.clientX - was[0], dy = e.clientY - was[1];
       down.set(e.pointerId, [e.clientX, e.clientY]);
-      if (down.size === 1) {
+      if (down.size === 1 && drag) {
+        moved += Math.abs(dx) + Math.abs(dy);
+        if (moved > 6) ground(e.clientX, e.clientY, at => { if (drag && at) drag.set(at); });
+      } else if (down.size === 1) {
         moved += Math.abs(dx) + Math.abs(dy);
         const k = view.d * 1.1 / innerHeight;
         view.x -= dx * k; view.z -= dy * k * 1.6; aim();
@@ -757,13 +831,45 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const up = e => {
       if (!down.has(e.pointerId)) return;
       down.delete(e.pointerId);
+      if (drag) {
+        const d = drag; drag = null;
+        if (moved > 6) {
+          // Dropped: where the last ground asked for lands; Undo puts it back.
+          ground(e.clientX, e.clientY, at => {
+            if (at) d.set(at);
+            if (d.get() !== d.was) { undo.push(() => d.set(d.was)); say(L.moved(d.name)); } else if (!at) say(L.cannot);
+            tools();
+          });
+          return;
+        }
+        // A tap on a placed thing picks it (to delete, lock or move it).
+        if (d.obj && !down.size && e.type !== 'pointercancel') { pick = d.obj; say(L.whereTo(d.name)); tools(); return; }
+      }
       if (down.size || moved > 8 || e.type === 'pointercancel') return;
       place(e);
+    };
+    // The ground under a point of the screen, asked of the player one at a time (the newest ask
+    // waits for the one before); null where nothing can stand.
+    let asking = false, next = null;
+    const ground = (x, y, then) => {
+      if (asking) { next = [x, y, then]; return; }
+      asking = true;
+      const r = cv.getBoundingClientRect();
+      window.RR_PICKED = null;
+      window.RR_PICK = [(x - r.left) / r.width * 2 - 1, 1 - (y - r.top) / r.height * 2];
+      const wait = () => {
+        const got = window.RR_PICKED;
+        if (!got) return requestAnimationFrame(wait);
+        asking = false;
+        then(got[3] ? [got[0], got[1], got[2]] : null);
+        if (next) { const n = next; next = null; ground(...n); }
+      };
+      wait();
     };
     cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
     // A tap on the map asks the player for the ground under it.
     const place = e => {
-      if (!pick || waiting) return;
+      if (!pick || waiting || asking) return;
       const r = cv.getBoundingClientRect();
       window.RR_PICKED = null;
       window.RR_PICK = [(e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2];
@@ -793,7 +899,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const v = window.RR_VIEW, box = $('marks');
       if (v) {
         box.replaceChildren();
-        const all = [start, ...things, ...gems.map((at, i) => ({ name: '💎' + (i + 1), kind: 'gem', at })), ...chasers.map((at, i) => ({ name: '👹' + (i + 1), kind: 'chaser', at }))];
+        const own = t => ({ obj: t, get: () => t.at, set: at => { t.at = at; } });
+        const listed = (list, i) => ({ get: () => list[i], set: at => { list[i] = at; } });
+        const all = [
+          ...[start, ...things].map(t => ({ ...t, ...own(t) })),
+          ...gems.map((at, i) => ({ name: '💎' + (i + 1), kind: 'gem', at, ...listed(gems, i) })),
+          ...chasers.map((at, i) => ({ name: '👹' + (i + 1), kind: 'chaser', at, ...listed(chasers, i) })),
+        ];
+        const els = [];
         for (const t of all) {
           if (!t.at) continue;
           const [x, y, z] = [t.at[0], t.at[1] + 2, t.at[2]];
@@ -803,8 +916,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           const i = document.createElement('i');
           i.className = t.kind; i.textContent = N(t.name);
           i.style.left = ((sx + 1) / 2 * innerWidth) + 'px'; i.style.top = ((1 - sy) / 2 * innerHeight) + 'px';
-          box.append(i);
+          if (drag && moved > 6 && drag.name === N(t.name)) i.classList.add('held');
+          box.append(i); els.push([i, t]);
         }
+        spots = els.map(([i, t]) => ({ r: i.getBoundingClientRect(), obj: t.obj, get: t.get, set: t.set, name: N(t.name) }));
       }
       requestAnimationFrame(marks);
     };

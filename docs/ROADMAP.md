@@ -47,8 +47,27 @@ Coast, forest, village, city centre, each with tags, so a description picks the 
 
 - done (2026-12-17): walkers that look different, game controllers, pausing
 
-What Unity and Unreal let people do that Rustreal does not yet, in the order we take them (the
-first three bring "make the game you want" closest):
+What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
+for on 2026-12-17; these come before everything below):
+
+A. **A full editor**: drag and drop everything; draw your own map and ground (now maps come from
+   OpenStreetMap).
+   - step 1 (begun 2026-12-17): placed things dragged to move, a thing deleted, people and locked
+     places in the editor
+   - next: drawing your own buildings, walls and roads; raising and lowering the ground; a map
+     with no OpenStreetMap at all
+B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
+   counted, conditions joined, rules that repeat.
+C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.
+D. **Animation**: moves that blend into each other, feet set on steps and slopes.
+E. **Smarter enemies**: hiding, planning, fighting together in groups.
+F. **Sound**: sound that comes from where its source is, music.
+G. **Effects**: fire, smoke, explosions.
+H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
+   bodies).
+I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.
+
+Then, as before (the first three bring "make the game you want" closest):
 
 1. **Rules of your own** (done 2026-12-17: in recipes, and told in plain Turkish on the "anlat"
    page; more to come: opening a way, weather and night, a score): "when this happens, do that" blocks: things to take
