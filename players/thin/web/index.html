@@ -110,7 +110,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   // the nearest gem, its way from where the camera looks (radians, right +), safe (1/0)].
   // `goal` is the game's goal settings: `reach` (one place far away), or nothing to collect (hold out).
   const rules = goal => {
-    const reach = !!(goal && goal.reach);
+    const reach = !!(goal && goal.reach), race = !!(goal && goal.ordered);
+    // A race's best time, kept in this browser (it may not keep it).
+    const key = 'rr-best:' + location.pathname + ':' + (document.title || '');
+    const best = () => { try { return +localStorage.getItem(key) || 0; } catch (e) { return 0; } };
+    const keep = t => { try { localStorage.setItem(key, String(t)); } catch (e) {} };
     const box = $('goal'), end = $('end'), clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
     let over = false;
     end.querySelector('button').onclick = () => location.reload();
@@ -124,8 +128,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const tick = () => {
       const r = window.RR_GAME;
       if (r) {
-        const [taken, total, left, lives, state, far, way] = r;
-        const parts = reach ? ['🏁'] : total > 0 ? [`💎 ${taken}/${total}`] : ['🛡'];
+        const [taken, total, left, lives, state, far, way, , played] = r;
+        const parts = reach ? ['🏁'] : race ? [`🏁 ${taken}/${total}`] : total > 0 ? [`💎 ${taken}/${total}`] : ['🛡'];
+        // A race without a time limit: the time so far.
+        if (race && left < 0) parts.push(`⏱ ${clock(played || 0)}`);
         if (left >= 0) parts.push(`<span class="${left < 15 ? 'low' : ''}">⏱ ${clock(left)}</span>`);
         if (lives >= 0) parts.push(`❤️ ${lives}`);
         // Walkers after the character just now.
@@ -135,9 +141,15 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (state > 0 && !over) {
           over = true;
           window.RR_INPUT = [0, 0, 0, 0, 0];   // the character stands still from now on
-          const won = reach ? 'Ulaştın!' : total > 0 ? 'Kazandın!' : 'Dayandın!';
+          const won = reach ? 'Ulaştın!' : race ? 'Bitirdin!' : total > 0 ? 'Kazandın!' : 'Dayandın!';
           end.querySelector('b').textContent = ['', won, 'Süre bitti', 'Yakalandın'][state];
-          end.querySelector('span').textContent = reach || total === 0
+          let raced = '';
+          if (race && state === 1) {
+            const was = best(), now = played || 0;
+            if (!was || now < was) keep(now);
+            raced = `Süren ${clock(now)}` + (was ? (now < was ? ` · yeni rekor! (önceki ${clock(was)})` : ` · en iyi ${clock(was)}`) : '');
+          }
+          end.querySelector('span').textContent = raced ? raced : reach || total === 0
             ? (lives >= 0 ? `❤️ ${lives}` : '') + (reach && state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '')
             : `${taken} / ${total} taş` + (state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '');
           end.hidden = false; end.querySelector('button').focus();

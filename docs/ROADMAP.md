@@ -21,19 +21,18 @@ What is asked for but missing is mapped to the nearest thing the engine has, and
 - gold, coins, supplies, keys → gems
 - village, forest, coast, desert → the nearest map built in advance
 - fog → light rain (the haze thickens); storm → heavy rain
-- a race → collecting against the clock; survival → collecting while keeping clear of the crowd
+- a race, survival → their own kinds of game since step 3
 - what has no stand-in yet (weapons, animals, flying, saving, playing with friends) is listed as
   "not yet"
 
-## 3. New kinds of games (chasers, holding out, getting there: done 2026-12-17, also in recipes; races next)
+## 3. New kinds of games (done 2026-12-17)
 
 Rules in `players/common/src/rules.rs`, apart from the character's own code:
 
 - done: chasers (zombies, police, "run"), getting to a place far away, holding out
 - done: a red mark over each chaser
 - done: chasers, holding out and getting there in recipes (`games/kacis`)
-- next: races
-- races: checkpoints and a best time
+- done: races (checkpoints in order, best time kept in the browser)
 
 ## 4. A summary that can be changed
 

@@ -102,8 +102,8 @@ fn weather_asked(
 
 /// A game's rules: gems placed by the factory (x, y, z each), seconds, lives, and how many gems
 /// to place here when the factory placed none (a game told on the spot), and whether the goal is
-/// one place far away to get to.
-type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize, bool);
+/// one place far away to get to, and whether it is a race (checkpoints in order).
+type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize, bool, bool);
 
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
@@ -160,6 +160,9 @@ fn game_config() -> Config {
                     num("lives").map(|l| l as u32),
                     num("collect").map_or(0, |c| c as usize),
                     get(&g, "reach").and_then(|v| v.as_bool()).unwrap_or(false),
+                    get(&g, "ordered")
+                        .and_then(|v| v.as_bool())
+                        .unwrap_or(false),
                 )
             }),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
@@ -959,16 +962,22 @@ impl App {
             None
         };
         let game = match (&cfg.goal, &hero) {
-            (Some((gems, time, lives, collect, reach)), Some(_)) => {
+            (Some((gems, time, lives, collect, reach, ordered)), Some(_)) => {
                 let gems = rr_play::rules::gems_or_placed(
                     gems,
                     *collect,
-                    *time,
+                    time.or(ordered.then_some(rr_play::rules::RACE_FIT)),
                     walkers.ground(),
                     &cfg.player,
                     *reach,
                 );
-                let game = rr_play::rules::Game::from_flat(&gems, *time, *lives);
+                // A race: the checkpoints in the order a good run takes them.
+                let gems = match (*ordered, &cfg.player[..]) {
+                    (true, [_, _, _, _, x, z, ..]) => rr_play::rules::tour([*x, *z], &gems),
+                    _ => gems,
+                };
+                let mut game = rr_play::rules::Game::from_flat(&gems, *time, *lives);
+                game.ordered = *ordered;
                 let part = Part {
                     node: 0,
                     count: 36,

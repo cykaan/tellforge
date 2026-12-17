@@ -46,6 +46,7 @@ collect = 12                 # taking them all wins
 time = 180                   # optional clock, seconds
 lives = 3                    # optional: walkers who touch the character take one
 # collect = 0 with a time: hold out till it runs out; reach = true: get to one place far away
+# ordered = true: a race, the gems are checkpoints taken in order (the page keeps the best time)
 
 [traffic]                    # optional: cars on the map's roads
 cars = 14
@@ -153,6 +154,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 23: tell a game](docs/measurements/2026-12-17-describe.md)
 - [Measurement 24: chasers, holding out, getting there](docs/measurements/2026-12-17-chasers.md)
 - [Measurement 25: chasers stand out, walkers drawn where they are](docs/measurements/2026-12-17-marks.md)
+- [Measurement 26: races](docs/measurements/2026-12-17-race.md)
 
 ## Data in the example games
 

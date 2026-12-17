@@ -1,0 +1,24 @@
+# A race over the hills of Malatya: eight checkpoints, one after another (the arrow points to the
+# next), as fast as you can. The page keeps your best time.
+# Map data (c) OpenStreetMap contributors, ODbL. Elevation: see ../tepe/malatya_pilot_dem.source.txt.
+name = "Tepe yarışı"
+
+[map]
+osm = "../tepe/malatya_pilot.osm"
+terrain = "../tepe/malatya_pilot_dem.asc"
+
+[player]
+model = "../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 40
+spacing = 14
+
+[goal]
+collect = 8
+ordered = true

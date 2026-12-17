@@ -68,6 +68,10 @@ struct Goal {
     /// clock, or 40 s without one).
     #[serde(default)]
     reach: bool,
+    /// A race: the gems are checkpoints, taken one after another in the order a good run takes
+    /// them; the page keeps the best time.
+    #[serde(default)]
+    ordered: bool,
     /// Seconds to do it in; none: no clock.
     time: Option<f32>,
     /// Lives; with them walkers who touch the character take one.
@@ -537,7 +541,9 @@ fn summary(r: &Recipe) -> String {
         s += &format!("Chasers: {} of the walkers\n", c.chasers);
     }
     if let Some(g) = &r.goal {
-        s += &if g.reach {
+        s += &if g.ordered {
+            format!("Goal: a race through {} checkpoints", g.collect)
+        } else if g.reach {
             "Goal: get to a place far away".to_string()
         } else if g.collect == 0 {
             "Goal: hold out".to_string()
@@ -1358,7 +1364,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 let secs = (far[0] - x).hypot(far[2] - z) / run;
                 (vec![far], secs)
             } else {
-                rr_play::rules::gems_for(ground, [x, z], goal.collect, goal.time, run)
+                // A race without a clock still fits a good run into about 2 minutes.
+                let fit = goal
+                    .time
+                    .or(goal.ordered.then_some(rr_play::rules::RACE_FIT));
+                rr_play::rules::gems_for(ground, [x, z], goal.collect, fit, run)
             };
             if !goal.reach && gems.len() < goal.collect {
                 return Err(format!(
@@ -1366,17 +1376,28 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                     gems.len()
                 ));
             }
+            // A race: in the order a good run takes them.
+            let gems: Vec<[f32; 3]> = if goal.ordered {
+                let flat: Vec<f32> = gems.iter().flatten().copied().collect();
+                rr_play::rules::tour([x, z], &flat)
+                    .as_chunks::<3>()
+                    .0
+                    .to_vec()
+            } else {
+                gems
+            };
             let list: Vec<String> = gems
                 .iter()
                 .map(|g| format!("{:.2},{:.2},{:.2}", g[0], g[1], g[2]))
                 .collect();
             let num = |v: Option<String>| v.unwrap_or_else(|| "null".into());
             hero += &format!(
-                ",\"goal\":{{\"gems\":[{}],\"time\":{},\"lives\":{},\"reach\":{}}}",
+                ",\"goal\":{{\"gems\":[{}],\"time\":{},\"lives\":{},\"reach\":{},\"ordered\":{}}}",
                 list.join(","),
                 num(goal.time.map(|t| format!("{t}"))),
                 num(goal.lives.map(|l| format!("{l}"))),
-                goal.reach
+                goal.reach,
+                goal.ordered
             );
             if goal.reach {
                 eprintln!("  goal: a place {:.0} m away (straight line)", secs * run);
@@ -1827,6 +1848,9 @@ mod tests {
             toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\nreach=true\ntime=90").unwrap();
         assert!(r.goal.as_ref().unwrap().check(true).is_ok());
         assert!(summary(&r).contains("Goal: get to a place far away in 90 s"));
+        let r: Recipe =
+            toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\ncollect=6\nordered=true").unwrap();
+        assert!(summary(&r).contains("Goal: a race through 6 checkpoints"));
         let dir = std::env::temp_dir().join("rr-chasers-test");
         std::fs::create_dir_all(&dir).unwrap();
         let f = dir.join("recipe.toml");
