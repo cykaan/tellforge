@@ -51,7 +51,49 @@ pub struct Walkers {
     mats: Vec<Mat4>,
     scratch: Vec<Mat4>,
     feet: sound::Feet,
+    /// What the camera saw last frame and where the ears were; `None` until the first `look`.
+    view: Option<(View, Vec3)>,
+    /// Walkers to draw this frame (in the camera's view), those casting a shadow first.
+    drawn: Vec<u32>,
+    /// How many of `drawn` (from the front) cast a shadow: those near the ears.
+    shaded: usize,
+    /// Walkers moved this frame: the drawn ones and the ones near enough to hear.
+    live: Vec<u32>,
 }
+
+/// A camera's view space as six planes, to tell what it can see.
+#[derive(Clone, Copy)]
+pub struct View([glam::Vec4; 6]);
+
+impl View {
+    /// The planes of `view_proj` (any depth range: the near plane is left out, the far one kept).
+    pub fn of(view_proj: Mat4) -> View {
+        let m = view_proj.transpose();
+        let (x, y, z, w) = (m.x_axis, m.y_axis, m.z_axis, m.w_axis);
+        let planes = [w + x, w - x, w + y, w - y, w - z, w + z].map(|p| p / p.truncate().length());
+        // The near plane (last) differs between depth ranges; walkers right at the camera are
+        // kept anyway, so it is replaced by the far plane again.
+        View([
+            planes[0], planes[1], planes[2], planes[3], planes[4], planes[4],
+        ])
+    }
+
+    /// Whether a ball at `centre` with `radius` is at least partly in view.
+    pub fn sees(&self, centre: Vec3, radius: f32) -> bool {
+        self.0
+            .iter()
+            .all(|p| p.truncate().dot(centre) + p.w > -radius)
+    }
+}
+
+/// How far around a walker's middle it may reach, with its shadow (the sun is high, so a 1.8 m
+/// walker's shadow is under 1.5 m long).
+const REACH: f32 = 3.0;
+/// Walkers nearer than this to the ears keep moving even out of view, so their steps are heard.
+const HEARD: f32 = 25.0;
+/// Walkers farther than this from the ears cast no shadow: from there on it is a few pixels, and
+/// drawing everyone into the sun's view is most of the frame when the whole town is in view.
+const SHADED: f32 = 60.0;
 
 enum Mode {
     /// The animation as it is, at fixed places, all in step.
@@ -80,6 +122,10 @@ impl Walkers {
             mats: Vec::new(),
             scratch: Vec::new(),
             feet: sound::Feet::of(model),
+            view: None,
+            drawn: Vec::new(),
+            shaded: 0,
+            live: Vec::new(),
         }
     }
 
@@ -120,6 +166,10 @@ impl Walkers {
             mats: Vec::new(),
             scratch: Vec::new(),
             feet: sound::Feet::of(model),
+            view: None,
+            drawn: Vec::new(),
+            shaded: 0,
+            live: Vec::new(),
         }
     }
 
@@ -130,15 +180,67 @@ impl Walkers {
         }
     }
 
+    /// How many walkers are drawn this frame.
+    pub fn drawn(&self) -> usize {
+        match &self.mode {
+            Mode::Fixed(_) if self.view.is_none() => self.count(),
+            _ => self.drawn.len(),
+        }
+    }
+
+    /// How many walkers cast a shadow this frame: the first ones of those drawn.
+    pub fn shaded(&self) -> usize {
+        match &self.mode {
+            Mode::Fixed(_) if self.view.is_none() => self.count(),
+            _ => self.shaded,
+        }
+    }
+
+    /// What the camera sees (`view_proj`) and where the ears are, for the next `update`: walkers
+    /// out of view are not drawn, and those also out of earshot are not posed either.
+    pub fn look(&mut self, view_proj: Mat4, ear: Vec3) {
+        self.view = Some((View::of(view_proj), ear));
+    }
+
     /// Moves everything to `time` seconds (`dt` since the last call).
     pub fn update(&mut self, time: f32, dt: f32) {
         let dur = self.rig.seconds();
+        let nodes = self.nodes;
+        self.drawn.clear();
+        self.live.clear();
         match &mut self.mode {
-            Mode::Fixed(_) => self.rig.pose(time, &mut self.mats),
+            Mode::Fixed(places) => {
+                self.rig.pose(time, &mut self.mats);
+                // One pose for all: only which ones are drawn changes.
+                let middle = self
+                    .mats
+                    .get(self.rig.root())
+                    .map_or(Vec3::ZERO, |m| m.w_axis.truncate());
+                for (i, p) in places.iter().enumerate() {
+                    let shown = self.view.is_none_or(|(v, _)| v.sees(*p + middle, REACH));
+                    if shown {
+                        self.drawn.push(i as u32);
+                    }
+                    if shown || self.view.is_none_or(|(_, ear)| p.distance(ear) < HEARD) {
+                        self.live.push(i as u32);
+                    }
+                }
+            }
             Mode::OwnWay(o) => {
                 o.crowd.step(&o.ground, dt);
-                self.mats.clear();
-                for w in &o.crowd.walkers {
+                self.mats
+                    .resize(o.crowd.walkers.len() * nodes, Mat4::IDENTITY);
+                for (i, w) in o.crowd.walkers.iter().enumerate() {
+                    let at = Vec3::new(w.pos[0], w.y, w.pos[1]);
+                    let shown = self.view.is_none_or(|(v, _)| v.sees(at + Vec3::Y, REACH));
+                    let heard = self.view.is_none_or(|(_, ear)| at.distance(ear) < HEARD);
+                    if !(shown || heard) {
+                        continue;
+                    }
+                    if shown {
+                        self.drawn.push(i as u32);
+                    }
+                    self.live.push(i as u32);
                     self.rig.pose(time + w.phase * dur, &mut self.scratch);
                     let anim = self.scratch[o.root];
                     let (s, r, t) = anim.to_scale_rotation_translation();
@@ -150,8 +252,36 @@ impl Walkers {
                         Vec3::new(w.pos[0], w.y + t.y, w.pos[1]),
                     );
                     let to_place = place * anim.inverse();
-                    self.mats.extend(self.scratch.iter().map(|m| to_place * *m));
+                    for (m, a) in self.mats[i * nodes..(i + 1) * nodes]
+                        .iter_mut()
+                        .zip(&self.scratch)
+                    {
+                        *m = to_place * *a;
+                    }
                 }
+            }
+        }
+        // Those near the ears (casting a shadow) to the front, keeping their order.
+        let ear = self.view.map(|(_, e)| e);
+        let near = |i: &u32| {
+            ear.is_none_or(|e| {
+                let p = self.place(*i as usize);
+                (p - e).length() < SHADED
+            })
+        };
+        let (mut a, b): (Vec<u32>, Vec<u32>) = self.drawn.iter().partition(|i| near(i));
+        self.shaded = a.len();
+        a.extend(b);
+        self.drawn = a;
+    }
+
+    /// Where walker `i` stands.
+    fn place(&self, i: usize) -> Vec3 {
+        match &self.mode {
+            Mode::Fixed(p) => p[i],
+            Mode::OwnWay(o) => {
+                let w = &o.crowd.walkers[i];
+                Vec3::new(w.pos[0], w.y, w.pos[1])
             }
         }
     }
@@ -192,30 +322,39 @@ impl Walkers {
         let n = self.nodes;
         match &self.mode {
             Mode::Fixed(places) => {
-                for (i, p) in places.iter().enumerate() {
-                    let at = Mat4::from_translation(*p);
-                    self.feet.watch(i, |k| at * self.mats[k], out);
+                for &i in &self.live {
+                    let at = Mat4::from_translation(places[i as usize]);
+                    self.feet.watch(i as usize, |k| at * self.mats[k], out);
                 }
             }
             Mode::OwnWay(_) => {
-                for (i, w) in self.mats.chunks(n).enumerate() {
-                    self.feet.watch(i, |k| w[k], out);
+                for &i in &self.live {
+                    let w = &self.mats[i as usize * n..(i as usize + 1) * n];
+                    self.feet.watch(i as usize, |k| w[k], out);
                 }
             }
         }
     }
 
-    /// The matrix (16 floats, column by column) of `node` for every walker, appended to `out`.
+    /// The matrix (16 floats, column by column) of `node` for every walker drawn this frame (every
+    /// walker before the first `look`), appended to `out`.
     pub fn instances(&self, node: usize, out: &mut Vec<f32>) {
+        let n = self.nodes;
         match &self.mode {
-            Mode::Fixed(places) => {
+            Mode::Fixed(places) if self.view.is_none() => {
                 for p in places {
                     out.extend((Mat4::from_translation(*p) * self.mats[node]).to_cols_array());
                 }
             }
+            Mode::Fixed(places) => {
+                for &i in &self.drawn {
+                    let p = places[i as usize];
+                    out.extend((Mat4::from_translation(p) * self.mats[node]).to_cols_array());
+                }
+            }
             Mode::OwnWay(_) => {
-                for w in self.mats.chunks(self.nodes) {
-                    out.extend(w[node].to_cols_array());
+                for &i in &self.drawn {
+                    out.extend(self.mats[i as usize * n + node].to_cols_array());
                 }
             }
         }
@@ -330,5 +469,68 @@ mod tests {
         ws.instances(0, &mut out);
         let t = Mat4::from_cols_slice(&out).w_axis;
         assert!((t.x - 11.0).abs() < 1e-4 && (t.z - 5.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn only_walkers_in_view_are_drawn_and_only_near_ones_heard() {
+        // A row of walkers along x every 10 m, standing still at fixed places.
+        let places: Vec<Vec3> = (0..40)
+            .map(|i| Vec3::new(i as f32 * 10.0 - 200.0, 0.0, 0.0))
+            .collect();
+        let mut ws = Walkers::fixed(&walker(), places);
+        ws.update(0.0, 0.0);
+        assert_eq!(ws.drawn(), 40, "everyone before the camera has looked");
+        // A camera at x = 0 looking towards +x, narrow enough to see only what is ahead.
+        let eye = Vec3::new(0.0, 1.5, 0.0);
+        #[allow(deprecated)]
+        let vp = Mat4::perspective_rh_gl(0.8, 1.0, 1.0, 2000.0)
+            * Mat4::look_at_rh(eye, eye + Vec3::X, Vec3::Y);
+        for gl in [true, false] {
+            #[allow(deprecated)]
+            let vp = if gl {
+                vp
+            } else {
+                Mat4::perspective_rh(0.8, 1.0, 1.0, 2000.0)
+                    * Mat4::look_at_rh(eye, eye + Vec3::X, Vec3::Y)
+            };
+            ws.look(vp, eye);
+            ws.update(0.0, 0.0);
+            let mut out = Vec::new();
+            ws.instances(0, &mut out);
+            let xs: Vec<f32> = out.chunks(16).map(|m| m[12]).collect();
+            // Ahead (x >= 0, with the body 1 m ahead of its place) or close beside the camera.
+            assert!(
+                xs.iter().all(|x| *x > -3.0),
+                "drawn behind the camera: {xs:?}"
+            );
+            assert_eq!(ws.drawn(), 20, "every walker ahead is drawn: {xs:?}");
+            // Heard: within 25 m of the ears, ahead or behind (x = -20, -10 besides those ahead).
+            assert_eq!(ws.live.len(), 22);
+            // Shadows: walkers ahead within 60 m (x = 0 .. 50), first in the list.
+            assert_eq!(ws.shaded(), 6);
+            assert!(
+                xs[..6].iter().all(|x| *x < 60.0) && xs[6..].iter().all(|x| *x >= 60.0),
+                "{xs:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn walkers_out_of_view_still_walk() {
+        let mut ws = Walkers::own_way(&walker(), ground(0.0), &[[30.0, 30.0]], 1.5);
+        let eye = Vec3::new(30.0, 1.5, -500.0);
+        #[allow(deprecated)]
+        let vp = Mat4::perspective_rh_gl(0.8, 1.0, 1.0, 2000.0)
+            * Mat4::look_at_rh(eye, eye - Vec3::Z, Vec3::Y);
+        ws.look(vp, eye);
+        let before = ws.first().unwrap().0;
+        for f in 0..120 {
+            ws.update(f as f32 / 60.0, 1.0 / 60.0);
+        }
+        assert_eq!(ws.drawn(), 0);
+        assert!(
+            ws.first().unwrap().0.distance(before) > 1.0,
+            "it kept going"
+        );
     }
 }
