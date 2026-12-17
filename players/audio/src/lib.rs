@@ -253,6 +253,29 @@ impl Audio {
         let _ = go();
     }
 
+    /// Rain on the town: a steady hiss with drops in it, `amount` 0 to 1 as loud as it gets.
+    pub fn rain(&mut self, amount: f32) {
+        let go = || -> Option<()> {
+            let src = self.ctx.create_buffer_source().ok()?;
+            src.set_buffer(Some(&self.noise));
+            src.set_loop(true);
+            let low = self.ctx.create_biquad_filter().ok()?;
+            low.set_type(BiquadFilterType::Highpass);
+            low.frequency().set_value(900.0);
+            let high = self.ctx.create_biquad_filter().ok()?;
+            high.set_type(BiquadFilterType::Lowpass);
+            high.frequency().set_value(7000.0);
+            let level = self.ctx.create_gain().ok()?;
+            level.gain().set_value(0.05 * amount.clamp(0.0, 1.0));
+            src.connect_with_audio_node(&low).ok()?;
+            low.connect_with_audio_node(&high).ok()?;
+            high.connect_with_audio_node(&level).ok()?;
+            level.connect_with_audio_node(&self.out).ok()?;
+            src.start().ok()
+        };
+        let _ = go();
+    }
+
     /// The sound clock, seconds.
     pub fn clock(&self) -> f64 {
         self.ctx.current_time()

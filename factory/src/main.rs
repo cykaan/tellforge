@@ -38,6 +38,64 @@ struct Recipe {
     light: Light,
     #[serde(default)]
     sound: Sound,
+    #[serde(default)]
+    weather: Weather,
+}
+
+/// What falls from the sky: rain or snow around the camera (and a grey or pale sky with it).
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Weather {
+    /// "clear" (the default), "rain" or "snow" (or yağmur, kar, açık).
+    #[serde(default = "clear")]
+    kind: String,
+    /// How much of it, 0 to 1.
+    #[serde(default = "all")]
+    amount: f32,
+}
+
+impl Default for Weather {
+    fn default() -> Weather {
+        Weather {
+            kind: clear(),
+            amount: 1.0,
+        }
+    }
+}
+
+impl Weather {
+    fn check(&self) -> Result<(), String> {
+        let kinds = [
+            "clear", "rain", "snow", "açık", "acik", "yağmur", "yagmur", "kar",
+        ];
+        if !kinds.contains(&self.kind.as_str()) {
+            return Err(format!(
+                "weather: kind must be clear, rain or snow, not {:?}",
+                self.kind
+            ));
+        }
+        if !(0.0..=1.0).contains(&self.amount) {
+            return Err("weather: amount must be between 0 and 1".into());
+        }
+        Ok(())
+    }
+
+    /// "rain", "snow" or `None` for a clear sky, whichever language the recipe used.
+    fn falls(&self) -> Option<&'static str> {
+        match self.kind.as_str() {
+            "rain" | "yağmur" | "yagmur" => Some("rain"),
+            "snow" | "kar" => Some("snow"),
+            _ => None,
+        }
+    }
+}
+
+fn clear() -> String {
+    "clear".into()
+}
+
+fn all() -> f32 {
+    1.0
 }
 
 /// What the game sounds like (made on the spot in the browser; no sound files).
@@ -269,6 +327,7 @@ fn load(path: &Path) -> Result<Recipe, String> {
             r.sound.ambient
         ));
     }
+    r.weather.check()?;
     if let Some(p) = &r.physics {
         if p.boxes > 5_000 {
             return Err("physics: boxes must be 5000 or fewer".into());
@@ -342,6 +401,9 @@ fn summary(r: &Recipe) -> String {
     }
     if !r.light.shadows {
         s += "Light: no shadows\n";
+    }
+    if let Some(w) = r.weather.falls() {
+        s += &format!("Weather: {w} ({:.0}%)\n", r.weather.amount * 100.0);
     }
     if !r.sound.on {
         s += "Sound: none\n";
@@ -1029,6 +1091,9 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     } else {
         ",\"sound\":false".to_string()
     };
+    let weather = r.weather.falls().map_or(String::new(), |w| {
+        format!(",\"weather\":[\"{w}\",{}]", r.weather.amount)
+    });
     let physics = r.physics.as_ref().map_or(String::new(), |p| {
         format!(
             ",\"physics\":{{\"boxes\":{},\"box_size\":{},\"spread\":{}}}",
@@ -1053,7 +1118,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{sound}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -1215,6 +1280,23 @@ mod tests {
         assert!(!r.sound.on);
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
         assert!(r.sound.on && r.sound.ambient == "city");
+    }
+
+    #[test]
+    fn weather_is_read_and_checked() {
+        let r: Recipe =
+            toml::from_str("name='x'\n[map]\nosm='a'\n[weather]\nkind='yağmur'\namount=0.5")
+                .unwrap();
+        assert_eq!(r.weather.falls(), Some("rain"));
+        assert!(summary(&r).contains("Weather: rain (50%)"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
+        assert_eq!(r.weather.falls(), None);
+        assert!(!summary(&r).contains("Weather"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[weather]\nkind='hail'").unwrap();
+        assert!(r.weather.check().unwrap_err().contains("weather"));
+        let r: Recipe =
+            toml::from_str("name='x'\n[map]\nosm='a'\n[weather]\nkind='kar'\namount=2").unwrap();
+        assert!(r.weather.check().unwrap_err().contains("amount"));
     }
 
     #[test]

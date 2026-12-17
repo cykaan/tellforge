@@ -46,6 +46,18 @@ struct Config {
     spots: Vec<[f32; 2]>,
     /// Walking speed when the game has a ground file: walkers then find their own way.
     speed: Option<f32>,
+    /// Rain or snow and how much of it (0 to 1); `None`: a clear sky.
+    weather: Option<(rr_play::effects::Weather, f32)>,
+}
+
+/// The weather: the page's address over the recipe's.
+fn weather_asked(
+    recipe: Option<(rr_play::effects::Weather, f32)>,
+) -> Option<(rr_play::effects::Weather, f32)> {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::effects::asked(&hash, recipe)
 }
 
 fn game_config() -> Config {
@@ -84,6 +96,11 @@ fn game_config() -> Config {
                 )
             }),
             speed: get(&c, "speed").and_then(|v| v.as_f64()).map(|v| v as f32),
+            weather: weather_asked(get(&c, "weather").and_then(|v| {
+                let v = js_sys::Array::from(&v);
+                let kind = rr_play::effects::Weather::named(&v.get(0).as_string()?)?;
+                Some((kind, v.get(1).as_f64().unwrap_or(1.0) as f32))
+            })),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -128,6 +145,7 @@ fn game_config() -> Config {
         boxes: None,
         spots: Vec::new(),
         speed: None,
+        weather: weather_asked(None),
     }
 }
 
@@ -204,12 +222,13 @@ void main() {
 const SKY_FS: &str = r#"#version 300 es
 precision highp float;
 uniform vec3 sun, sky_top, sky_horizon;
+uniform float glow;
 in vec3 v_dir;
 out vec4 o;
 void main() {
     vec3 d = normalize(v_dir);
     vec3 c = mix(sky_horizon, sky_top, pow(clamp(d.y, 0.0, 1.0), 0.6));
-    c += vec3(1.0, 0.9, 0.7) * pow(max(dot(d, sun), 0.0), 300.0) * 0.8;
+    c += vec3(1.0, 0.9, 0.7) * pow(max(dot(d, sun), 0.0), 300.0) * glow;
     o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
 }"#;
 
@@ -290,6 +309,11 @@ struct App {
     played: [u32; 2],
     #[cfg(feature = "physics")]
     bumped: Vec<([f32; 3], f32)>,
+    /// Rain or snow and dust, and their meshes (drawn in the picture only, not the sun's view).
+    effects: rr_play::effects::Effects,
+    flake_mesh: Part,
+    dust_mesh: Part,
+    rain: f32,
 }
 
 fn now() -> f64 {
@@ -545,17 +569,18 @@ impl App {
         gl.use_program(Some(&prog));
         let sun = light::sun();
         gl.uniform3f(Some(&place(&prog, "sun")?), sun.x, sun.y, sun.z);
+        let look = light::Sky::of(cfg.weather.map(|w| w.0));
         for (name, v) in [
-            ("sun_colour", light::SUN_COLOUR),
-            ("sky_top", light::SKY_TOP),
-            ("sky_horizon", light::SKY_HORIZON),
-            ("ground", light::GROUND),
+            ("sun_colour", look.sun),
+            ("sky_top", look.top),
+            ("sky_horizon", look.horizon),
+            ("ground", look.ground),
         ] {
             gl.uniform3f(Some(&place(&prog, name)?), v[0], v[1], v[2]);
         }
         gl.uniform1f(
             Some(&place(&prog, "fog")?),
-            light::fog_density(map_lo, map_hi),
+            light::fog_density(map_lo, map_hi) + look.mist,
         );
         gl.uniform1f(
             Some(&place(&prog, "texel")?),
@@ -612,16 +637,45 @@ impl App {
         let kprog = program(&gl, SKY_VS, SKY_FS)?;
         gl.use_program(Some(&kprog));
         gl.uniform3f(Some(&place(&kprog, "sun")?), sun.x, sun.y, sun.z);
-        for (name, v) in [
-            ("sky_top", light::SKY_TOP),
-            ("sky_horizon", light::SKY_HORIZON),
-        ] {
+        for (name, v) in [("sky_top", look.top), ("sky_horizon", look.horizon)] {
             gl.uniform3f(Some(&place(&kprog, name)?), v[0], v[1], v[2]);
         }
+        gl.uniform1f(Some(&place(&kprog, "glow")?), look.glow);
         let sky = Sky {
             inv_vp: place(&kprog, "inv_vp")?,
             eye: place(&kprog, "eye")?,
             prog: kprog,
+        };
+        let effects = rr_play::effects::Effects::new(
+            cfg.weather.map(|w| w.0),
+            cfg.weather.map_or(0.0, |w| w.1),
+        );
+        let mesh = |colour: [f32; 3], most: usize| -> Result<Part, JsValue> {
+            Ok(Part {
+                node: 0,
+                count: 36,
+                vbuf: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &rr_play::effects::cube(colour),
+                    GL::STATIC_DRAW,
+                )?,
+                inst: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &vec![0.0; most.max(1) * 16],
+                    GL::DYNAMIC_DRAW,
+                )?,
+            })
+        };
+        let flake_mesh = mesh(
+            effects.weather().map_or([1.0; 3], |w| w.colour()),
+            effects.flake_count(),
+        )?;
+        let dust_mesh = mesh(rr_play::effects::DUST, rr_play::effects::MOST_DUST)?;
+        let rain = match cfg.weather {
+            Some((rr_play::effects::Weather::Rain, amount)) => amount,
+            _ => 0.0,
         };
         gl.enable(GL::DEPTH_TEST);
         Ok(App {
@@ -658,6 +712,10 @@ impl App {
             played: [0; 2],
             #[cfg(feature = "physics")]
             bumped: Vec::new(),
+            effects,
+            flake_mesh,
+            dust_mesh,
+            rain,
         })
     }
 
@@ -731,6 +789,46 @@ impl App {
         if let Some(b) = &self.boxes {
             bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
+        } // Rain, snow and dust cast no shadow.
+        if !shadow {
+            for (mesh, n) in [
+                (&self.flake_mesh, self.effects.flake_count()),
+                (&self.dust_mesh, self.effects.dust_count()),
+            ] {
+                if n > 0 {
+                    bind(gl, &mesh.vbuf, Some(&mesh.inst));
+                    gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
+                }
+            }
+        }
+    }
+
+    /// Rain or snow around what the camera looks at, and dust where boxes landed.
+    fn move_effects(&mut self, dt: f32, at: Vec3, eye: Vec3) {
+        #[cfg(feature = "physics")]
+        if let Some(b) = &self.boxes {
+            for (p, hard) in &self.bumped {
+                self.effects.puff(Vec3::from(*p), *hard, b.size);
+            }
+        }
+        self.effects.update(dt, at, eye);
+        let gl = &self.gl;
+        for (mesh, flakes) in [(&self.flake_mesh, true), (&self.dust_mesh, false)] {
+            self.mats.clear();
+            if flakes {
+                self.effects.flakes(&mut self.mats);
+            } else {
+                self.effects.dust(&mut self.mats);
+            }
+            if self.mats.is_empty() {
+                continue;
+            }
+            gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
+            gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(self.mats.as_slice()),
+            );
         }
     }
 
@@ -747,6 +845,11 @@ impl App {
             && let Some(kind) = self.ambient
         {
             self.audio = rr_audio::Audio::attach(kind);
+            if let Some(a) = &mut self.audio
+                && self.rain > 0.0
+            {
+                a.rain(self.rain);
+            }
         }
         let Some(audio) = &mut self.audio else {
             return;
@@ -820,6 +923,7 @@ impl App {
         self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, rr_play::sound::ear(eye, at));
+        self.move_effects(dt, at, eye);
         let gl = &self.gl;
 
         // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
@@ -895,9 +999,11 @@ impl App {
                 r.iter().map(|x| x.1).sum::<u32>() as f32 * 100.0 / (self.map.1 as f32).max(1.0)
             };
             log(&format!(
-                "rr-map eye={:.0}% sun={:.0}%",
+                "rr-map eye={:.0}% sun={:.0}% flakes={} dust={}",
                 share(&self.runs[1]),
-                share(&self.runs[0])
+                share(&self.runs[0]),
+                self.effects.flake_count(),
+                self.effects.dust_count()
             ));
             if let Some(audio) = &mut self.audio {
                 log(&format!(

@@ -14,3 +14,7 @@ spacing = 6
 
 [camera]
 view = "near"
+
+[weather]
+kind = "snow"
+amount = 0.6
