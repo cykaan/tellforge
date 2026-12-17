@@ -23,3 +23,6 @@ spacing = 12
 collect = 12
 time = 180
 lives = 3
+
+[traffic]
+cars = 10
