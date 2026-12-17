@@ -375,6 +375,8 @@ struct App {
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Part)>,
     /// The game's rules and the gems' mesh, and what happened in the last step.
+    /// Where the character was last frame (to tell the crowd how it moves).
+    hero_was: Option<[f32; 2]>,
     game: Option<(rr_play::rules::Game, Part)>,
     events: rr_play::rules::Events,
 }
@@ -827,6 +829,7 @@ impl App {
             night: cfg.night,
             lamps,
             game,
+            hero_was: None,
             events: Default::default(),
         })
     }
@@ -1054,6 +1057,13 @@ impl App {
         if let Some((hero, ground, _)) = &mut self.hero {
             self.walkers.places(&mut self.others);
             hero.update(dt, &rr_play::Input::read(), ground, &self.others);
+            // The crowd makes way for the character (from the next step on).
+            let vel = match self.hero_was {
+                Some(p) if dt > 1e-4 => [(hero.pos[0] - p[0]) / dt, (hero.pos[1] - p[1]) / dt],
+                _ => [0.0; 2],
+            };
+            self.hero_was = Some(hero.pos);
+            self.walkers.guest(Some((hero.pos, vel)));
         }
         self.play_rules(dt);
         #[cfg(feature = "physics")]

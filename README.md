@@ -123,6 +123,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 12: rain, snow and dust](docs/measurements/2026-12-17-weather.md)
 - [Measurement 13: night and street lamps](docs/measurements/2026-12-17-night.md)
 - [Measurement 14: game rules](docs/measurements/2026-12-17-rules.md)
+- [Measurement 15: walkers walk the way they face](docs/measurements/2026-12-17-walk-right.md)
 
 ## License
 

@@ -41,6 +41,62 @@ pub fn camera(map_lo: Vec3, map_hi: Vec3, follow: Option<(Vec3, f32)>, near: boo
     }
 }
 
+/// How a walk animation walks, from its feet: the way the model faces in its root's own terms and
+/// how fast its legs carry it (metres per second). The foot on the ground moves back under the body
+/// as fast as the body goes forward, so that is measured, in the body's own terms; corners in the
+/// clip's path (where the root turns or sweeps round) do not count, as they would by watching where
+/// the root goes. `None` if the model has no feet that touch the ground.
+pub fn stride(model: &rr_format::Model) -> Option<(Vec3, f32)> {
+    const N: usize = 360;
+    let mut rig = Rig::new(model);
+    let root = rig.root();
+    let dur = rig.seconds();
+    if dur <= 0.0 {
+        return None;
+    }
+    let dt = dur / N as f32;
+    let (mut now, mut then) = (Vec::new(), Vec::new());
+    let mut low = Vec::new();
+    for i in 0..N {
+        let t = i as f32 * dt;
+        rig.pose(t, &mut now);
+        rig.pose(t + dt * 0.5, &mut then);
+        let lowest = model
+            .parts
+            .iter()
+            .flat_map(|p| {
+                let m = p.node as usize;
+                p.vertices
+                    .iter()
+                    .map(move |v| (m, Vec3::new(v[0], v[1], v[2])))
+            })
+            .map(|(m, v)| (now[m].transform_point3(v).y, m, v))
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((y, m, v)) = lowest {
+            // Where that point is in the body's own terms, now and a moment later.
+            let a = now[root]
+                .inverse()
+                .transform_point3(now[m].transform_point3(v));
+            let b = then[root]
+                .inverse()
+                .transform_point3(then[m].transform_point3(v));
+            let back = (b - a) / (dt * 0.5);
+            low.push((y, -back.x, -back.z));
+        }
+    }
+    let floor = low.iter().map(|l| l.0).fold(f32::MAX, f32::min);
+    low.retain(|l| l.0 < floor + 0.02);
+    if low.len() < 4 {
+        return None;
+    }
+    let mut middle = |k: fn(&(f32, f32, f32)) -> f32| {
+        low.sort_by(|a, b| k(a).total_cmp(&k(b)));
+        k(&low[low.len() / 2])
+    };
+    let way = Vec3::new(middle(|l| l.1), 0.0, middle(|l| l.2));
+    (way.length() > 0.05).then(|| (way.normalize(), way.length()))
+}
+
 /// Angle of a direction from +z towards +x (what `Quat::from_rotation_y` turns +z to).
 fn yaw_of(v: Vec3) -> f32 {
     v.x.atan2(v.z)
@@ -63,6 +119,11 @@ pub struct Walkers {
     shaded: usize,
     /// Walkers moved this frame: the drawn ones and the ones near enough to hear.
     live: Vec<u32>,
+    /// How far into the walk animation each walker is, seconds: it goes on as far as the walker
+    /// has walked (its legs carry it `legs` metres a second), so the feet keep to the ground and a
+    /// walker who stops stops stepping.
+    clocks: Vec<f32>,
+    legs: f32,
 }
 
 /// A camera's view space as six planes, to tell what it can see.
@@ -130,6 +191,8 @@ impl Walkers {
             drawn: Vec::new(),
             shaded: 0,
             live: Vec::new(),
+            clocks: Vec::new(),
+            legs: 0.0,
         }
     }
 
@@ -144,20 +207,25 @@ impl Walkers {
         let mut rig = Rig::new(model);
         let nodes = model.nodes.len();
         let root = rig.root();
-        // Which way the model faces, in its own terms: the way its root walks at the start of the
-        // animation, seen from the root's own turn then.
-        let (mut a, mut b) = (Vec::new(), Vec::new());
-        rig.pose(0.0, &mut a);
-        rig.pose(rig.seconds() * 0.02, &mut b);
-        let (_, r0, t0) = a[root].to_scale_rotation_translation();
-        let t1 = b[root].w_axis.truncate();
-        let walk = Vec3::new(t1.x - t0.x, 0.0, t1.z - t0.z);
-        let facing = if walk.length() > 1e-5 {
-            r0.inverse() * walk.normalize()
-        } else {
-            Vec3::Z
-        };
+        // Which way the model faces, in its own terms, and how fast its legs go: from its feet
+        // (see `stride`); without feet on the ground, the way its root walks at the start.
+        let (facing, legs) = stride(model).unwrap_or_else(|| {
+            let (mut a, mut b) = (Vec::new(), Vec::new());
+            rig.pose(0.0, &mut a);
+            rig.pose(rig.seconds() * 0.02, &mut b);
+            let (_, r0, t0) = a[root].to_scale_rotation_translation();
+            let t1 = b[root].w_axis.truncate();
+            let walk = Vec3::new(t1.x - t0.x, 0.0, t1.z - t0.z);
+            let facing = if walk.length() > 1e-5 {
+                r0.inverse() * walk.normalize()
+            } else {
+                Vec3::Z
+            };
+            (facing, speed)
+        });
         let crowd = rr_nav::Crowd::new(&ground, starts, speed, 0x51de);
+        let dur = rig.seconds();
+        let clocks = crowd.walkers.iter().map(|w| w.phase * dur).collect();
         Walkers {
             rig,
             mode: Mode::OwnWay(Box::new(OwnWay {
@@ -174,6 +242,8 @@ impl Walkers {
             drawn: Vec::new(),
             shaded: 0,
             live: Vec::new(),
+            clocks,
+            legs: legs.max(0.1),
         }
     }
 
@@ -181,6 +251,15 @@ impl Walkers {
         match &self.mode {
             Mode::Fixed(p) => p.len(),
             Mode::OwnWay(o) => o.crowd.walkers.len(),
+        }
+    }
+
+    /// Someone walkers make way for (the player's character): where it stands (x, z) and how it
+    /// moves (x, z, metres per second). `None`: nobody.
+    pub fn guest(&mut self, guest: Option<([f32; 2], [f32; 2])>) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            o.crowd.guests.clear();
+            o.crowd.guests.extend(guest);
         }
     }
 
@@ -231,9 +310,17 @@ impl Walkers {
                 }
             }
             Mode::OwnWay(o) => {
+                let before: Vec<[f32; 2]> = o.crowd.walkers.iter().map(|w| w.pos).collect();
                 o.crowd.step(&o.ground, dt);
                 self.mats
                     .resize(o.crowd.walkers.len() * nodes, Mat4::IDENTITY);
+                // Legs go on as far as each walker went (at most as far as walking takes it in
+                // that time, so a push from a neighbour does not whirl them).
+                let most = o.crowd.speed * dt.min(0.1) * 1.2;
+                for ((c, w), b) in self.clocks.iter_mut().zip(&o.crowd.walkers).zip(&before) {
+                    let went = (w.pos[0] - b[0]).hypot(w.pos[1] - b[1]).min(most);
+                    *c = (*c + went / self.legs) % dur.max(1e-3);
+                }
                 for (i, w) in o.crowd.walkers.iter().enumerate() {
                     let at = Vec3::new(w.pos[0], w.y, w.pos[1]);
                     let shown = self.view.is_none_or(|(v, _)| v.sees(at + Vec3::Y, REACH));
@@ -245,7 +332,7 @@ impl Walkers {
                         self.drawn.push(i as u32);
                     }
                     self.live.push(i as u32);
-                    self.rig.pose(time + w.phase * dur, &mut self.scratch);
+                    self.rig.pose(self.clocks[i], &mut self.scratch);
                     let anim = self.scratch[o.root];
                     let (s, r, t) = anim.to_scale_rotation_translation();
                     // Keep the animation's lean and bob, swap its heading and place for the walk's.

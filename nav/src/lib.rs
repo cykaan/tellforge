@@ -528,10 +528,19 @@ pub struct Crowd {
     /// Look ahead and steer round each other (on by default); off, walkers only step aside once
     /// they touch.
     pub avoid: bool,
+    /// Others the walkers make way for, though they are not walkers themselves (the player's
+    /// character): where each is and how it moves (x, z each). Set before each step.
+    pub guests: Vec<([f32; 2], [f32; 2])>,
     finder: Finder,
     seed: u64,
     turn: usize,
 }
+
+/// Walkers keep this far (metres, centre to centre) from a guest when they can see it coming...
+const GUEST_BERTH: f32 = 1.2;
+/// ... and are pushed apart from it only when nearer than this (less than a body: someone who runs
+/// into a walker still touches it).
+const GUEST_GAP: f32 = 0.6;
 
 impl Crowd {
     /// Walkers at the given places (each moved to the nearest cell it can stand on).
@@ -541,6 +550,7 @@ impl Crowd {
             speed,
             range: 50.0,
             avoid: true,
+            guests: Vec::new(),
             finder: Finder::default(),
             seed: seed | 1,
             turn: 0,
@@ -595,7 +605,8 @@ impl Crowd {
     /// Moves every walker `dt` seconds on. Walkers with nowhere to go pick a new place (a few
     /// searches per call, so a big crowd does not stall a frame).
     pub fn step(&mut self, g: &NavGrid, dt: f32) {
-        let dt = dt.clamp(0.0, 0.25);
+        // A slow frame (a hitch on a phone) makes the walkers slower for a moment, not jump ahead.
+        let dt = dt.clamp(0.0, 0.1);
         let n = self.walkers.len();
         let mut budget = 24;
         for k in 0..n {
@@ -683,9 +694,25 @@ impl Crowd {
             .around(w.pos)
             .filter(|&j| j != i && dist(self.walkers[j].pos, w.pos) < 8.0)
             .collect();
-        if others.is_empty() {
+        let guests: Vec<&([f32; 2], [f32; 2])> = self
+            .guests
+            .iter()
+            .filter(|g| dist(g.0, w.pos) < 10.0)
+            .collect();
+        if others.is_empty() && guests.is_empty() {
             return wish;
         }
+        let touch = |v: [f32; 2]| {
+            let mut soonest = f32::MAX;
+            for &j in &others {
+                let o = &self.walkers[j];
+                soonest = soonest.min(time_to_touch(w.pos, v, o.pos, o.vel, BODY));
+            }
+            for g in &guests {
+                soonest = soonest.min(time_to_touch(w.pos, v, g.0, g.1, GUEST_BERTH));
+            }
+            soonest
+        };
         let base = wish[0].atan2(wish[1]);
         let mut best = ([0.0f32; 2], f32::MAX);
         for turn in [0.0f32, 0.35, -0.35, 0.7, -0.7, 1.05, -1.05, 1.57, -1.57] {
@@ -695,11 +722,7 @@ impl Crowd {
                 if !g.can_step(w.pos, [w.pos[0] + v[0] * 0.5, w.pos[1] + v[1] * 0.5]) {
                     continue;
                 }
-                let mut soonest = f32::MAX;
-                for &j in &others {
-                    let o = &self.walkers[j];
-                    soonest = soonest.min(time_to_touch(w.pos, v, o.pos, o.vel, BODY));
-                }
+                let soonest = touch(v);
                 let off = ((v[0] - wish[0]).powi(2) + (v[1] - wish[1]).powi(2)).sqrt() / wish_speed;
                 // Passing on the right is a little cheaper, so two walkers face to face agree.
                 let side = if turn > 0.0 { 0.05 } else { 0.0 };
@@ -715,11 +738,7 @@ impl Crowd {
             }
         }
         // Standing still is the last resort.
-        let mut still = f32::MAX;
-        for &j in &others {
-            let o = &self.walkers[j];
-            still = still.min(time_to_touch(w.pos, [0.0; 2], o.pos, o.vel, BODY));
-        }
+        let still = touch([0.0; 2]);
         let still_cost = 1.0
             + if still < AHEAD {
                 1.5 / still.max(0.05) - 1.5 / AHEAD
@@ -777,6 +796,17 @@ impl Crowd {
                 .push(i);
         }
         let mut push = vec![[0.0f32; 2]; self.walkers.len()];
+        // Out of a guest's way (only the walker moves).
+        for (w, p) in self.walkers.iter().zip(push.iter_mut()) {
+            for g in &self.guests {
+                let (dx, dz) = (w.pos[0] - g.0[0], w.pos[1] - g.0[1]);
+                let d = dx.hypot(dz);
+                if d < GUEST_GAP && d > 1e-4 {
+                    let s = GUEST_GAP - d;
+                    *p = [p[0] + dx / d * s, p[1] + dz / d * s];
+                }
+            }
+        }
         for (&(bx, bz), list) in &buckets {
             for dz in -1..=1 {
                 for dx in -1..=1 {
@@ -822,6 +852,46 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walkers_make_way_for_a_guest() {
+        // Open flat ground; walkers head along a line through someone standing in the way.
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 60,
+            h: 60,
+            max_step: 0.4,
+            heights: vec![0.0; 3600],
+        };
+        for avoid in [true, false] {
+            let mut c = Crowd::new(&g, &[[10.0, 30.0], [10.0, 31.0], [10.0, 29.0]], 1.4, 3);
+            c.avoid = avoid;
+            c.guests = vec![([30.0, 30.0], [0.0, 0.0])];
+            for w in &mut c.walkers {
+                w.way = vec![[50.0, w.pos[1]]];
+                w.next = 0;
+            }
+            let mut nearest = f32::MAX;
+            for _ in 0..60 * 40 {
+                c.step(&g, 1.0 / 60.0);
+                for w in &c.walkers {
+                    nearest = nearest.min(dist(w.pos, [30.0, 30.0]));
+                }
+                if c.walkers.iter().all(|w| w.pos[0] > 40.0) {
+                    break;
+                }
+            }
+            let past = c.walkers.iter().filter(|w| w.pos[0] > 40.0).count();
+            if avoid {
+                assert_eq!(past, 3, "all got by");
+                assert!(nearest > 0.8, "came within {nearest} m");
+            } else {
+                // Without looking ahead they are only pushed out of the guest's way at the last moment.
+                assert!(nearest < 0.8);
+            }
+        }
+    }
 
     /// 40 x 40 cells: a slope rising 0.1 m per cell to the east, a wall across the middle with a
     /// gap at the north end, and a raised block (a roof) no one can reach.
