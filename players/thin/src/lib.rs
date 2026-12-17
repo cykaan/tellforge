@@ -87,6 +87,8 @@ struct Config {
     script: Option<String>,
     /// Names of things drawn as models of their own (`look-N.bin`, by number).
     looks: Vec<String>,
+    /// Walking models for chasers by what they are (`body-N.rra`, N its place here).
+    bodies: Vec<String>,
     /// Walking speed when the game has a ground file: walkers then find their own way.
     speed: Option<f32>,
     /// Rain or snow and how much of it (0 to 1); `None`: a clear sky.
@@ -246,6 +248,12 @@ fn game_config() -> Config {
                     .collect()
             }),
             script: get(&c, "script").and_then(|v| v.as_string()),
+            bodies: get(&c, "bodies").map_or(Vec::new(), |v| {
+                js_sys::Array::from(&v)
+                    .iter()
+                    .filter_map(|v| v.as_string())
+                    .collect()
+            }),
             looks: get(&c, "looks").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -297,6 +305,7 @@ fn game_config() -> Config {
         spots: Vec::new(),
         script: None,
         looks: Vec::new(),
+        bodies: Vec::new(),
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
@@ -722,6 +731,20 @@ impl App {
         } else {
             rr_format::Model::default()
         };
+        // Chasers with a body of their own, when the game has one for what they are.
+        let chaser_body = match cfg
+            .chaser_look
+            .as_ref()
+            .and_then(|l| cfg.bodies.iter().position(|b| b == l))
+        {
+            Some(k) if cfg.chasers > 0 || !cfg.chasers_at.is_empty() => {
+                match fetch(&format!("body-{k}.rra")).await {
+                    Ok(f) => rr_format::decode_model(&f).ok(),
+                    Err(_) => None,
+                }
+            }
+            _ => None,
+        };
         let n = cfg.walkers;
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
@@ -739,6 +762,9 @@ impl App {
                 w.chasers_at(&cfg.chasers_at);
                 if let Some(what) = &cfg.chaser_look {
                     w.dress_chasers(what);
+                }
+                if let Some(b) = &chaser_body {
+                    w.chaser_body(b);
                 }
                 w
             }
@@ -828,6 +854,11 @@ impl App {
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             })
+        };
+        // The chasers' own body is drawn after the walkers' parts.
+        let walker = match &chaser_body {
+            Some(b) => rr_play::join_parts(walker, b),
+            None => walker,
         };
         let parts = walker.parts.iter().map(part).collect::<Vec<_>>();
         // The same parts drawn plainly, for walkers far from the camera.

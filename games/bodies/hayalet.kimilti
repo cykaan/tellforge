@@ -1,0 +1,25 @@
+# Hayalet: beyaz çarşaf, kara gözler, kollar önde
+govde = box(0.46, 0.58, 1.05) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, 0, 1.12)
+kafa = sphere(0.26) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, 0, 1.8)
+sol_goz = box(0.03, 0.08, 0.11) | mat("goz", color=(0.02, 0.02, 0.03)) | move(-2.75, 0.09, 1.84)
+sag_goz = box(0.03, 0.08, 0.11) | mat("goz", color=(0.02, 0.02, 0.03)) | move(-2.75, -0.09, 1.84)
+agiz = box(0.03, 0.12, 0.07) | mat("goz", color=(0.02, 0.02, 0.03)) | move(-2.75, 0, 1.68)
+etek = box(0.5, 0.62, 0.22) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, 0, 0.62)
+sol_uyluk = box(0.18, 0.18, 0.45) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, 0.14, 0.625)
+sag_uyluk = box(0.18, 0.18, 0.45) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, -0.14, 0.625)
+sol_baldir = box(0.16, 0.16, 0.4) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, 0.14, 0.2)
+sag_baldir = box(0.16, 0.16, 0.4) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-3, -0.14, 0.2)
+sol_kol = box(0.44, 0.14, 0.14) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-2.76, 0.36, 1.42)
+sag_kol = box(0.44, 0.14, 0.14) | mat("carsaf", color=(1.2, 1.22, 1.3)) | move(-2.76, -0.36, 1.42)
+
+--- hareket ---
+
+bağla kafa -> govde
+bağla sol_goz -> govde
+bağla sag_goz -> govde
+bağla agiz -> govde
+bağla etek -> govde
+bağla sol_kol -> govde
+bağla sag_kol -> govde
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, adım=0.5, açı=10

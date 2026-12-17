@@ -1242,11 +1242,11 @@ impl Plan {
                 "{} tanesi{} yakına gelince seni kovalıyor (koşarak kaçabilirsin)",
                 self.chasers,
                 match self.chaser_look {
-                    Some("zombi") => " (yeşil giyimli zombiler)",
-                    Some("polis") => " (mavi giyimli polisler)",
-                    Some("asker") => " (haki giyimli askerler)",
-                    Some("hayalet") => " (soluk hayaletler)",
-                    Some("haydut") => " (kırmızı giyimli haydutlar)",
+                    Some("zombi") => " (kolları önde, yeşil tenli zombiler)",
+                    Some("polis") => " (şapkalı, rozetli polisler)",
+                    Some("asker") => " (miğferli, çantalı askerler)",
+                    Some("hayalet") => " (beyaz çarşaflı hayaletler)",
+                    Some("haydut") => " (yüzü bandanalı haydutlar)",
                     _ => "",
                 }
             ));

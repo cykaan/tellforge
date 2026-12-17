@@ -1,0 +1,21 @@
+# Asker: haki giysi, miğfer, sırt çantası, postal
+govde = box(0.32, 0.5, 0.7) | mat("haki", color=(0.33, 0.38, 0.2)) | move(-3, 0, 1.2)
+canta = box(0.18, 0.4, 0.45) | mat("canta", color=(0.25, 0.28, 0.15)) | move(-3.24, 0, 1.25)
+kafa = sphere(0.2) | mat("ten", color=(0.85, 0.68, 0.55)) | move(-3, 0, 1.78)
+migfer = box(0.44, 0.44, 0.16) | mat("canta", color=(0.25, 0.28, 0.15)) | move(-3, 0, 1.94)
+sol_uyluk = box(0.18, 0.18, 0.45) | mat("haki", color=(0.33, 0.38, 0.2)) | move(-3, 0.14, 0.625)
+sag_uyluk = box(0.18, 0.18, 0.45) | mat("haki", color=(0.33, 0.38, 0.2)) | move(-3, -0.14, 0.625)
+sol_baldir = box(0.16, 0.16, 0.4) | mat("postal", color=(0.08, 0.07, 0.06)) | move(-3, 0.14, 0.2)
+sag_baldir = box(0.16, 0.16, 0.4) | mat("postal", color=(0.08, 0.07, 0.06)) | move(-3, -0.14, 0.2)
+sol_kol = box(0.13, 0.13, 0.35) | mat("haki", color=(0.33, 0.38, 0.2)) | move(-3, 0.33, 1.375)
+sag_kol = box(0.13, 0.13, 0.35) | mat("haki", color=(0.33, 0.38, 0.2)) | move(-3, -0.33, 1.375)
+sol_on_kol = box(0.11, 0.11, 0.32) | mat("ten", color=(0.85, 0.68, 0.55)) | move(-3, 0.33, 1.04)
+sag_on_kol = box(0.11, 0.11, 0.32) | mat("ten", color=(0.85, 0.68, 0.55)) | move(-3, -0.33, 1.04)
+
+--- hareket ---
+
+bağla kafa -> govde
+bağla canta -> govde
+bağla migfer -> kafa
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, kollar=sol_kol sag_kol, dirsekler=sol_on_kol sag_on_kol, adım=0.9

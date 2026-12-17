@@ -325,6 +325,23 @@ pub struct Walkers {
     /// How chasers look, if not like the others: a turn of their clothes' colour and how light
     /// their dark clothes are (see `look`).
     chaser_look: Option<[f32; 2]>,
+    /// A body of their own for the chasers (a zombie, a police officer), drawn in place of the
+    /// others' model.
+    body: Option<Box<Body>>,
+}
+
+/// A second model the chasers are drawn with. The players draw its parts after the walker's,
+/// numbering its nodes from `first`.
+struct Body {
+    rig: Rig,
+    nodes: usize,
+    first: usize,
+    root: usize,
+    facing: Vec3,
+    centre: Vec3,
+    /// `nodes` matrices per walker (only chasers' are kept up to date).
+    mats: Vec<Mat4>,
+    scratch: Vec<Mat4>,
 }
 
 /// A camera's view space as six planes, to tell what it can see.
@@ -398,6 +415,40 @@ pub fn look(i: usize) -> [f32; 3] {
     [hue, dark, size]
 }
 
+/// Which way a walking model faces in its root's own terms and how fast its legs go: from its
+/// feet (see `stride`); without feet on the ground, the way its root walks at the start (and
+/// `speed`).
+fn facing(model: &rr_format::Model, rig: &mut Rig, speed: f32) -> (Vec3, f32) {
+    let root = rig.root();
+    stride(model).unwrap_or_else(|| {
+        let (mut a, mut b) = (Vec::new(), Vec::new());
+        rig.pose(0.0, &mut a);
+        rig.pose(rig.seconds() * 0.02, &mut b);
+        let (_, r0, t0) = a[root].to_scale_rotation_translation();
+        let t1 = b[root].w_axis.truncate();
+        let walk = Vec3::new(t1.x - t0.x, 0.0, t1.z - t0.z);
+        let facing = if walk.length() > 1e-5 {
+            r0.inverse() * walk.normalize()
+        } else {
+            Vec3::Z
+        };
+        (facing, speed)
+    })
+}
+
+/// The walkers' model with the parts of `second` after its own, their nodes numbered after the
+/// walkers' (as `Walkers::chaser_body` has them): what the players draw.
+pub fn join_parts(mut walker: rr_format::Model, second: &rr_format::Model) -> rr_format::Model {
+    let first = walker.nodes.len() as u32;
+    walker
+        .parts
+        .extend(second.parts.iter().map(|p| rr_format::Part {
+            node: p.node + first,
+            vertices: p.vertices.clone(),
+        }));
+    walker
+}
+
 /// How chasers of a kind look (see `Walkers::dress_chasers`).
 pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
     Some(match what {
@@ -436,6 +487,7 @@ impl Walkers {
             legs: 0.0,
             falls: Vec::new(),
             chaser_look: None,
+            body: None,
         }
     }
 
@@ -452,20 +504,7 @@ impl Walkers {
         let root = rig.root();
         // Which way the model faces, in its own terms, and how fast its legs go: from its feet
         // (see `stride`); without feet on the ground, the way its root walks at the start.
-        let (facing, legs) = stride(model).unwrap_or_else(|| {
-            let (mut a, mut b) = (Vec::new(), Vec::new());
-            rig.pose(0.0, &mut a);
-            rig.pose(rig.seconds() * 0.02, &mut b);
-            let (_, r0, t0) = a[root].to_scale_rotation_translation();
-            let t1 = b[root].w_axis.truncate();
-            let walk = Vec3::new(t1.x - t0.x, 0.0, t1.z - t0.z);
-            let facing = if walk.length() > 1e-5 {
-                r0.inverse() * walk.normalize()
-            } else {
-                Vec3::Z
-            };
-            (facing, speed)
-        });
+        let (facing, legs) = facing(model, &mut rig, speed);
         let centre = body_centre(model, &mut rig);
         let crowd = rr_nav::Crowd::new(&ground, starts, speed, 0x51de);
         let dur = rig.seconds();
@@ -492,6 +531,7 @@ impl Walkers {
             legs: legs.max(0.1),
             falls: Vec::new(),
             chaser_look: None,
+            body: None,
         }
     }
 
@@ -557,6 +597,28 @@ impl Walkers {
     /// "asker" (olive), "hayalet" (pale), "haydut" (red); anything else, like the others.
     pub fn dress_chasers(&mut self, what: &str) {
         self.chaser_look = chaser_look(what);
+    }
+
+    /// Draws the chasers with `model` (which walks like the walkers' model) instead of the
+    /// walkers' own; its nodes are numbered after the walkers' (see `join_parts`).
+    pub fn chaser_body(&mut self, model: &rr_format::Model) {
+        if model.nodes.is_empty() {
+            return;
+        }
+        let mut rig = Rig::new(model);
+        let root = rig.root();
+        let (facing, _) = facing(model, &mut rig, 1.0);
+        let centre = body_centre(model, &mut rig);
+        self.body = Some(Box::new(Body {
+            rig,
+            nodes: model.nodes.len(),
+            first: self.nodes,
+            root,
+            facing,
+            centre,
+            mats: Vec::new(),
+            scratch: Vec::new(),
+        }));
     }
 
     /// Where the one the chasers come after is (x, z), or none. Set before each step.
@@ -751,6 +813,33 @@ impl Walkers {
                     {
                         *m = to_place * *a;
                     }
+                    // A chaser with a body of its own: that body, as far into its walk.
+                    if let Some(b) = self.body.as_deref_mut()
+                        && i < o.crowd.chasers
+                    {
+                        let bn = b.nodes;
+                        if b.mats.len() < o.crowd.chasers * bn {
+                            b.mats.resize(o.crowd.chasers * bn, Mat4::IDENTITY);
+                        }
+                        let at = self.clocks[i] / dur.max(1e-3) * b.rig.seconds();
+                        b.rig.pose(at, &mut b.scratch);
+                        let anim = b.scratch[b.root];
+                        let (s, r, t) = anim.to_scale_rotation_translation();
+                        let turn = Quat::from_rotation_y(w.yaw - yaw_of(r * b.facing));
+                        let place = Mat4::from_scale_rotation_translation(
+                            s * look(i)[2],
+                            turn * r,
+                            Vec3::new(w.pos[0], w.y + t.y * look(i)[2], w.pos[1]),
+                        );
+                        let mut to_place =
+                            place * Mat4::from_translation(-b.centre) * anim.inverse();
+                        if let Some(f) = self.falls.get(i).filter(|f| f.down()) {
+                            to_place = f.tilt(Vec3::new(w.pos[0], w.y, w.pos[1])) * to_place;
+                        }
+                        for (m, a) in b.mats[i * bn..(i + 1) * bn].iter_mut().zip(&b.scratch) {
+                            *m = to_place * *a;
+                        }
+                    }
                 }
             }
         }
@@ -847,7 +936,36 @@ impl Walkers {
                 }
             }
             Mode::OwnWay(o) => {
+                // Nothing to see: every point at one place.
+                const NONE: [f32; 16] = {
+                    let mut z = [0.0; 16];
+                    z[15] = 1.0;
+                    z
+                };
+                let chasers = o.crowd.chasers;
+                if let Some(b) = self.body.as_deref()
+                    && node >= b.first
+                {
+                    // The chasers' own body: drawn as made, for chasers only.
+                    let k = node - b.first;
+                    for &i in &self.drawn {
+                        let i = i as usize;
+                        match b.mats.get(i * b.nodes + k) {
+                            Some(m) if i < chasers => {
+                                let mut m = m.to_cols_array();
+                                (m[3], m[7]) = (0.0, 0.0);
+                                out.extend(m);
+                            }
+                            _ => out.extend(NONE),
+                        }
+                    }
+                    return;
+                }
                 for &i in &self.drawn {
+                    if self.body.is_some() && (i as usize) < chasers {
+                        out.extend(NONE);
+                        continue;
+                    }
                     let mut m = self.mats[i as usize * n + node].to_cols_array();
                     // Each walker's own colours ride in the matrix's bottom row (always 0 0 0 1
                     // otherwise); the players' shaders take them out. Chasers may all look alike.
@@ -1092,6 +1210,35 @@ mod tests {
             [inst[3], inst[7], inst[11], inst[15]],
             [look(0)[0], look(0)[1], 0.0, 1.0]
         );
+    }
+
+    #[test]
+    fn chasers_with_a_body_of_their_own_are_drawn_with_it() {
+        let w = walker();
+        let mut ws = Walkers::own_way(&w, ground(0.0), &[[30.0, 30.0], [20.0, 20.0]], 1.5);
+        ws.chasers(1, 2.8, None);
+        ws.chaser_body(&w);
+        let first = w.nodes.len();
+        assert_eq!(join_parts(w.clone(), &w).parts.len(), 2 * w.parts.len());
+        ws.update(0.0, 1.0 / 30.0);
+        let (mut own, mut body) = (Vec::new(), Vec::new());
+        ws.instances(0, &mut own);
+        ws.instances(first, &mut body);
+        assert_eq!(own.len(), 32);
+        assert_eq!(body.len(), 32);
+        // Walker 0 is the chaser: hidden in the walkers' model, there in its own (as made).
+        let gone = |m: &[f32]| m[..15].iter().all(|v| *v == 0.0);
+        assert!(gone(&own[..16]) && !gone(&own[16..]));
+        assert!(!gone(&body[..16]) && gone(&body[16..]));
+        assert_eq!([body[3], body[7]], [0.0, 0.0]);
+        // Both bodies stand at the same place.
+        let at = |m: &[f32]| Vec3::new(m[12], m[13], m[14]);
+        let mut plain = Walkers::own_way(&w, ground(0.0), &[[30.0, 30.0], [20.0, 20.0]], 1.5);
+        plain.chasers(1, 2.8, None);
+        plain.update(0.0, 1.0 / 30.0);
+        let mut was = Vec::new();
+        plain.instances(0, &mut was);
+        assert!(at(&body[..16]).distance(at(&was[..16])) < 1e-3);
     }
 
     #[test]
