@@ -50,3 +50,13 @@ and is gone. Footsteps: 2.05 a second per walker, all on the ground.
 Tests: `the_walker_faces_where_its_legs_carry_it`, `walkers_move_the_way_they_face`,
 `walkers_make_way_for_a_guest` (three walkers pass someone standing in their way, never nearer
 than 0.8 m; without looking ahead they would brush past).
+
+## The camera that follows a walker (same day)
+
+The near camera followed the first walker from 9 m behind and 5 m up, whatever was there, and so
+now and then from inside a tree. Now (`rr_play::Follow`) it looks along the ground behind the
+walker and stays in front of the first cell with leaves or a roof overhead (or no ground: a wall),
+low and close when it has to (at most 1.5 m behind, 2.1 m up), and eases back out when there is
+room again. It uses the factory's open-sky map, which every game with walkers now carries (before,
+only games with a player's character). Test: `the_follow_camera_comes_in_under_trees_and_out_again`;
+in a 15 s recording of the street-level view it did not go into a tree.

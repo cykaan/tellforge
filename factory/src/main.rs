@@ -1210,10 +1210,8 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             t.elapsed().as_secs_f32()
         );
         files.push(("ground.rrn.gz", gzip(&rr_nav::encode(&ground))));
-        if r.player.is_some() {
-            // Where its camera can be.
-            files.push(("sky.bits.gz", gzip(&sky)));
-        }
+        // Where a camera can be: the player's, and one following a walker.
+        files.push(("sky.bits.gz", gzip(&sky)));
         Some(ground)
     };
     let model = |who: &str, file: &Path| -> Result<rr_format::Model, String> {
