@@ -40,6 +40,27 @@ Konuşulacak biri: `tur = "kişi"`, `der = ["Selam yolcu.", "Anahtar doğuda."]`
 söyler; `ulaştı bekçi` kuralı da onunla konuşunca olur). Kilitli kapı: `gerekli = "anahtar"`
 (anahtar çantada değilse kapıya varmak sayılmaz, oyuncuya ne eksik olduğu söylenir).
 
+### Kendi kuralların (sınırsız)
+
+- **Sayılar:** kuralların kendi sayıları olur; ekranda ⭐ ile görünür, hepsi 0'dan başlar.
+  `puan +1`, `puan -2`, `puan = 0` değiştirir; `puan >= 10` (ya da `>`, `<`, `<=`, `=`) bekler.
+  Ekrana yazmak için: `söyle Puan: {puan}`.
+- **Birlikte:** `aldı anahtar ve puan >= 3` — ikisi de olunca.
+- **Tekrar eden:** `her 30` her 30 saniyede bir; `her devirdi` her robot devrildiğinde.
+
+```toml
+[[kural]]
+ne_zaman = "her devirdi"
+yap = ["puan +1", "söyle Puan: {puan}"]
+
+[[kural]]
+ne_zaman = "puan >= 10"
+yap = ["kazan"]
+```
+
+Editörde "Kurallar" içindeki **Kod** kutusuna da aynı şekilde yazılır (`ne zaman => ne olsun`,
+her satıra bir kural); "Kodu uygula" yanlışı hemen söyler.
+
 ## Modeller
 
 Sculta-TR (`.sculta`), kımıltı (`.kimilti`, biçim ve hareket birlikte) ya da başka bir

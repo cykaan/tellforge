@@ -2478,3 +2478,12 @@ fn request_frame(f: &Closure<dyn FnMut()>) {
         .request_animation_frame(f.as_ref().unchecked_ref())
         .unwrap();
 }
+
+/// Rules written by hand in the editor, checked as the game will read them: nothing when they
+/// read, else what is wrong (the page shows it).
+#[wasm_bindgen]
+pub fn check_rules(text: &str) -> String {
+    rr_play::script::Script::parse(text)
+        .err()
+        .unwrap_or_default()
+}

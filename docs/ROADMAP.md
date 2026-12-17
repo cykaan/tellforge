@@ -66,10 +66,14 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      in the game
    - step 7 (done 2026-12-17): ponds and rivers, no one walks into them, a road across a river
      is a bridge
-   - next: pits (lowering the ground: the ground's mesh has to be cut); water that moves and
-     shines; swimming
+   - next (right after step 1 of B): pits (lowering the ground: the ground's mesh has to be
+     cut); later water that moves and shines, swimming
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
+   - step 1 (done 2026-12-17): numbers (`puan +1`, `puan >= 10`, `{puan}` on screen), joined
+     conditions (`ve`), repeating rules (`her 30`, `her devirdi`), a Kod box in the editor
+     checked as the game reads it
+   - next: numbers told in plain words on the "anlat" page; rules that wait; choices in a talk
 C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
