@@ -21,7 +21,16 @@
 //! `time +N` / `-N`, `say TEXT`, `show X`, `hide X`, `chasers +N`. In Turkish: `kazan`,
 //! `kaybet`, `can`, `süre`, `söyle`, `göster`, `gizle`, `kovalayan`.
 //!
-//! Each rule happens once.
+//! Rules of your own, without limits:
+//!
+//! - **Numbers** kept by name: an action `puan +1`, `puan -2` or `puan = 0` (any word that is not
+//!   an action) changes one; a "when" `puan >= 10` (also `>`, `<`, `<=`, `=`) waits for it. Every
+//!   number starts at 0 and shows on the screen. `say` writes a number in with `{puan}`.
+//! - **Joined conditions:** `took anahtar and puan >= 3` (`ve`, `і`, `та`): everything at once.
+//! - **Repeating rules:** `every 30` (`her 30`, `кожні 30`) happens every 30 seconds; `every
+//!   knocked` (`her devirdi`, `кожен збито`) each time a walker is knocked down.
+//!
+//! Every other rule happens once.
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -73,6 +82,56 @@ pub enum When {
     Caught,
     After(f32),
     Knocked(u32),
+    /// Every so many seconds, again and again.
+    Every(f32),
+    /// Each time a walker is knocked down.
+    EachKnock,
+    /// A number of the game's own compared with another: name, how, the other.
+    Count(String, Cmp, f32),
+    /// Everything in the list at once.
+    Both(Vec<When>),
+}
+
+/// How a number is compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cmp {
+    Less,
+    AtMost,
+    Is,
+    AtLeast,
+    More,
+}
+
+impl Cmp {
+    fn holds(self, a: f32, b: f32) -> bool {
+        match self {
+            Cmp::Less => a < b,
+            Cmp::AtMost => a <= b,
+            Cmp::Is => (a - b).abs() < 1e-4,
+            Cmp::AtLeast => a >= b,
+            Cmp::More => a > b,
+        }
+    }
+}
+
+impl When {
+    /// Whether it happens again and again (and so the rule does).
+    fn repeats(&self) -> bool {
+        match self {
+            When::Every(_) | When::EachKnock => true,
+            When::Both(w) => w.iter().any(When::repeats),
+            _ => false,
+        }
+    }
+
+    /// The numbers it reads.
+    fn names<'a>(&'a self, out: &mut Vec<&'a str>) {
+        match self {
+            When::Count(n, ..) => out.push(n),
+            When::Both(w) => w.iter().for_each(|w| w.names(out)),
+            _ => {}
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -88,6 +147,8 @@ pub enum Do {
     /// The character came to a thing that needs another not in its bag: the thing, and what it
     /// needs. Said on the screen in the page's language.
     Locked(String, String),
+    /// A number of the game's own: add to it (`true`) or set it (`false`).
+    Number(String, bool, f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +156,8 @@ pub struct Rule {
     pub when: When,
     pub then: Vec<Do>,
     fired: bool,
+    /// For `every N`: when it happens next (seconds into the game).
+    next: f32,
 }
 
 /// What happened in the game this step, for the script to react to.
@@ -116,6 +179,8 @@ pub struct Script {
     pub rules: Vec<Rule>,
     clock: f32,
     knocked: u32,
+    /// The game's own numbers, in the order the rules name them (all start at 0).
+    pub numbers: Vec<(String, f32)>,
     /// The things taken, in the order they were taken: the character's bag.
     pub bag: Vec<String>,
 }
@@ -159,7 +224,104 @@ fn signed(s: &str) -> Result<f32, String> {
         .map_err(|_| format!("not a number: {s:?}"))
 }
 
+/// Words for "and" between conditions.
+const AND: &[&str] = &["and", "ve", "і", "та"];
+/// Words that are not names of numbers (they are actions or "when"s).
+const TAKEN: &[&str] = &[
+    "win",
+    "kazan",
+    "перемога",
+    "lose",
+    "kaybet",
+    "поразка",
+    "lives",
+    "can",
+    "життя",
+    "time",
+    "süre",
+    "час",
+    "say",
+    "söyle",
+    "yaz",
+    "сказати",
+    "напис",
+    "show",
+    "göster",
+    "aç",
+    "показати",
+    "відкрити",
+    "hide",
+    "gizle",
+    "kapat",
+    "сховати",
+    "закрити",
+    "chasers",
+    "kovalayan",
+    "переслідувачі",
+    "took",
+    "aldı",
+    "reached",
+    "ulaştı",
+    "all",
+    "hepsi",
+    "caught",
+    "yakalandı",
+    "after",
+    "sonra",
+    "knocked",
+    "devirdi",
+    "every",
+    "her",
+    "кожні",
+    "кожен",
+    "через",
+    "збито",
+];
+
+/// A name a number can have: one word of letters, digits or `_`, not a word the rules use.
+fn number_name(w: &str) -> Option<String> {
+    let w = w.to_lowercase();
+    (!w.is_empty()
+        && w.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && !w.chars().next().is_some_and(|c| c.is_ascii_digit())
+        && !TAKEN.contains(&w.as_str()))
+    .then_some(w)
+}
+
 fn when(s: &str) -> Result<When, String> {
+    // Joined: "took anahtar and puan >= 3".
+    let words: Vec<&str> = s.split_whitespace().collect();
+    if words
+        .iter()
+        .any(|w| AND.contains(&w.to_lowercase().as_str()))
+    {
+        let parts: Vec<String> = words
+            .split(|w| AND.contains(&w.to_lowercase().as_str()))
+            .map(|p| p.join(" "))
+            .collect();
+        if parts.iter().any(|p| p.trim().is_empty()) {
+            return Err(format!("\"and\" needs something on both sides: {s:?}"));
+        }
+        return Ok(When::Both(
+            parts.iter().map(|p| when(p)).collect::<Result<_, _>>()?,
+        ));
+    }
+    // A number compared: "puan >= 10".
+    if let [name, op, n] = words[..] {
+        let cmp = match op {
+            "<" => Some(Cmp::Less),
+            "<=" => Some(Cmp::AtMost),
+            "=" | "==" => Some(Cmp::Is),
+            ">=" => Some(Cmp::AtLeast),
+            ">" => Some(Cmp::More),
+            _ => None,
+        };
+        if let Some(cmp) = cmp {
+            let name = number_name(name)
+                .ok_or_else(|| format!("{name:?} cannot be the name of a number"))?;
+            return Ok(When::Count(name, cmp, signed(n)?));
+        }
+    }
     let (w, rest) = split(s);
     let name = || {
         if rest.is_empty() {
@@ -181,6 +343,18 @@ fn when(s: &str) -> Result<When, String> {
         }
         "after" | "süre" | "sonra" | "через" => When::After(signed(rest)?),
         "knocked" | "devirdi" | "devirince" | "збито" => When::Knocked(signed(rest)? as u32),
+        "every" | "her" | "кожні" | "кожен" | "щоразу" => {
+            match rest.to_lowercase().as_str() {
+                "knocked" | "devirdi" | "devirişte" | "збито" | "збив" => When::EachKnock,
+                r => {
+                    let n = signed(r)?;
+                    if n < 0.5 {
+                        return Err(format!("every: at least half a second, not {r}"));
+                    }
+                    When::Every(n)
+                }
+            }
+        }
         _ => return Err(format!("unknown \"when\": {s:?}")),
     })
 }
@@ -203,7 +377,12 @@ fn action(s: &str) -> Result<Do, String> {
         "show" | "göster" | "aç" | "показати" | "відкрити" => Do::Show(name()?),
         "hide" | "gizle" | "kapat" | "сховати" | "закрити" => Do::Hide(name()?),
         "chasers" | "kovalayan" | "переслідувачі" => Do::Chasers(signed(rest)? as i32),
-        _ => return Err(format!("unknown action: {s:?}")),
+        // A number of the game's own: "puan +1", "puan = 0".
+        _ => match (number_name(w), rest.strip_prefix('=')) {
+            (Some(n), Some(v)) => Do::Number(n, false, signed(v)?),
+            (Some(n), None) if rest.starts_with(['+', '-']) => Do::Number(n, true, signed(rest)?),
+            _ => return Err(format!("unknown action: {s:?}")),
+        },
     })
 }
 
@@ -283,12 +462,30 @@ impl Script {
                         when: when(w)?,
                         then,
                         fired: false,
+                        next: 0.0,
                     });
                 }
                 _ => return Err(format!("a line is a thing or a rule: {line:?}")),
             }
         }
         s.check()?;
+        // Every number the rules name, at 0, in their order.
+        let mut names: Vec<String> = Vec::new();
+        for r in &s.rules {
+            let mut w = Vec::new();
+            r.when.names(&mut w);
+            names.extend(w.into_iter().map(str::to_string));
+            for d in &r.then {
+                if let Do::Number(n, ..) = d {
+                    names.push(n.clone());
+                }
+            }
+        }
+        for n in names {
+            if !s.numbers.iter().any(|(k, _)| *k == n) {
+                s.numbers.push((n, 0.0));
+            }
+        }
         Ok(s)
     }
 
@@ -379,21 +576,41 @@ impl Script {
         let all = (items || seen.gems > 0)
             && self.things.iter().all(|t| t.kind != Kind::Item || t.taken)
             && (seen.gems == 0 || seen.gems_taken);
+        let ctx = Ctx {
+            took: &took,
+            reached: &reached,
+            all,
+            caught: seen.caught,
+            clock: self.clock,
+            knocked: self.knocked,
+            knocked_now: seen.knocked,
+        };
         for r in &mut self.rules {
             if r.fired {
                 continue;
             }
-            let now = match &r.when {
-                When::Took(n) => took.contains(n),
-                When::Reached(n) => reached.contains(n),
-                When::All => all,
-                When::Caught => seen.caught,
-                When::After(s) => self.clock >= *s,
-                When::Knocked(n) => self.knocked >= *n,
-            };
-            if now {
-                r.fired = true;
-                out.extend(r.then.iter().cloned());
+            // How many times it happens this step (a repeating rule may, more than once).
+            let times = times(&r.when, &ctx, &self.numbers, r.next);
+            if times == 0 {
+                continue;
+            }
+            if let Some(p) = every_of(&r.when) {
+                r.next = self.clock + p;
+            }
+            r.fired = !r.when.repeats();
+            for _ in 0..times.min(20) {
+                for d in &r.then {
+                    match d {
+                        // Numbers change at once, so the rules after this one see them.
+                        Do::Number(n, add, v) => {
+                            if let Some(k) = self.numbers.iter_mut().find(|k| k.0 == *n) {
+                                k.1 = if *add { k.1 + v } else { *v };
+                            }
+                        }
+                        Do::Say(t) => out.push(Do::Say(fill(t, &self.numbers))),
+                        d => out.push(d.clone()),
+                    }
+                }
             }
         }
         // Showing and hiding happen here; the rest is for the game.
@@ -458,6 +675,12 @@ impl Script {
     /// 0|1 NAME`: the same text while nothing changes, so the page is told only on a change.
     pub fn board(&self) -> String {
         let mut s = String::new();
+        for (k, v) in &self.numbers {
+            s.push_str(&format!(
+                "v {k} {}\n",
+                fill(&format!("{{{k}}}"), &[(k.clone(), *v)])
+            ));
+        }
         for b in &self.bag {
             s.push_str("b ");
             s.push_str(b);
@@ -562,6 +785,61 @@ impl Script {
     }
 }
 
+/// What happened this step, for the rules to read.
+struct Ctx<'a> {
+    took: &'a [String],
+    reached: &'a [String],
+    all: bool,
+    caught: bool,
+    clock: f32,
+    knocked: u32,
+    knocked_now: u32,
+}
+
+/// How many times `w` happens this step: 0 or 1, more for each walker knocked down just now.
+fn times(w: &When, c: &Ctx, numbers: &[(String, f32)], next: f32) -> u32 {
+    let n = |name: &str| numbers.iter().find(|k| k.0 == name).map_or(0.0, |k| k.1);
+    match w {
+        When::Took(t) => c.took.contains(t) as u32,
+        When::Reached(t) => c.reached.contains(t) as u32,
+        When::All => c.all as u32,
+        When::Caught => c.caught as u32,
+        When::After(s) => (c.clock >= *s) as u32,
+        When::Knocked(k) => (c.knocked >= *k) as u32,
+        When::Every(p) => (c.clock >= next.max(*p)) as u32,
+        When::EachKnock => c.knocked_now,
+        When::Count(name, cmp, v) => cmp.holds(n(name), *v) as u32,
+        When::Both(all) => all
+            .iter()
+            .map(|w| times(w, c, numbers, next))
+            .min()
+            .unwrap_or(0),
+    }
+}
+
+/// The period of an `every N` in `w`, if there is one.
+fn every_of(w: &When) -> Option<f32> {
+    match w {
+        When::Every(p) => Some(*p),
+        When::Both(all) => all.iter().find_map(every_of),
+        _ => None,
+    }
+}
+
+/// `text` with each `{name}` of a number written in (whole numbers without a point).
+fn fill(text: &str, numbers: &[(String, f32)]) -> String {
+    let mut out = text.to_string();
+    for (k, v) in numbers {
+        let v = if v.fract() == 0.0 {
+            format!("{}", *v as i64)
+        } else {
+            format!("{v:.1}")
+        };
+        out = out.replace(&format!("{{{k}}}"), &v);
+    }
+    out
+}
+
 /// Does what the rules said, to the game and the walkers (showing and hiding are done already).
 /// Gives what to say on the screen.
 pub fn apply(
@@ -582,7 +860,7 @@ pub fn apply(
             Do::Say(t) => said.push(t.clone()),
             Do::Chasers(n) => walkers.add_chasers(*n),
             Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
-            Do::Show(_) | Do::Hide(_) => {}
+            Do::Show(_) | Do::Hide(_) | Do::Number(..) => {}
         }
     }
     said
@@ -797,6 +1075,54 @@ mod tests {
         s.step(0.1, at(-10.0, 0.0), &Seen::default(), &mut todo);
         assert_eq!(todo, [Do::Win]);
         assert!(Script::parse("thing kapı zone 0 0 0 shown needs yok").is_err());
+    }
+
+    #[test]
+    fn numbers_joined_conditions_and_repeating_rules() {
+        let mut s = Script::parse(
+            "thing anahtar item 50 0 0 shown\n\
+             rule her devirdi => puan +1; söyle Puan: {puan}\n\
+             rule puan >= 3 ve aldı anahtar => kazan\n\
+             rule puan >= 3 => söyle Şimdi anahtarı al\n\
+             rule every 10 => kovalayan +2\n\
+             rule after 1 => bonus = 5",
+        )
+        .unwrap();
+        assert_eq!(s.numbers, [("puan".into(), 0.0), ("bonus".into(), 0.0)]);
+        assert!(s.board().starts_with("v puan 0\nv bonus 0\n"));
+        let mut out = Vec::new();
+        let knock = |n| Seen {
+            knocked: n,
+            ..Seen::default()
+        };
+        // Two knocked down at once: counted twice.
+        s.step(0.5, Vec3::ZERO, &knock(2), &mut out);
+        assert_eq!(out, [Do::Say("Puan: 1".into()), Do::Say("Puan: 2".into())]);
+        s.step(0.6, Vec3::ZERO, &knock(1), &mut out);
+        assert_eq!(out[0], Do::Say("Puan: 3".into()));
+        assert!(
+            out.contains(&Do::Say("Şimdi anahtarı al".into())),
+            "{out:?}"
+        );
+        assert!(!out.contains(&Do::Win), "no key yet");
+        assert_eq!(s.numbers[1].1, 5.0, "after 1 s");
+        // Every 10 s, again and again.
+        s.step(9.0, Vec3::ZERO, &knock(0), &mut out);
+        assert!(out.contains(&Do::Chasers(2)), "{out:?}");
+        s.step(1.0, Vec3::ZERO, &knock(0), &mut out);
+        assert!(!out.contains(&Do::Chasers(2)), "not again so soon");
+        s.step(9.5, Vec3::ZERO, &knock(0), &mut out);
+        assert!(out.contains(&Do::Chasers(2)), "again 10 s later");
+        // Both at once: the key, with enough points.
+        s.step(0.1, Vec3::new(50.0, 0.0, 0.0), &knock(0), &mut out);
+        assert!(out.contains(&Do::Win), "{out:?}");
+        // Words the rules use are not names of numbers; nonsense is an error, in three languages.
+        assert!(Script::parse("rule kazan >= 3 => kazan").is_err());
+        assert!(Script::parse("rule puan >= x => kazan").is_err());
+        assert!(Script::parse("rule every 0 => kazan").is_err());
+        assert!(Script::parse("rule ve puan > 1 => kazan").is_err());
+        assert!(Script::parse("rule кожні 5 => рахунок +1").is_ok());
+        assert!(Script::parse("rule every knocked => score +1\nrule score = 4 => win").is_ok());
     }
 
     #[test]

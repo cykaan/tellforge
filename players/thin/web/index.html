@@ -283,6 +283,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     noRules: pick3('Henüz kural yok: aşağıdan seç (yoksa en olağan kurallar kullanılır).', 'No rules yet: pick them below (else the usual ones are used).', 'Правил ще немає: вибери нижче (інакше будуть звичайні).'),
     del: pick3('Sil: ', 'Delete: ', 'Видалити: '),
     onScreen: pick3('ekrana yazı (isteğe bağlı)', 'text on screen (optional)', 'напис на екрані (необов’язково)'),
+    code: pick3('Kod', 'Code', 'Код'),
+    codePh: pick3('her devirdi => puan +1\npuan >= 10 => kazan', 'every knocked => score +1\nscore >= 10 => win', 'кожен збито => рахунок +1\nрахунок >= 10 => перемога'),
+    codeHelp: pick3('Kendi kuralların, her satıra bir tane: "ne zaman => ne olsun". Sayılar: puan +1, puan = 0, puan >= 10. Birlikte: aldı anahtar ve puan >= 3. Tekrar: her 30 (saniye), her devirdi. Ekrana sayı yaz: söyle Puan {puan}.',
+      'Rules of your own, one a line: "when => what happens". Numbers: score +1, score = 0, score >= 10. Together: took anahtar and score >= 3. Again and again: every 30 (seconds), every knocked. A number on screen: say Score {score}.',
+      'Власні правила, по одному в рядку: "коли => що станеться". Числа: рахунок +1, рахунок = 0, рахунок >= 10. Разом: взято anahtar і рахунок >= 3. Знову й знову: кожні 30 (секунд), кожен збито. Число на екрані: сказати Рахунок {рахунок}.'),
+    codeUse: pick3('✔ Kodu uygula', '✔ Use the code', '✔ Застосувати код'),
+    codeBad: e => pick3(`Kodda bir yanlış var: ${e}`, `Something is wrong in the code: ${e}`, `У коді помилка: ${e}`),
+    codeOk: n => pick3(`Kod uygulandı (${n} kural).`, `Code in use (${n} rules).`, `Код застосовано (${n} правил).`),
     addRule: pick3('+ Kuralı ekle', '+ Add the rule', '+ Додати правило'), done: pick3('Tamam', 'Done', 'Готово'),
     put: (g, n) => pick3(`${g ? 'Taş' : 'Kovalayan'} kondu (${n}). Devam et ya da başka bir şey seç.`, `${g ? 'Gem' : 'Chaser'} placed (${n}). Go on, or pick something else.`, `${g ? 'Камінець' : 'Переслідувача'} поставлено (${n}). Продовжуй або вибери інше.`),
     placed: n => pick3(`${n} yerleştirildi. Başka bir şey seç ya da Oyna.`, `${n} placed. Pick something else, or Play.`, `${n} на місці. Вибери інше або Грати.`),
@@ -429,9 +437,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (text === undefined || text === shown) return;
       const first = shown === null;
       shown = text;
-      const bag = [], tasks = [];
+      const bag = [], tasks = [], nums = [];
       for (const l of text.split('\n')) {
-        if (l.startsWith('b ')) bag.push(N(l.slice(2)));
+        if (l.startsWith('v ')) { const [, k, v] = l.split(' '); nums.push(`${k} ${v}`); }
+        else if (l.startsWith('b ')) bag.push(N(l.slice(2)));
         else if (l.startsWith('t ')) {
           const [, ask, done, ...name] = l.split(' '), n = N(name.join(' '));
           tasks.push({ key: ask + ' ' + name.join(' '), done: done === '1', text: ask === 'take' ? L.take(n) : ask === 'reach' ? L.reach(n) : ask === 'talk' ? L.talk(n) : L.takeAll });
@@ -441,8 +450,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       for (const t of tasks) { const li = document.createElement('li'); li.textContent = (t.done ? '☑ ' : '☐ ') + t.text; if (t.done) li.className = 'done'; ul.append(li); }
       pane.querySelector('.bag').textContent = '🎒 ' + L.bag + ': ' + (bag.length ? bag.join(', ') : L.bagEmpty);
       const open = tasks.filter(t => !t.done);
-      pane.querySelector('b').textContent = '📋 ' + (open.length ? open[0].text : L.tasks) + (tasks.length > 1 ? ` (${tasks.length - open.length}/${tasks.length})` : '') + (bag.length ? ' · 🎒 ' + bag.length : '');
-      pane.hidden = !tasks.length && !bag.length;
+      // The game's own numbers ("puan 3") go first, always in sight.
+      pane.querySelector('b').textContent = (nums.length ? '⭐ ' + nums.join(' · ') + (tasks.length || bag.length ? ' · ' : '') : '')
+        + (tasks.length || bag.length ? '📋 ' + (open.length ? open[0].text : L.tasks) + (tasks.length > 1 ? ` (${tasks.length - open.length}/${tasks.length})` : '') + (bag.length ? ' · 🎒 ' + bag.length : '') : '');
+      pane.hidden = !tasks.length && !bag.length && !nums.length;
       // A task not seen before (a door opened): the list blinks.
       const fresh = tasks.some(t => !t.done && !asked.has(t.key));
       tasks.forEach(t => asked.add(t.key));
@@ -826,6 +837,25 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         // Shown by a rule: hidden until then.
         if (then.value.startsWith('göster ')) { const t = things.find(t => 'göster ' + t.name === then.value); if (t) t.hidden = true; }
         rules.push(`rule ${when.value} => ${did.join('; ')}`); tools();
+      }));
+      // Rules written by hand, one a line: "when => what", checked as the game reads them.
+      const code = document.createElement('textarea');
+      code.value = rules.map(r => r.replace(/^rule\s+/, '')).join('\n');
+      code.placeholder = L.codePh;
+      code.spellcheck = false;
+      code.style.cssText = 'width:100%;min-height:110px;border-radius:10px;background:#121b2b;color:#fff;border:1px solid #5d6b82;padding:8px 10px;font:14px ui-monospace,monospace';
+      code.setAttribute('aria-label', L.code);
+      const help = document.createElement('small');
+      help.textContent = L.codeHelp; help.style.cssText = 'flex:1 1 100%;color:#9aa8bd';
+      box.append(code, help);
+      box.append(button(L.codeUse, async () => {
+        const lines = code.value.split('\n').map(l => l.trim()).filter(Boolean).map(l => 'rule ' + l.replace(/^rule\s+/, ''));
+        const known = things.map(t => `thing ${t.name} ${t.kind === 'person' ? 'zone' : t.kind} 0 0 0 shown${t.kind === 'person' ? ' person' : ''}`);
+        let wrong = '';
+        try { const m = await import('./rr.js'); wrong = m.check_rules ? m.check_rules([...known, ...lines].join('\n')) : ''; } catch (e) { wrong = ''; }
+        if (wrong) { say(L.codeBad(wrong)); return; }
+        rules.splice(0, rules.length, ...lines);
+        tools(); say(L.codeOk(lines.length));
       }));
       box.append(button(L.done, () => { ruling = false; say(L.editSay); tools(); }));
     };

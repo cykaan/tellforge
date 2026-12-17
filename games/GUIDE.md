@@ -43,6 +43,28 @@ is missing).
 
 Inside the game things keep Turkish names (key is `anahtar`, door `kapı`: see `things/`).
 
+### Rules of your own (without limits)
+
+- **Numbers:** rules keep numbers of their own; they show on screen with ⭐ and start at 0.
+  `score +1`, `score -2`, `score = 0` change one; `score >= 10` (or `>`, `<`, `<=`, `=`) waits
+  for it. To write one on screen: `say Score: {score}`.
+- **Together:** `took anahtar and score >= 3`: both at once.
+- **Again and again:** `every 30` every 30 seconds; `every knocked` each time a walker is
+  knocked down.
+
+```toml
+[[rule]]
+when = "every knocked"
+then = ["score +1", "say Score: {score}"]
+
+[[rule]]
+when = "score >= 10"
+then = ["win"]
+```
+
+In the editor, "Rules" has a **Code** box written the same way (`when => what`, a rule a line);
+"Use the code" says at once what is wrong.
+
 ## Models
 
 Sculta-TR (`.sculta`), kımıltı (`.kimilti`, shape and motion together) or a `.glb` from another
