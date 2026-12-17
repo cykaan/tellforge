@@ -104,6 +104,8 @@ struct Config {
     cars: usize,
     /// A helicopter parked near the character's start, to fly.
     heli: bool,
+    /// The character's model file (another one when the page plays as someone else).
+    hero_file: String,
     /// How many walkers chase the character once it is near (the first ones).
     chasers: usize,
     /// Where chasers start, when the page's editor put them (x, z each).
@@ -219,6 +221,10 @@ fn game_config() -> Config {
                 )
             }),
             heli: get(&c, "heli").is_some_and(|v| v.is_truthy()),
+            hero_file: get(&c, "hero_file")
+                .and_then(|v| v.as_string())
+                .filter(|f| f.starts_with("hero") && f.ends_with(".rra") && !f.contains('/'))
+                .unwrap_or_else(|| "hero.rra".into()),
             cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chasers: get(&c, "chasers").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             chaser_look: get(&c, "chaser_look").and_then(|v| v.as_string()),
@@ -321,6 +327,7 @@ fn game_config() -> Config {
         night: night_asked(false),
         cars: 0,
         heli: false,
+        hero_file: String::new(),
         chasers: 0,
         chasers_at: Vec::new(),
         chaser_look: None,
@@ -861,7 +868,7 @@ impl App {
                 let ground =
                     rr_nav::decode(&fetch("ground.rrn").await?, &map.positions, &map.indices)
                         .map_err(err)?;
-                let m = rr_format::decode_model(&fetch("hero.rra").await?).map_err(err)?;
+                let m = rr_format::decode_model(&fetch(&cfg.hero_file).await?).map_err(err)?;
                 let speeds = [[wx, wz], [rx, rz]];
                 let sky = fetch("sky.bits").await?;
                 let h = rr_play::Hero::new(&m, speeds, carry, [x, z], &ground, sky).map_err(err)?;

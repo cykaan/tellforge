@@ -63,6 +63,8 @@ pub struct Plan {
     pub animal: &'static str,
     /// A helicopter to fly, parked near the start.
     pub heli: bool,
+    /// Who the player plays as, if not a person: "tavşan", "köpek", "kedi".
+    pub play_as: Option<&'static str>,
     /// Someone to play as.
     pub player: bool,
     pub goal: Option<Goal>,
@@ -108,6 +110,7 @@ impl Default for Plan {
             animals: 0,
             animal: "köpek",
             heli: false,
+            play_as: None,
             player: false,
             goal: None,
             notes: Vec::new(),
@@ -1068,6 +1071,31 @@ pub fn describe(text: &str) -> Plan {
         {
             // The character has a sword and a pistol (its "savur" and "ateş").
             p.player = true;
+        } else if let Some(who) = {
+            // Playing as an animal: "tavşan olarak oynayayım", "köpek olayım", "kediyi
+            // oynayayım", or just "tavşan" (there are no rabbits about otherwise).
+            let who = if is(word, &["tavşan"]) {
+                Some("tavşan")
+            } else if is(word, &["köpek", "köpe", "kuçu"]) {
+                Some("köpek")
+            } else if is(word, &["kedi", "pisi"]) {
+                Some("kedi")
+            } else if is(word, &["insan", "adam"]) {
+                Some("insan")
+            } else {
+                None
+            };
+            let next = w.get(i + 1).is_some_and(|n| {
+                is(n, &["olarak", "olayım", "olsam", "olup", "oyna"])
+                    || eq(n, &["ol", "olalım", "olayim"])
+            });
+            who.filter(|&x| next || x == "tavşan")
+        } {
+            p.player = true;
+            p.play_as = (who != "insan").then_some(who);
+            if let Some(u) = used.get_mut(i + 1) {
+                *u = true;
+            }
         } else if is(word, &["köpek", "köpe", "kedi", "hayvan", "kuçu", "pisi"]) {
             // Animals walking about: dogs, or cats if cats are said.
             if is(word, &["kedi", "pisi"]) {
@@ -1286,6 +1314,17 @@ impl Plan {
                 }
             ));
         }
+        if let Some(who) = self.play_as.filter(|_| self.player) {
+            let icon = match who {
+                "tavşan" => "🐇",
+                "köpek" => "🐕",
+                _ => "🐈",
+            };
+            out.push(format!(
+                "{icon} {} olarak oynuyorsun: zıplar, tekme atar, selam verir",
+                title(who)
+            ));
+        }
         if self.heli && self.player {
             out.push(
                 "Yakında bir helikopter var: yanına gidip E ile (ya da 🚁 Bin) binip uçabilirsin"
@@ -1438,6 +1477,10 @@ impl Plan {
         } else {
             ",\"heli\":false"
         };
+        match self.play_as {
+            Some(who) => s += &format!(",\"play_as\":\"{who}\""),
+            None => s += ",\"play_as\":null",
+        }
         match self.animals {
             0 => s += ",\"animals\":0",
             n => s += &format!(",\"animals\":{n},\"animal\":\"{}\"", self.animal),
@@ -1724,6 +1767,23 @@ mod tests {
                 .any(|l| l == "5 kedi insanların arasında dolaşıyor")
         );
         assert_eq!(describe("köpeğim olsun").animals, 6);
+        let d = describe("tavşan olarak oynayayım, gece 5 taş topla");
+        assert_eq!(d.play_as, Some("tavşan"));
+        assert!(
+            d.player && d.animals == 0 && d.unknown.is_empty(),
+            "{:?}",
+            d.unknown
+        );
+        assert!(d.settings().contains("\"play_as\":\"tavşan\""));
+        assert!(
+            d.summary()
+                .iter()
+                .any(|l| l.contains("Tavşan olarak oynuyorsun"))
+        );
+        let d = describe("köpek olayım, sokakta kediler olsun");
+        assert_eq!((d.play_as, d.animals, d.animal), (Some("köpek"), 6, "kedi"));
+        assert_eq!(describe("köpeğim olsun").play_as, None);
+        assert_eq!(describe("kedi olarak oyna").play_as, Some("kedi"));
         let d = describe("helikopterle uçayım");
         assert!(d.heli && d.player && d.notes.is_empty(), "{:?}", d.notes);
         assert!(d.settings().contains("\"heli\":true"));

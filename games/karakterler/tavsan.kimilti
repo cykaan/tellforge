@@ -1,0 +1,47 @@
+# Tavşan: oynanan karakter. Uzun kulaklı, ponpon kuyruklu; arka ayaklar bacak, ön ayaklar kol gibi.
+govde = box(0.42, 0.26, 0.26) | mat("tuy", color=(0.78, 0.75, 0.7)) | move(0, 0, 0.37)
+gogus = box(0.12, 0.2, 0.2) | mat("beyaz", color=(0.97, 0.96, 0.94)) | move(0.17, 0, 0.36)
+kuyruk = sphere(0.08) | mat("beyaz", color=(0.97, 0.96, 0.94)) | move(-0.25, 0, 0.44)
+kafa = sphere(0.14) | mat("tuy", color=(0.78, 0.75, 0.7)) | move(0.25, 0, 0.55)
+burun = box(0.04, 0.05, 0.04) | mat("pembe", color=(1.0, 0.55, 0.65)) | move(0.385, 0, 0.55)
+sol_goz = box(0.03, 0.04, 0.04) | mat("goz", color=(0.04, 0.03, 0.03)) | move(0.355, 0.07, 0.6)
+sag_goz = box(0.03, 0.04, 0.04) | mat("goz", color=(0.04, 0.03, 0.03)) | move(0.355, -0.07, 0.6)
+sol_kulak = box(0.04, 0.06, 0.26) | mat("tuy", color=(0.78, 0.75, 0.7)) | move(0.22, 0.06, 0.78)
+sag_kulak = box(0.04, 0.06, 0.26) | mat("tuy", color=(0.78, 0.75, 0.7)) | move(0.22, -0.06, 0.78)
+sol_ic = box(0.045, 0.03, 0.18) | mat("pembe", color=(1.0, 0.55, 0.65)) | move(0.235, 0.06, 0.78)
+sag_ic = box(0.045, 0.03, 0.18) | mat("pembe", color=(1.0, 0.55, 0.65)) | move(0.235, -0.06, 0.78)
+sol_on = box(0.06, 0.06, 0.25) | mat("beyaz", color=(0.97, 0.96, 0.94)) | move(0.14, 0.08, 0.155)
+sag_on = box(0.06, 0.06, 0.25) | mat("beyaz", color=(0.97, 0.96, 0.94)) | move(0.14, -0.08, 0.155)
+sol_arka = box(0.1, 0.08, 0.26) | mat("tuy", color=(0.78, 0.75, 0.7)) | move(-0.13, 0.1, 0.13)
+sag_arka = box(0.1, 0.08, 0.26) | mat("tuy", color=(0.78, 0.75, 0.7)) | move(-0.13, -0.1, 0.13)
+
+--- hareket ---
+figür govde: bacaklar=sol_arka sag_arka, kollar=sol_on sag_on, kafa=kafa
+bağla gogus -> govde
+bağla kuyruk -> govde
+bağla burun -> kafa
+bağla sol_goz -> kafa
+bağla sag_goz -> kafa
+bağla sol_kulak -> kafa
+bağla sag_kulak -> kafa
+bağla sol_ic -> sol_kulak
+bağla sag_ic -> sag_kulak
+
+klip bekle, döngü
+süre 3
+govde: bekle
+
+klip yürü, döngü
+govde: yürü, adım=0.3s, açı=40, kol-açı=40
+
+klip koş, döngü
+govde: koş, adım=0.3s
+
+klip zıpla
+govde: atla, yükseklik=0.6
+
+klip tekme
+govde: tekme
+
+klip selam
+govde: selamla, sol

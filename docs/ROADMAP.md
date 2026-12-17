@@ -77,6 +77,8 @@ first three bring "make the game you want" closest):
      struck)
    - done: flying: a helicopter parked near the start; it takes off, flies over the roofs and
      lands on open ground
+   - done: playing as someone else: a rabbit, a dog, a cat (`[characters]`, "tavşan olarak
+     oynayayım", the editor's "Karakter" button)
    - next: a car or helicopter of a game's own model; weapons picked up as things; a dog that
      follows the character
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
