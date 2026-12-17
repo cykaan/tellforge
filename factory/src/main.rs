@@ -130,11 +130,41 @@ struct Light {
     /// Shadows from the sun (on by default; off makes slow devices faster).
     #[serde(default = "yes")]
     shadows: bool,
+    /// "day" (the default) or "night" (gündüz, gece): at night the street lamps light the way.
+    #[serde(default = "day")]
+    time: String,
+    /// Street lamps along the streets (where people walk), lit at night.
+    #[serde(default = "yes")]
+    lamps: bool,
+}
+
+fn day() -> String {
+    "day".into()
+}
+
+impl Light {
+    fn night(&self) -> bool {
+        matches!(self.time.as_str(), "night" | "gece")
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if !["day", "night", "gündüz", "gunduz", "gece"].contains(&self.time.as_str()) {
+            return Err(format!(
+                "light: time must be day or night, not {:?}",
+                self.time
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Default for Light {
     fn default() -> Light {
-        Light { shadows: true }
+        Light {
+            shadows: true,
+            time: day(),
+            lamps: true,
+        }
     }
 }
 
@@ -328,6 +358,7 @@ fn load(path: &Path) -> Result<Recipe, String> {
         ));
     }
     r.weather.check()?;
+    r.light.check()?;
     if let Some(p) = &r.physics {
         if p.boxes > 5_000 {
             return Err("physics: boxes must be 5000 or fewer".into());
@@ -401,6 +432,9 @@ fn summary(r: &Recipe) -> String {
     }
     if !r.light.shadows {
         s += "Light: no shadows\n";
+    }
+    if r.light.night() {
+        s += "Light: night\n";
     }
     if let Some(w) = r.weather.falls() {
         s += &format!("Weather: {w} ({:.0}%)\n", r.weather.amount * 100.0);
@@ -879,6 +913,65 @@ fn ground_grid(map: &rr_format::MapMesh) -> Result<(rr_nav::NavGrid, Vec<u8>), S
     Ok((grid, sky))
 }
 
+/// Street lamps are this far apart (at least), metres.
+const LAMP_SPACING: f32 = 22.0;
+/// At most this many lamps on a map.
+const MOST_LAMPS: usize = 600;
+
+/// Where street lamps stand (x, ground height, z): on the edge of the ground people walk on, a
+/// little way from a wall (as on a pavement), under open sky, `LAMP_SPACING` apart. Their cells
+/// become ground nobody walks through.
+fn lamp_places(g: &mut rr_nav::NavGrid, sky: &[u8]) -> Vec<[f32; 3]> {
+    let (w, h) = (g.w as i64, g.h as i64);
+    let open = |i: usize| sky.get(i / 8).is_some_and(|b| b >> (i % 8) & 1 == 1);
+    let walk = |g: &rr_nav::NavGrid, x: i64, z: i64| {
+        x >= 0 && z >= 0 && x < w && z < h && g.walkable((z * w + x) as usize)
+    };
+    // Kept apart by a coarse grid of the lamps already placed.
+    let every = ((LAMP_SPACING / g.cell).ceil() as i64).max(1);
+    let (bw, bh) = (w / every + 1, h / every + 1);
+    let mut taken: Vec<Vec<[f32; 2]>> = vec![Vec::new(); (bw * bh) as usize];
+    let mut out = Vec::new();
+    for z in 0..h {
+        for x in 0..w {
+            let i = (z * w + x) as usize;
+            if out.len() >= MOST_LAMPS || !g.walkable(i) || !open(i) {
+                continue;
+            }
+            // Walkable all round (not in a doorway), with a wall two cells away on some side.
+            let round = (-1..=1).all(|dz| (-1..=1).all(|dx| walk(g, x + dx, z + dz)));
+            let wall = [(2, 0), (-2, 0), (0, 2), (0, -2)].iter().any(|(dx, dz)| {
+                !walk(g, x + dx, z + dz) && x + dx >= 0 && z + dz >= 0 && x + dx < w && z + dz < h
+            });
+            if !round || !wall {
+                continue;
+            }
+            let p = g.centre(i);
+            let (bx, bz) = (x / every, z / every);
+            let near = (-1..=1).any(|dz: i64| {
+                (-1..=1).any(|dx: i64| {
+                    let (cx, cz) = (bx + dx, bz + dz);
+                    cx >= 0
+                        && cz >= 0
+                        && cx < bw
+                        && cz < bh
+                        && taken[(cz * bw + cx) as usize].iter().any(|q| {
+                            (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)
+                                < LAMP_SPACING * LAMP_SPACING
+                        })
+                })
+            });
+            if near {
+                continue;
+            }
+            taken[(bz * bw + bx) as usize].push(p);
+            out.push([p[0], g.heights[i], p[1]]);
+            g.heights[i] = f32::NAN;
+        }
+    }
+    out
+}
+
 /// Starting places, `spacing` apart, nearest the map's centre first, on ground walkers can use.
 fn start_places(g: &rr_nav::NavGrid, spacing: f32, max: usize) -> Vec<[f32; 2]> {
     let every = ((spacing / g.cell).round() as usize).max(1);
@@ -968,6 +1061,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let mut spots = Vec::new();
     let mut eye = None;
     let mut speed = 0.0f32;
+    let mut lamps: Vec<[f32; 3]> = Vec::new();
     let mut files = vec![("map.rrm.gz", gzip(&rr_format::encode(&map)))];
 
     // 2. The ground people can walk on; they find their own ways over it in the game.
@@ -975,7 +1069,11 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         None
     } else {
         let t = std::time::Instant::now();
-        let (ground, sky) = ground_grid(&map)?;
+        let (mut ground, sky) = ground_grid(&map)?;
+        if r.light.lamps {
+            lamps = lamp_places(&mut ground, &sky);
+            eprintln!("  street lamps: {}", lamps.len());
+        }
         let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
         eprintln!(
             "  ground: {walkable} of {} m² walkable, found in {:.1} s",
@@ -1114,11 +1212,25 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             .collect();
         format!(",\"spots\":[{}]", list.join(","))
     };
+    let lamps = if lamps.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = lamps
+            .iter()
+            .map(|l| format!("{:.1},{:.2},{:.1}", l[0], l[1], l[2]))
+            .collect();
+        format!(",\"lamps\":[{}]", list.join(","))
+    };
+    let night = if r.light.night() {
+        ",\"night\":true"
+    } else {
+        ""
+    };
     let eye = eye.map_or(String::new(), |[[a, b, c], [x, y, z]]| {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{night}{lamps}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );
@@ -1297,6 +1409,45 @@ mod tests {
         let r: Recipe =
             toml::from_str("name='x'\n[map]\nosm='a'\n[weather]\nkind='kar'\namount=2").unwrap();
         assert!(r.weather.check().unwrap_err().contains("amount"));
+    }
+
+    #[test]
+    fn lamps_stand_by_the_walls_apart_and_out_of_the_way() {
+        let glb = fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/test/map.glb"
+        ))
+        .unwrap();
+        let map = map_from_glb(&glb).unwrap();
+        let (mut g, sky) = ground_grid(&map).unwrap();
+        let before = g.clone();
+        let lamps = lamp_places(&mut g, &sky);
+        assert!(!lamps.is_empty());
+        for (k, l) in lamps.iter().enumerate() {
+            let i = before.cell_of([l[0], l[2]]).unwrap();
+            // It stood on walkable ground at that height, which nobody walks through now.
+            assert!(before.walkable(i) && !g.walkable(i));
+            assert!((before.heights[i] - l[1]).abs() < 1e-4);
+            for m in &lamps[k + 1..] {
+                let d = ((l[0] - m[0]).powi(2) + (l[2] - m[2]).powi(2)).sqrt();
+                assert!(d >= LAMP_SPACING - 1e-3, "lamps {d} m apart");
+            }
+        }
+        // Only those cells changed: the ground stays as walkable as it was, less one cell a lamp.
+        let lost = (0..g.heights.len())
+            .filter(|&i| before.walkable(i) && !g.walkable(i))
+            .count();
+        assert_eq!(lost, lamps.len());
+    }
+
+    #[test]
+    fn night_is_read_and_checked() {
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\ntime='gece'").unwrap();
+        assert!(r.light.night() && r.light.lamps && summary(&r).contains("Light: night"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\ntime='dusk'").unwrap();
+        assert!(r.light.check().unwrap_err().contains("day or night"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
+        assert!(!r.light.night() && r.light.lamps);
     }
 
     #[test]

@@ -48,6 +48,17 @@ struct Config {
     speed: Option<f32>,
     /// Rain or snow and how much of it (0 to 1); `None`: a clear sky.
     weather: Option<(rr_play::effects::Weather, f32)>,
+    /// Night (street lamps lit), and where the lamps stand: x, ground height, z for each.
+    night: bool,
+    lamps: Vec<f32>,
+}
+
+/// Night: the page's address over the recipe's.
+fn night_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::night_asked(&hash, recipe)
 }
 
 /// The weather: the page's address over the recipe's.
@@ -101,6 +112,13 @@ fn game_config() -> Config {
                 let kind = rr_play::effects::Weather::named(&v.get(0).as_string()?)?;
                 Some((kind, v.get(1).as_f64().unwrap_or(1.0) as f32))
             })),
+            night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
+            lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
+                js_sys::Array::from(&v)
+                    .iter()
+                    .map(|v| v.as_f64().unwrap_or(0.0) as f32)
+                    .collect()
+            }),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -146,6 +164,8 @@ fn game_config() -> Config {
         spots: Vec::new(),
         speed: None,
         weather: weather_asked(None),
+        night: night_asked(false),
+        lamps: Vec::new(),
     }
 }
 
@@ -171,6 +191,22 @@ uniform float fog, texel, shadows;
 uniform sampler2DShadow shadow_map;
 in vec3 v_normal; in vec3 v_color; in vec3 v_world; in vec4 v_light;
 out vec4 o;
+uniform vec4 lamps[12];
+uniform vec3 lamp_colour;
+uniform float night;
+// Light from the nearest street lamps (none by day: their strengths are 0).
+vec3 lamplight(vec3 n) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
+        vec4 L = lamps[i];
+        if (L.w <= 0.0) continue;
+        vec3 l = L.xyz - v_world;
+        float r2 = dot(l, l);
+        float fall = L.w * max(1.0 - r2 / 400.0, 0.0) / (1.0 + r2 * 0.05);
+        sum += fall * (0.35 + 0.65 * max(dot(n, l * inversesqrt(r2)), 0.0));
+    }
+    return lamp_colour * sum * 2.2;
+}
 // How much of the sun reaches this point: 0 in shadow, 1 in the light, soft at the edges.
 float sunlit() {
     vec3 p = v_light.xyz / v_light.w * 0.5 + 0.5;
@@ -188,7 +224,10 @@ void main() {
     float d = max(dot(n, sun), 0.0);
     float lit = d > 0.0 ? sunlit() : 0.0;
     vec3 around = mix(ground, sky_top, n.y * 0.5 + 0.5) * 0.55;
-    vec3 c = v_color * (around + 1.0 * d * lit * sun_colour);
+    vec3 c = v_color * (around + 1.0 * d * lit * sun_colour + lamplight(n));
+    // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
+    if (max(v_color.r, max(v_color.g, v_color.b)) > 1.0)
+        c = night > 0.5 ? v_color * 0.5 : v_color * 0.4 * (around + d * lit * sun_colour);
     float dist = length(v_world - eye) * fog;
     c = mix(c, sky_horizon, 1.0 - exp(-dist * dist));
     // Model colours are linear; the screen wants sRGB (wgpu does this step by itself).
@@ -238,6 +277,7 @@ struct Shading {
     view_proj: WebGlUniformLocation,
     light_vp: WebGlUniformLocation,
     eye: WebGlUniformLocation,
+    lamps: WebGlUniformLocation,
 }
 
 /// The sun's depth picture of the scene, and the program that draws it.
@@ -314,6 +354,9 @@ struct App {
     flake_mesh: Part,
     dust_mesh: Part,
     rain: f32,
+    /// Night, and the street lamps with their mesh.
+    night: bool,
+    lamps: Option<(rr_play::lamps::Lamps, Part)>,
 }
 
 fn now() -> f64 {
@@ -569,7 +612,7 @@ impl App {
         gl.use_program(Some(&prog));
         let sun = light::sun();
         gl.uniform3f(Some(&place(&prog, "sun")?), sun.x, sun.y, sun.z);
-        let look = light::Sky::of(cfg.weather.map(|w| w.0));
+        let look = light::Sky::of(cfg.weather.map(|w| w.0), cfg.night);
         for (name, v) in [
             ("sun_colour", look.sun),
             ("sky_top", look.top),
@@ -587,6 +630,12 @@ impl App {
             1.0 / light::SHADOW_SIZE as f32,
         );
         gl.uniform1i(Some(&place(&prog, "shadow_map")?), 0);
+        let lc = rr_play::lamps::LIGHT;
+        gl.uniform3f(Some(&place(&prog, "lamp_colour")?), lc[0], lc[1], lc[2]);
+        gl.uniform1f(
+            Some(&place(&prog, "night")?),
+            if cfg.night { 1.0 } else { 0.0 },
+        );
         gl.uniform1f(
             Some(&place(&prog, "shadows")?),
             if cfg.shadows { 1.0 } else { 0.0 },
@@ -595,6 +644,7 @@ impl App {
             view_proj: place(&prog, "view_proj")?,
             light_vp: place(&prog, "light_vp")?,
             eye: place(&prog, "eye")?,
+            lamps: place(&prog, "lamps")?,
             prog,
         };
 
@@ -673,6 +723,21 @@ impl App {
             effects.flake_count(),
         )?;
         let dust_mesh = mesh(rr_play::effects::DUST, rr_play::effects::MOST_DUST)?;
+        let lamps = if cfg.lamps.len() >= 3 {
+            let lamps = rr_play::lamps::Lamps::from_flat(&cfg.lamps);
+            let mut m = Vec::new();
+            lamps.instances(&mut m);
+            let post = rr_play::lamps::post();
+            let part = Part {
+                node: 0,
+                count: (post.len() / 9) as i32,
+                vbuf: upload(&gl, GL::ARRAY_BUFFER, &post, GL::STATIC_DRAW)?,
+                inst: upload(&gl, GL::ARRAY_BUFFER, &m, GL::STATIC_DRAW)?,
+            };
+            Some((lamps, part))
+        } else {
+            None
+        };
         let rain = match cfg.weather {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
@@ -716,6 +781,8 @@ impl App {
             flake_mesh,
             dust_mesh,
             rain,
+            night: cfg.night,
+            lamps,
         })
     }
 
@@ -789,7 +856,12 @@ impl App {
         if let Some(b) = &self.boxes {
             bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
-        } // Rain, snow and dust cast no shadow.
+        }
+        if let Some((lamps, part)) = &self.lamps {
+            bind(gl, &part.vbuf, Some(&part.inst));
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, lamps.places.len() as i32);
+        }
+        // Rain, snow and dust cast no shadow.
         if !shadow {
             for (mesh, n) in [
                 (&self.flake_mesh, self.effects.flake_count()),
@@ -957,6 +1029,10 @@ impl App {
             &light_vp.to_cols_array(),
         );
         gl.uniform3f(Some(&self.main.eye), eye.x, eye.y, eye.z);
+        if let (true, Some((lamps, _))) = (self.night, &self.lamps) {
+            let lit = lamps.nearest(at);
+            gl.uniform4fv_with_f32_array(Some(&self.main.lamps), lit.as_flattened());
+        }
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.tex));
         self.draw_scene(false);
