@@ -66,8 +66,9 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      in the game
    - step 7 (done 2026-12-17): ponds and rivers, no one walks into them, a road across a river
      is a bridge
-   - next (right after step 1 of B): pits (lowering the ground: the ground's mesh has to be
-     cut); later water that moves and shines, swimming
+   - step 8 (done 2026-12-18): pits (2 to 8 m), the ground lowered under them; drawn through
+     the map's ground with a lid that marks its depth far away
+   - next: water that moves and shines, swimming; the map's own shadow out of pits
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
    - step 1 (done 2026-12-17): numbers (`puan +1`, `puan >= 10`, `{puan}` on screen), joined
