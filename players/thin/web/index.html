@@ -40,6 +40,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #end b{font-size:34px}
 #end span{color:#d6deea}
 #end button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
+#prof{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 64px);padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.78);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;pointer-events:none;z-index:2}
+#prof[hidden]{display:none}
 #credits{position:fixed;top:calc(max(10px,env(safe-area-inset-top)) + 46px);right:max(12px,env(safe-area-inset-right));max-width:min(60vw,420px);text-align:right;font-size:11px;line-height:1.35;color:#fff;opacity:.8;text-shadow:0 1px 2px #000;pointer-events:none}
 #credits[hidden]{display:none}
 @media (pointer:fine){.play #pad{display:none}}
@@ -56,6 +58,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="pad" aria-hidden="true"><i></i></div>
 <div id="goal" hidden role="status"></div>
 <div id="credits" hidden></div>
+<div id="prof" hidden aria-live="off"></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
@@ -66,6 +69,26 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
   const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough');
+  // "Ölçüm": where each frame's time goes, from window.RR_PROF (see the players' `report`).
+  let profOn = h.includes('prof');
+  const prof = () => {
+    const r = window.RR_PROF, box = $('prof');
+    box.hidden = !profOn;
+    if (profOn && r) {
+      const [fps, crowd, phys, rules, snd, up, draw, draws, tris, drawn, near, posed] = r;
+      const cpu = crowd + phys + rules + snd + up + draw, frame = fps > 0 ? 1000 / fps : 0;
+      const f = x => x.toFixed(1).padStart(5);
+      box.textContent =
+        `kare         ${f(frame)} ms  (${fps.toFixed(1)}/sn)\n` +
+        `işlemci      ${f(cpu)} ms\n` +
+        `  kalabalık  ${f(crowd)}\n  fizik      ${f(phys)}\n  kural/efekt${f(rules)}\n` +
+        `  ses        ${f(snd)}\n  yükleme    ${f(up)}\n  çizim emri ${f(draw)}\n` +
+        `ekran kartı + tarayıcı ${f(Math.max(0, frame - cpu))} ms\n` +
+        `çizim ${Math.round(draws)} · üçgen ${Math.round(tris / 1000)} bin\n` +
+        `robot: çizilen ${drawn} · yakın ${near} · hareketli ${posed}`;
+    }
+  };
+  setInterval(prof, 500);
   const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : ''); location.reload(); };
   const hint = matchMedia('(pointer:fine)').matches
     ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
@@ -212,6 +235,10 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     const tb = document.createElement('button');
     tb.textContent = dark ? 'Saat: gece' : 'Saat: gündüz';
     tb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, dark ? 'day' : 'night'); $('btns').append(tb);
+    // Where the time goes: a panel that says it, on and off.
+    const pb = document.createElement('button');
+    const pt = () => { pb.textContent = profOn ? 'Ölçüm: açık' : 'Ölçüm: kapalı'; };
+    pt(); pb.onclick = () => { profOn = !profOn; pt(); prof(); }; $('btns').append(pb);
     // Smooth edges: on unless the recipe or the page turns them off.
     const smooth = c.smooth !== false && !rough;
     const eb = document.createElement('button');
