@@ -113,6 +113,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
 - `players/common/src/traffic.rs`: cars on the roads, stopping for people and each other
 - `players/common/src/prof.rs`: where a frame's time goes (the "Ölçüm" panel)
+- `players/common/src/strike.rs`: the character's kicks and swings knock walkers down
 - `players/common/src/stumble.rs`: the character cannot pass through walkers, and falls when it runs
   into one
 - `players/audio/src/music.rs`: the music, made on the spot
@@ -155,6 +156,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 24: chasers, holding out, getting there](docs/measurements/2026-12-17-chasers.md)
 - [Measurement 25: chasers stand out, walkers drawn where they are](docs/measurements/2026-12-17-marks.md)
 - [Measurement 26: races](docs/measurements/2026-12-17-race.md)
+- [Measurement 27: the character's actions land](docs/measurements/2026-12-17-hits.md)
 
 ## Data in the example games
 

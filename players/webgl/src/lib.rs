@@ -472,6 +472,8 @@ struct App {
     tally: std::cell::Cell<[u64; 2]>,
     /// The character knocked down (or not), and how its body is drawn this frame.
     stumble: rr_play::stumble::Stumble,
+    /// The character's action under way, until it lands on the walkers in front of it.
+    swing: Option<rr_play::strike::Swing>,
     hero_draw: Mat4,
     /// The names of the character's actions (for their sounds), and whether there is music.
     actions: Vec<String>,
@@ -1045,6 +1047,7 @@ impl App {
             mark_count: 0,
             hero_was: None,
             stumble: Default::default(),
+            swing: None,
             prof: Default::default(),
             tally: Default::default(),
             hero_draw: Mat4::IDENTITY,
@@ -1215,7 +1218,15 @@ impl App {
         let (Some((game, mesh)), Some((hero, ..))) = (&mut self.game, &self.hero) else {
             return;
         };
-        game.play(dt, hero, &self.others, &mut self.events);
+        // Walkers lying on the ground catch no one.
+        let catchers: Vec<[f32; 2]> = self
+            .others
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| !self.walkers.is_down(*i))
+            .map(|(_, p)| *p)
+            .collect();
+        game.play(dt, hero, &catchers, &mut self.events);
         if self.events.caught {
             self.walkers.calm(hero.pos);
         }
@@ -1396,11 +1407,32 @@ impl App {
                 input
             };
             if input.act > 0
-                && let (Some(a), Some(name)) = (&mut self.audio, self.actions.get(input.act - 1))
+                && let Some(name) = self.actions.get(input.act - 1)
             {
-                a.action(name);
+                if let Some(a) = &mut self.audio {
+                    a.action(name);
+                }
+                self.swing = rr_play::strike::blow(name).map(rr_play::strike::Swing::new);
             }
             hero.update(dt, &input, ground, &self.others);
+            // An action lands: the walkers in front of the character, within reach, go down.
+            if let Some(s) = &mut self.swing
+                && s.lands(dt)
+            {
+                let blow = s.blow;
+                let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &self.others);
+                for &(i, way) in &hits {
+                    self.walkers.knock(i, way, blow.push);
+                    if let Some(a) = &mut self.audio {
+                        let w = self.others[i];
+                        a.bump([w[0], hero.y, w[1]], 0.8);
+                    }
+                }
+                if !hits.is_empty() {
+                    log(&format!("rr-hit {}", hits.len()));
+                }
+                self.swing = None;
+            }
             // It cannot pass through a walker; running into one knocks it down.
             let drawn_at = hero.pos;
             let hit = rr_play::stumble::keep_out(&mut hero.pos, &self.others, ground);

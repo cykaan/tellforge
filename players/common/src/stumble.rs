@@ -14,6 +14,8 @@ pub const KNOCK: f32 = 3.2;
 const DOWN: f32 = 0.35;
 const LIE: f32 = 0.8;
 const UP: f32 = 0.5;
+/// How long a fall takes, from standing to standing again, seconds.
+pub const LASTS: f32 = DOWN + LIE + UP;
 
 /// Moves `pos` (x, z) out of every walker in `others` nearer than `GAP`, as long as the ground
 /// there can be stood on. Returns the way to the walker it ran into (x, z, of length 1), if any.
