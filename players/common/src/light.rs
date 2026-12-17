@@ -89,6 +89,12 @@ pub fn night_asked(hash: &str, recipe: bool) -> bool {
     }
 }
 
+/// Whether edges are smoothed (multisampling): the recipe's choice, unless the page's address
+/// says `rough` (for measuring without it).
+pub fn smooth_asked(hash: &str, recipe: bool) -> bool {
+    recipe && !hash.contains("rough")
+}
+
 /// Texels on a side of the shadow map.
 pub const SHADOW_SIZE: u32 = 2048;
 

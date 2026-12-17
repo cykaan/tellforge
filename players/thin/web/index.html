@@ -62,8 +62,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   const $ = id => document.getElementById(id), samples = [];
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
-  const hour = (h.match(/-(night|day)/) || [])[1] || '';
-  const set = (nn, nr, fl = flat, w = sky, t = hour) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : ''); location.reload(); };
+  const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough');
+  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : ''); location.reload(); };
   const hint = matchMedia('(pointer:fine)').matches
     ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
     : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
@@ -207,6 +207,11 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     const tb = document.createElement('button');
     tb.textContent = dark ? 'Saat: gece' : 'Saat: gündüz';
     tb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, dark ? 'day' : 'night'); $('btns').append(tb);
+    // Smooth edges: on unless the recipe or the page turns them off.
+    const smooth = c.smooth !== false && !rough;
+    const eb = document.createElement('button');
+    eb.textContent = smooth ? 'Kenar: yumuşak' : 'Kenar: keskin';
+    eb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, hour, smooth); $('btns').append(eb);
     // A test page may carry the other player in a "wgpu" folder: one button switches between them.
     if (g.config.compare) {
       const inWgpu = location.pathname.includes('/wgpu/');

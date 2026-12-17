@@ -173,6 +173,9 @@ struct Light {
     /// Street lamps along the streets (where people walk), lit at night.
     #[serde(default = "yes")]
     lamps: bool,
+    /// Smooth edges (on by default; off makes slow devices faster).
+    #[serde(default = "yes")]
+    smooth: bool,
 }
 
 fn day() -> String {
@@ -201,6 +204,7 @@ impl Default for Light {
             shadows: true,
             time: day(),
             lamps: true,
+            smooth: true,
         }
     }
 }
@@ -475,6 +479,9 @@ fn summary(r: &Recipe) -> String {
     }
     if r.light.night() {
         s += "Light: night\n";
+    }
+    if !r.light.smooth {
+        s += "Light: rough edges\n";
     }
     if let Some(g) = &r.goal {
         s += &format!("Goal: collect {} gems", g.collect);
@@ -1655,7 +1662,9 @@ mod tests {
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\ntime='dusk'").unwrap();
         assert!(r.light.check().unwrap_err().contains("day or night"));
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'").unwrap();
-        assert!(!r.light.night() && r.light.lamps);
+        assert!(!r.light.night() && r.light.lamps && r.light.smooth);
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\nsmooth=false").unwrap();
+        assert!(!r.light.smooth && summary(&r).contains("rough edges"));
     }
 
     #[test]
