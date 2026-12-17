@@ -19,3 +19,6 @@ actions = ["savur", "tekme", "takla 2.5", "selam"]   # "takla 2.5": goes 2.5 met
 model = "../mahalle/walker.kimilti"
 count = 60
 spacing = 12
+
+[traffic]
+cars = 12

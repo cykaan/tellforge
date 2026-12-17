@@ -42,6 +42,17 @@ struct Recipe {
     weather: Weather,
     /// What the player has to do (needs a [player]).
     goal: Option<Goal>,
+    #[serde(default)]
+    traffic: Traffic,
+}
+
+/// Cars driving on the map's roads.
+#[derive(Deserialize, Debug, Default)]
+#[serde(deny_unknown_fields)]
+struct Traffic {
+    /// How many (none by default).
+    #[serde(default)]
+    cars: usize,
 }
 
 /// The game's rules: gems to collect, maybe against the clock, maybe with walkers who catch.
@@ -408,6 +419,12 @@ fn load(path: &Path) -> Result<Recipe, String> {
     }
     r.weather.check()?;
     r.light.check()?;
+    if r.traffic.cars > 200 {
+        return Err("traffic: cars must be 200 or fewer".into());
+    }
+    if r.traffic.cars > 0 && r.crowd.is_empty() && r.player.is_none() {
+        return Err("traffic: cars need the ground of a game with walkers or a player".into());
+    }
     if let Some(g) = &r.goal {
         g.check(r.player.is_some())?;
     }
@@ -493,6 +510,9 @@ fn summary(r: &Recipe) -> String {
     }
     if !r.light.detail {
         s += "Light: plain surfaces\n";
+    }
+    if r.traffic.cars > 0 {
+        s += &format!("Traffic: {} cars\n", r.traffic.cars);
     }
     if let Some(g) = &r.goal {
         s += &format!("Goal: collect {} gems", g.collect);
@@ -1064,6 +1084,59 @@ fn gem_places(g: &rr_nav::NavGrid, start: [f32; 2], n: usize, within: f32) -> Ve
     }
 }
 
+/// Which cells of `ground` are road: under a flat, dark grey part of the map (asphalt) at the
+/// height people stand there. Cars drive on these.
+fn road_cells(map: &rr_format::MapMesh, ground: &rr_nav::NavGrid) -> Vec<bool> {
+    let mut colour = vec![[1.0f32; 3]; map.positions.len()];
+    for g in &map.groups {
+        colour[g.first as usize..(g.first + g.count) as usize].fill(g.color);
+    }
+    let asphalt = |c: [f32; 3]| {
+        let (hi, lo) = (c[0].max(c[1]).max(c[2]), c[0].min(c[1]).min(c[2]));
+        hi < 0.06 && hi - lo < 0.02
+    };
+    let mut road = vec![false; ground.w * ground.h];
+    for t in map.indices.as_chunks::<3>().0 {
+        if !asphalt(colour[t[0] as usize]) {
+            continue;
+        }
+        let p = t.map(|i| glam::Vec3::from(map.positions[i as usize]));
+        let n = (p[1] - p[0]).cross(p[2] - p[0]);
+        if n.y.abs() < 0.9 * n.length() || n.y.abs() < 1e-6 {
+            continue;
+        }
+        let (lo, hi) = (p[0].min(p[1]).min(p[2]), p[0].max(p[1]).max(p[2]));
+        let (Some(a), Some(b)) = (ground.cell_of([lo.x, lo.z]), ground.cell_of([hi.x, hi.z]))
+        else {
+            continue;
+        };
+        for z in (a / ground.w).saturating_sub(1)..=(b / ground.w + 1).min(ground.h - 1) {
+            for x in (a % ground.w).saturating_sub(1)..=(b % ground.w + 1).min(ground.w - 1) {
+                let i = z * ground.w + x;
+                if road[i] || !ground.walkable(i) {
+                    continue;
+                }
+                let c = ground.centre(i);
+                // Inside the triangle (along the ground), and at the ground's height there.
+                let w = |a: glam::Vec3, b: glam::Vec3| {
+                    (b.x - a.x) * (c[1] - a.z) - (b.z - a.z) * (c[0] - a.x)
+                };
+                let (w0, w1, w2) = (w(p[1], p[2]), w(p[2], p[0]), w(p[0], p[1]));
+                let inside =
+                    (w0 >= 0.0 && w1 >= 0.0 && w2 >= 0.0) || (w0 <= 0.0 && w1 <= 0.0 && w2 <= 0.0);
+                let sum = w0 + w1 + w2;
+                if inside && sum.abs() > 1e-9 {
+                    let y = (w0 * p[0].y + w1 * p[1].y + w2 * p[2].y) / sum;
+                    if (y - ground.heights[i]).abs() < 0.3 {
+                        road[i] = true;
+                    }
+                }
+            }
+        }
+    }
+    road
+}
+
 /// Street lamps are this far apart (at least), metres.
 const LAMP_SPACING: f32 = 22.0;
 /// At most this many lamps on a map.
@@ -1256,6 +1329,19 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         if r.light.lamps {
             lamps = lamp_places(&mut ground, &sky);
             eprintln!("  street lamps: {}", lamps.len());
+        }
+        if r.traffic.cars > 0 {
+            let roads = road_cells(&map, &ground);
+            let n = roads.iter().filter(|b| **b).count();
+            eprintln!("  roads: {n} m² cars can drive on");
+            if n < 200 {
+                return Err("traffic: this map has too little road for cars".into());
+            }
+            let mut bits = vec![0u8; roads.len().div_ceil(8)];
+            for (i, b) in roads.iter().enumerate() {
+                bits[i / 8] |= u8::from(*b) << (i % 8);
+            }
+            files.push(("roads.bits.gz", gzip(&bits)));
         }
         let walkable = ground.heights.iter().filter(|h| !h.is_nan()).count();
         eprintln!(
@@ -1455,6 +1541,14 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         (false, true) => "",
         (false, false) => ",\"smooth\":false",
     };
+    let night = format!(
+        "{night}{}",
+        if r.traffic.cars > 0 {
+            format!(",\"cars\":{}", r.traffic.cars)
+        } else {
+            String::new()
+        }
+    );
     let night = format!(
         "{night}{}",
         if r.light.detail {
@@ -1743,6 +1837,26 @@ mod tests {
         // A map by place name comes from OpenStreetMap too.
         let r: Recipe = toml::from_str("name='x'\n[map]\nplace='Malatya'").unwrap();
         assert!(credits(Path::new("."), &r)[0].contains("OpenStreetMap"));
+    }
+
+    #[test]
+    fn roads_are_found_on_the_test_town() {
+        let glb = fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../assets/test/map.glb"
+        ))
+        .unwrap();
+        let map = map_from_glb(&glb).unwrap();
+        let (g, _) = ground_grid(&map).unwrap();
+        let roads = road_cells(&map, &g);
+        let n = roads.iter().filter(|b| **b).count();
+        let walk = g.heights.iter().filter(|h| !h.is_nan()).count();
+        eprintln!("{n} road cells of {walk} walkable");
+        // Some of the ground is road, not all of it, and every road cell can be stood on.
+        assert!(n > 100 && n < walk, "{n} of {walk}");
+        assert!(roads.iter().enumerate().all(|(i, r)| !r || g.walkable(i)));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[traffic]\ncars=12").unwrap();
+        assert!(summary(&r).contains("Traffic: 12 cars"));
     }
 
     #[test]

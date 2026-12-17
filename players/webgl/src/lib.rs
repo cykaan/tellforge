@@ -56,6 +56,8 @@ struct Config {
     smooth: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
+    /// How many cars drive on the roads.
+    cars: usize,
     /// The names of the character's actions, and whether the game has music.
     actions: Vec<String>,
     music: bool,
@@ -151,6 +153,7 @@ fn game_config() -> Config {
                     num("lives").map(|l| l as u32),
                 )
             }),
+            cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             actions: get(&c, "actions").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -214,6 +217,7 @@ fn game_config() -> Config {
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
+        cars: 0,
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
@@ -444,6 +448,8 @@ struct App {
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Part)>,
     /// The game's rules and the gems' mesh, and what happened in the last step.
+    /// Cars on the roads, and their meshes (one for each paint).
+    traffic: Option<(rr_play::traffic::Traffic, Vec<Part>)>,
     /// The camera that follows a walker, and where it has open sky.
     follow: rr_play::Follow,
     sky_bits: Vec<u8>,
@@ -633,6 +639,36 @@ impl App {
                 .filter(|b| b.len() == (g.w * g.h).div_ceil(8))
                 .unwrap_or_default(),
             _ => Vec::new(),
+        };
+        // Cars, when the game has roads for them.
+        let traffic = match walkers.ground() {
+            Some(g) if cfg.cars > 0 => {
+                let bits = fetch("roads.bits").await.unwrap_or_default();
+                (bits.len() == (g.w * g.h).div_ceil(8))
+                    .then(|| rr_play::traffic::Traffic::new(g, &bits, cfg.cars, 0xca75))
+            }
+            _ => None,
+        };
+        let traffic = match traffic {
+            Some(t) => {
+                let mut meshes = Vec::new();
+                for paint in rr_play::traffic::COLOURS {
+                    let v = rr_play::traffic::car_mesh(paint);
+                    meshes.push(Part {
+                        node: 0,
+                        count: (v.len() / 9) as i32,
+                        vbuf: upload(&gl, GL::ARRAY_BUFFER, &v, GL::STATIC_DRAW)?,
+                        inst: upload(
+                            &gl,
+                            GL::ARRAY_BUFFER,
+                            &vec![0.0; t.cars.len().max(1) * 16],
+                            GL::DYNAMIC_DRAW,
+                        )?,
+                    });
+                }
+                Some((t, meshes))
+            }
+            None => None,
         };
         let hero = match cfg.player[..] {
             [wx, wz, rx, rz, x, z, ref carry @ ..] => {
@@ -956,6 +992,7 @@ impl App {
             actions: cfg.actions.clone(),
             music: cfg.music,
             follow: Default::default(),
+            traffic,
             sky_bits,
             events: Default::default(),
         })
@@ -964,6 +1001,20 @@ impl App {
     /// Puts every moving thing's matrices into its buffer for this frame.
     fn upload_instances(&mut self) {
         let gl = &self.gl;
+        if let Some((t, meshes)) = &self.traffic {
+            for (paint, mesh) in meshes.iter().enumerate() {
+                self.mats.clear();
+                t.instances(paint, &mut self.mats);
+                if !self.mats.is_empty() {
+                    gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
+                    gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                        GL::ARRAY_BUFFER,
+                        0,
+                        &js_sys::Float32Array::from(self.mats.as_slice()),
+                    );
+                }
+            }
+        }
         for part in &self.parts {
             self.mats.clear();
             self.walkers.instances(part.node, &mut self.mats);
@@ -1050,6 +1101,16 @@ impl App {
             bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
             self.drew(12 * b.poses.len() as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
+        }
+        if let Some((t, meshes)) = &self.traffic {
+            for (paint, mesh) in meshes.iter().enumerate() {
+                let n = t.count(paint);
+                if n > 0 {
+                    bind(gl, &mesh.vbuf, Some(&mesh.inst));
+                    self.drew(mesh.count as u64 * n as u64 / 3);
+                    gl.draw_arrays_instanced(GL::TRIANGLES, 0, mesh.count, n as i32);
+                }
+            }
         }
         if let Some((lamps, part)) = &self.lamps {
             bind(gl, &part.vbuf, Some(&part.inst));
@@ -1237,6 +1298,7 @@ impl App {
         self.prof.start(now_ms);
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        let mut hero_guest = None;
         if let Some((hero, ground, _)) = &mut self.hero {
             self.walkers.places(&mut self.others);
             // While knocked down it takes no orders (they are read all the same, so none wait).
@@ -1273,10 +1335,36 @@ impl App {
             let feet = Vec3::new(drawn_at[0], hero.y, drawn_at[1]);
             let moved = Vec3::new(hero.pos[0] - drawn_at[0], 0.0, hero.pos[1] - drawn_at[1]);
             self.hero_draw = Mat4::from_translation(moved) * self.stumble.tilt(feet);
+            // Cars: not through them, and one that cannot stop in time knocks it down.
+            if let Some((t, _)) = &self.traffic {
+                t.push_out(&mut hero.pos);
+                if let Some(way) = t.hits(drawn_at)
+                    && !self.stumble.down()
+                {
+                    self.stumble.fall(way);
+                    if let Some(a) = &mut self.audio {
+                        a.thud(0.0, 1.0);
+                        a.thud(0.3, 0.9);
+                    }
+                }
+            }
             // The crowd makes way for the character (from the next step on).
             self.hero_was = Some(hero.pos);
-            self.walkers.guest(Some((hero.pos, vel)));
+            hero_guest = Some((hero.pos, vel));
         }
+        // The cars drive, stopping for the people (and the character) in their way; the walkers
+        // make way for the character and the cars.
+        if let Some((t, _)) = &mut self.traffic {
+            if self.hero.is_none() {
+                self.walkers.places(&mut self.others);
+            }
+            let mut people = self.others.clone();
+            people.extend(hero_guest.map(|g| g.0));
+            t.step(dt, &people);
+        }
+        let cars: Vec<([f32; 2], [f32; 2])> =
+            self.traffic.iter().flat_map(|(t, _)| t.moving()).collect();
+        self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Crowd, now());
         self.play_rules(dt);
         self.prof.lap(Stage::Rules, now());

@@ -20,10 +20,27 @@ struct Vertex {
     color: [f32; 3],
 }
 
-/// One kind of effect (rain or snow, dust): a box mesh and where each copy is.
+/// One kind of effect (rain or snow, dust), or a car: a mesh and where each copy is.
 struct Effect {
     vbuf: wgpu::Buffer,
     inst: wgpu::Buffer,
+}
+
+/// A mesh (`vertices`) with room for `most` copies.
+fn effect_from(device: &wgpu::Device, vertices: &[f32], most: usize) -> Effect {
+    Effect {
+        vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("mesh"),
+            contents: bytemuck::cast_slice(vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        }),
+        inst: device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("copies"),
+            size: (most.max(1) * 64) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }),
+    }
 }
 
 /// One mesh of the walker, drawn for every robot with the robots' matrices.
@@ -77,6 +94,8 @@ struct Config {
     smooth: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
+    /// How many cars drive on the roads.
+    cars: usize,
     /// The names of the character's actions, and whether the game has music.
     actions: Vec<String>,
     music: bool,
@@ -172,6 +191,7 @@ fn game_config() -> Config {
                     num("lives").map(|l| l as u32),
                 )
             }),
+            cars: get(&c, "cars").and_then(|v| v.as_f64()).unwrap_or(0.0) as usize,
             actions: get(&c, "actions").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -235,6 +255,7 @@ fn game_config() -> Config {
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
+        cars: 0,
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
@@ -457,6 +478,8 @@ struct App {
     detail: bool,
     lamps: Option<(rr_play::lamps::Lamps, Effect, u32)>,
     /// The game's rules and the gems' mesh, and what happened in the last step.
+    /// Cars on the roads, and their meshes (one for each paint).
+    traffic: Option<(rr_play::traffic::Traffic, Vec<Effect>)>,
     /// The camera that follows a walker, and where it has open sky.
     follow: rr_play::Follow,
     sky_bits: Vec<u8>,
@@ -658,6 +681,15 @@ impl App {
                 .filter(|b| b.len() == (g.w * g.h).div_ceil(8))
                 .unwrap_or_default(),
             _ => Vec::new(),
+        };
+        // Cars, when the game has roads for them.
+        let traffic = match walkers.ground() {
+            Some(g) if cfg.cars > 0 => {
+                let bits = fetch("roads.bits").await.unwrap_or_default();
+                (bits.len() == (g.w * g.h).div_ceil(8))
+                    .then(|| rr_play::traffic::Traffic::new(g, &bits, cfg.cars, 0xca75))
+            }
+            _ => None,
         };
         let hero = match cfg.player[..] {
             [wx, wz, rx, rz, x, z, ref carry @ ..] => {
@@ -1031,6 +1063,16 @@ impl App {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
         };
+        let traffic = traffic.map(|t| {
+            let meshes = rr_play::traffic::COLOURS
+                .iter()
+                .map(|paint| {
+                    let v = rr_play::traffic::car_mesh(*paint);
+                    effect_from(&device, &v, t.cars.len())
+                })
+                .collect();
+            (t, meshes)
+        });
         let game = match (&cfg.goal, &hero) {
             (Some((gems, time, lives)), Some(_)) => {
                 let game = rr_play::rules::Game::from_flat(gems, *time, *lives);
@@ -1098,6 +1140,7 @@ impl App {
             actions: cfg.actions.clone(),
             music: cfg.music,
             follow: Default::default(),
+            traffic,
             sky_bits,
             events: Default::default(),
         })
@@ -1151,6 +1194,18 @@ impl App {
             pass.set_vertex_buffer(1, b.inst.slice(..));
             self.drew(12 * b.poses.len() as u64);
             pass.draw(0..36, 0..b.poses.len() as u32);
+        }
+        if let Some((t, meshes)) = &self.traffic {
+            let corners = rr_play::traffic::CORNERS;
+            for (paint, mesh) in meshes.iter().enumerate() {
+                let n = t.count(paint) as u32;
+                if n > 0 {
+                    pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
+                    pass.set_vertex_buffer(1, mesh.inst.slice(..));
+                    self.drew(u64::from(corners) * u64::from(n) / 3);
+                    pass.draw(0..corners, 0..n);
+                }
+            }
         }
         if let Some((lamps, mesh, corners)) = &self.lamps {
             pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
@@ -1329,6 +1384,7 @@ impl App {
         self.prof.start(now_ms);
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        let mut hero_guest = None;
         if let Some((hero, ground, _)) = &mut self.hero {
             self.walkers.places(&mut self.others);
             // While knocked down it takes no orders (they are read all the same, so none wait).
@@ -1365,10 +1421,36 @@ impl App {
             let feet = Vec3::new(drawn_at[0], hero.y, drawn_at[1]);
             let moved = Vec3::new(hero.pos[0] - drawn_at[0], 0.0, hero.pos[1] - drawn_at[1]);
             self.hero_draw = Mat4::from_translation(moved) * self.stumble.tilt(feet);
+            // Cars: not through them, and one that cannot stop in time knocks it down.
+            if let Some((t, _)) = &self.traffic {
+                t.push_out(&mut hero.pos);
+                if let Some(way) = t.hits(drawn_at)
+                    && !self.stumble.down()
+                {
+                    self.stumble.fall(way);
+                    if let Some(a) = &mut self.audio {
+                        a.thud(0.0, 1.0);
+                        a.thud(0.3, 0.9);
+                    }
+                }
+            }
             // The crowd makes way for the character (from the next step on).
             self.hero_was = Some(hero.pos);
-            self.walkers.guest(Some((hero.pos, vel)));
+            hero_guest = Some((hero.pos, vel));
         }
+        // The cars drive, stopping for the people (and the character) in their way; the walkers
+        // make way for the character and the cars.
+        if let Some((t, _)) = &mut self.traffic {
+            if self.hero.is_none() {
+                self.walkers.places(&mut self.others);
+            }
+            let mut people = self.others.clone();
+            people.extend(hero_guest.map(|g| g.0));
+            t.step(dt, &people);
+        }
+        let cars: Vec<([f32; 2], [f32; 2])> =
+            self.traffic.iter().flat_map(|(t, _)| t.moving()).collect();
+        self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Crowd, now());
         self.play_rules(dt);
         self.prof.lap(Stage::Rules, now());
@@ -1383,6 +1465,16 @@ impl App {
             mats.clear();
             self.walkers.instances(part.node, &mut mats);
             self.queue.write_buffer(buf, 0, bytemuck::cast_slice(&mats));
+        }
+        if let Some((t, meshes)) = &self.traffic {
+            for (paint, mesh) in meshes.iter().enumerate() {
+                mats.clear();
+                t.instances(paint, &mut mats);
+                if !mats.is_empty() {
+                    self.queue
+                        .write_buffer(&mesh.inst, 0, bytemuck::cast_slice(&mats));
+                }
+            }
         }
         self.prof.lap(Stage::Upload, now());
         #[cfg(feature = "physics")]
