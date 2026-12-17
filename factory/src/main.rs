@@ -12,13 +12,15 @@ const HELP: &str = "rr - Rustreal factory: build a game from a recipe
 USAGE:
   rr check <recipe.toml>             check the recipe and say in plain words what it will build
   rr build <recipe.toml> -o <dir>    build the game into <dir> (open <dir>/index.html via any web server)
+  rr serve <dir> [page]              serve <dir> to this computer's browser and open [page] in it
 
 BUILD OPTIONS:
   --player <dir>     the built player (default: players/thin/pkg, made by scripts/build-player.sh);
                      games with [physics] use the same path with -physics added
   --fl0wers <path>   Fl0wers program   (else env RR_FL0WERS, else `fl0wers` on PATH)
-  --kimilti <path>   kımıltı program   (else env RR_KIMILTI, else `kimilti` on PATH)
-  --sculta <path>    Sculta-TR program (else env RR_SCULTA or SCULTA, else what kımıltı finds)
+  --kimilti <path>   kımıltı program   (else env RR_KIMILTI, else one beside rr, else `kimilti` on PATH)
+  --sculta <path>    Sculta-TR program (else env RR_SCULTA or SCULTA, else one beside rr, else what
+                     kımıltı finds)
 
 Exit codes: 0 ok, 1 recipe or tool error, 2 bad command line.";
 
@@ -59,6 +61,10 @@ struct Recipe {
     /// "haydut"): chasers dressed as one (`chaser_look`, or told on the "anlat" page) walk in it.
     #[serde(default)]
     bodies: std::collections::BTreeMap<String, PathBuf>,
+    /// Other characters the player may play as instead, by name ("tavşan", "köpek"): each a
+    /// model with its own clips, as `[player]` has them.
+    #[serde(default)]
+    characters: std::collections::BTreeMap<String, Player>,
 }
 
 /// A thing of the game's own, placed by the factory.
@@ -371,6 +377,10 @@ struct Player {
     /// A helicopter parked near the start, for the character to fly.
     #[serde(default)]
     heli: bool,
+    /// How fast its walk and its run go, metres per second, when its feet cannot tell (a
+    /// four-legged model whose front feet touch the ground too): it faces +x in kımıltı.
+    walk_speed: Option<f32>,
+    run_speed: Option<f32>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -546,6 +556,18 @@ fn load(path: &Path) -> Result<Recipe, String> {
         is_kimilti(dir, "player", &p.model)?;
         if p.actions.len() > 9 {
             return Err("player: up to 9 actions, one for each number key".into());
+        }
+    }
+    for (name, c) in &r.characters {
+        if r.player.is_none() {
+            return Err("characters: they need a [player]".into());
+        }
+        if name.is_empty() || name.contains(['"', '\\']) {
+            return Err(format!("characters: {name:?} is not a name"));
+        }
+        is_kimilti(dir, &format!("characters.{name}"), &c.model)?;
+        if c.actions.len() > 9 {
+            return Err(format!("characters.{name}: up to 9 actions"));
         }
     }
     if r.camera.view == View::Crowd && r.crowd.is_empty() {
@@ -794,7 +816,123 @@ fn tool(flag: Option<&str>, vars: &[&str], name: &str) -> String {
             vars.iter()
                 .find_map(|v| env::var(v).ok().filter(|s| !s.is_empty()))
         })
+        .or_else(|| beside(name))
         .unwrap_or_else(|| name.to_string())
+}
+
+/// A program of that name in the same folder as `rr` itself (as the ready-to-share package has
+/// kımıltı and Sculta-TR), if there is one.
+fn beside(name: &str) -> Option<String> {
+    let me = env::current_exe().ok()?;
+    let p = me
+        .parent()?
+        .join(format!("{name}{}", env::consts::EXE_SUFFIX));
+    p.is_file().then(|| p.to_string_lossy().into_owned())
+}
+
+/// Serves `root` to this computer's browser only (127.0.0.1), on the first free port from 8767,
+/// and opens `start` (a path under it) in the browser. Runs until it is closed.
+fn serve(root: &Path, start: &str) -> Result<(), String> {
+    use std::io::{BufRead, BufReader, Write};
+    let root = root
+        .canonicalize()
+        .map_err(|e| format!("{}: {e}", root.display()))?;
+    let listener = (8767..8800)
+        .find_map(|port| std::net::TcpListener::bind(("127.0.0.1", port)).ok())
+        .ok_or("no free port between 8767 and 8800")?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let url = format!("http://127.0.0.1:{port}/{}", start.trim_start_matches('/'));
+    println!("Rustreal açık: {url}\n(Bu pencereyi kapatınca durur.)");
+    open_browser(&url);
+    for stream in listener.incoming().flatten() {
+        let root = root.clone();
+        std::thread::spawn(move || {
+            let mut stream = stream;
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).is_err() {
+                return;
+            }
+            let path = line.split_whitespace().nth(1).unwrap_or("/");
+            let (status, kind, body) = match file_for(&root, path) {
+                Some(f) => match fs::read(&f) {
+                    Ok(b) => ("200 OK", content_type(&f), b),
+                    Err(_) => ("404 Not Found", "text/plain", b"not found".to_vec()),
+                },
+                None => ("404 Not Found", "text/plain", b"not found".to_vec()),
+            };
+            let head = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(head.as_bytes());
+            let _ = stream.write_all(&body);
+        });
+    }
+    Ok(())
+}
+
+/// The file a request's path names under `root`: its query taken off, %-escapes read, never
+/// outside `root`; a folder gives its index.html.
+fn file_for(root: &Path, path: &str) -> Option<PathBuf> {
+    let path = path.split(['?', '#']).next()?;
+    let mut bytes = Vec::new();
+    let raw = path.as_bytes();
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == b'%' && i + 2 < raw.len() {
+            let hex = std::str::from_utf8(&raw[i + 1..i + 3]).ok()?;
+            bytes.push(u8::from_str_radix(hex, 16).ok()?);
+            i += 3;
+        } else {
+            bytes.push(raw[i]);
+            i += 1;
+        }
+    }
+    let path = String::from_utf8(bytes).ok()?;
+    let mut f = root.to_path_buf();
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        if part == ".." || part.contains('\\') || part.contains(':') {
+            return None;
+        }
+        f.push(part);
+    }
+    if f.is_dir() {
+        f.push("index.html");
+    }
+    f.is_file().then_some(f)
+}
+
+fn content_type(f: &Path) -> &'static str {
+    match f.extension().and_then(|e| e.to_str()).unwrap_or("") {
+        "html" => "text/html; charset=utf-8",
+        "js" => "text/javascript; charset=utf-8",
+        "wasm" => "application/wasm",
+        "json" | "webmanifest" => "application/json",
+        "png" => "image/png",
+        "css" => "text/css",
+        "txt" | "md" | "toml" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+/// Opens `url` in the computer's own browser.
+fn open_browser(url: &str) {
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", "start", "", url]);
+        c
+    } else if cfg!(target_os = "macos") {
+        let mut c = Command::new("open");
+        c.arg(url);
+        c
+    } else {
+        let mut c = Command::new("xdg-open");
+        c.arg(url);
+        c
+    };
+    if c.spawn().is_err() {
+        println!("Tarayıcıda şunu aç: {url}");
+    }
 }
 
 fn run(what: &str, mut cmd: Command) -> Result<(), String> {
@@ -1015,11 +1153,20 @@ fn cast(m: &mut rr_format::Model, p: &Player) -> Result<([[f32; 2]; 2], Vec<f32>
         carry.push(far);
     }
     (m.clips, m.show) = (clips, rr_format::Show::default());
-    let speeds = [1, 2].map(|c| rr_play::ground_speed(m, c));
+    let mut speeds = [1, 2].map(|c| rr_play::ground_speed(m, c));
+    for (s, given) in speeds.iter_mut().zip([p.walk_speed, p.run_speed]) {
+        if let Some(v) = given {
+            if !(0.2..=20.0).contains(&v) {
+                return Err(format!("player: speeds go from 0.2 to 20 m/s, not {v}"));
+            }
+            *s = [v, 0.0];
+        }
+    }
     for (name, v) in [(&p.walk, speeds[0]), (&p.run, speeds[1])] {
         if !(0.2..=20.0).contains(&v[0].hypot(v[1])) {
             return Err(format!(
-                "player: clip {name:?} should walk on the spot (in kımıltı: yürü or koş with no distance)"
+                "player: clip {name:?} should walk on the spot (in kımıltı: yürü or koş with no distance); its feet go {:.2} m/s",
+                v[0].hypot(v[1])
             ));
         }
     }
@@ -1568,6 +1715,36 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             names.join(","),
             p.heli
         );
+        // Others to play as: each its own model, starting at the same place.
+        let mut others = Vec::new();
+        for (k, (name, c)) in r.characters.iter().enumerate() {
+            let mut m = model(&format!("character {name}"), &c.model)?;
+            let ([w, n], carry) = cast(&mut m, c)?;
+            files.push((
+                leak(format!("hero-{k}.rra.gz")),
+                gzip(&rr_format::encode_model(&m)),
+            ));
+            let numbers: Vec<String> = [w[0], w[1], n[0], n[1], x, z]
+                .iter()
+                .chain(&carry)
+                .map(|v| format!("{v:.3}"))
+                .collect();
+            let names: Vec<String> = m.clips[3..].iter().map(|c| json_str(&c.name)).collect();
+            eprintln!(
+                "  {name} walks {:.2} m/s, runs {:.2} m/s",
+                w[0].hypot(w[1]),
+                n[0].hypot(n[1])
+            );
+            others.push(format!(
+                "{{\"name\":{},\"file\":\"hero-{k}.rra\",\"player\":[{}],\"actions\":[{}]}}",
+                json_str(name),
+                numbers.join(","),
+                names.join(",")
+            ));
+        }
+        if !others.is_empty() {
+            hero += &format!(",\"characters\":[{}]", others.join(","));
+        }
         if let Some(goal) = &r.goal {
             let run = n[0].hypot(n[1]);
             let (gems, secs) = if goal.reach {
@@ -1951,6 +2128,20 @@ fn main() -> ExitCode {
         println!("rr {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
+    if cmd == "serve" {
+        let (root, start) = match rest {
+            [root] => (root.as_str(), ""),
+            [root, start] => (root.as_str(), start.as_str()),
+            _ => return usage("serve needs a folder (and a page in it to open)"),
+        };
+        return match serve(Path::new(root), start) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("serve error: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
     let mut recipe = None;
     let mut flags = std::collections::HashMap::new();
     let mut it = rest.iter();
@@ -2002,11 +2193,15 @@ fn main() -> ExitCode {
                     &["RR_KIMILTI"],
                     "kimilti",
                 ),
-                sculta: flags.get("--sculta").cloned().or_else(|| {
-                    ["RR_SCULTA", "SCULTA"]
-                        .iter()
-                        .find_map(|v| env::var(v).ok())
-                }),
+                sculta: flags
+                    .get("--sculta")
+                    .cloned()
+                    .or_else(|| {
+                        ["RR_SCULTA", "SCULTA"]
+                            .iter()
+                            .find_map(|v| env::var(v).ok())
+                    })
+                    .or_else(|| beside("sculta")),
             };
             eprint!("{}", summary(&r));
             match build(&recipe, &r, &o) {
@@ -2024,6 +2219,23 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn served_files_stay_in_their_folder() {
+        let root = std::env::temp_dir().join("rr-serve-test");
+        fs::create_dir_all(root.join("oyun")).unwrap();
+        fs::write(root.join("oyun/index.html"), "x").unwrap();
+        fs::write(root.join("a b.js"), "x").unwrap();
+        assert_eq!(
+            file_for(&root, "/oyun/?p=1"),
+            Some(root.join("oyun/index.html"))
+        );
+        assert_eq!(file_for(&root, "/a%20b.js"), Some(root.join("a b.js")));
+        assert_eq!(file_for(&root, "/../etc/passwd"), None);
+        assert_eq!(file_for(&root, "/%2e%2e/x"), None);
+        assert_eq!(file_for(&root, "/yok.js"), None);
+        assert_eq!(content_type(Path::new("rr_bg.wasm")), "application/wasm");
+    }
 
     #[test]
     fn base64_matches_known_values() {

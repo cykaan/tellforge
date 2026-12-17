@@ -316,7 +316,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     document.body.classList.add('play');
   };
   // The editor. `plan` is the told game; `player` the character's numbers (its start at 4 and 5).
-  const editor = (plan, player, looks) => {
+  const editor = (plan, player, looks, who = []) => {
     document.body.classList.add('editing');
     $('edit').hidden = false;
     // The told things, from the rules' own lines; placed ones have x y z, others "@metres".
@@ -385,6 +385,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         choosing = kind; say(kind === 'zone' ? 'Hangi yer? Seç.' : 'Hangi eşya? Seç.'); tools();
       }));
       add('item'); add('zone');
+      // Who to play as: a person, or one of the game's other characters (a rabbit, a dog).
+      if (who.length) {
+        const all = ['insan', ...who], now = plan.play_as || 'insan';
+        const ICONS = { 'insan': '🧍', 'tavşan': '🐇', 'köpek': '🐕', 'kedi': '🐈' };
+        box.append(button('Karakter: ' + (ICONS[now] || '') + ' ' + now, () => {
+          const next = all[(all.indexOf(now) + 1) % all.length];
+          plan.play_as = next === 'insan' ? null : next;
+          say('Oynayacağın karakter: ' + next + '. Değiştirmek için yine dokun.'); tools();
+        }));
+      }
       box.append(button('Kurallar (' + rules.length + ')', () => { ruling = true; tools(); }));
       box.append(button('Geri al', () => {
         const last = undo.pop();
@@ -611,10 +621,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       try { plan = JSON.parse(told); for (const k in plan) { if (plan[k] === null) delete c[k]; else c[k] = plan[k]; } }
       catch (e) { $('msg').textContent = 'Anlatılan oyun okunamadı'; }
     }
+    // Playing as someone else (a rabbit, a dog): their model, moves and speeds.
+    const as = c.play_as && (c.characters || []).find(x => x.name === c.play_as);
+    if (as) { c.player = as.player; c.actions = as.actions; c.hero_file = as.file; }
     // The editor: the map from above, things placed by tapping, then played.
     if (plan && plan.edit) {
       const body = { ...g.config, ...c };
-      editor(plan, body.player, body.looks);
+      editor(plan, body.player, body.looks, (g.config.characters || []).map(x => x.name));
       delete c.player; delete c.goal; delete c.script; delete c.chasers;
       c.near = false; c.walkers = Math.min(c.walkers || 20, 20);
     }

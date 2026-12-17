@@ -59,3 +59,31 @@ hayalet = "../../bodies/hayalet.kimilti"
 haydut = "../../bodies/haydut.kimilti"
 "köpek" = "../../bodies/kopek.kimilti"
 kedi = "../../bodies/kedi.kimilti"
+
+# Others to play as, told on the anlat page ("tavşan olarak oynayayım") or chosen in its editor.
+[characters."tavşan"]
+model = "../../karakterler/tavsan.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 0.9   # its front feet touch the ground too: speeds given
+run_speed = 3.3
+
+[characters."köpek"]
+model = "../../karakterler/kopek.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 1.0   # its front feet touch the ground too: speeds given
+run_speed = 4.8
+
+[characters."kedi"]
+model = "../../karakterler/kedi.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 0.8   # its front feet touch the ground too: speeds given
+run_speed = 3.3
