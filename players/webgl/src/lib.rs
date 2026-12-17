@@ -381,6 +381,17 @@ float surface(vec3 p, vec3 n, float far, vec3 col) {
 }
 uniform vec4 lamps[12];
 uniform vec3 lamp_colour;
+uniform float clock; // seconds, for water that moves
+// Water (its own colour, set in rr_play::built::WATER): little waves that move and catch the sun
+// and the sky.
+bool is_water(vec3 col) { return all(lessThan(abs(col - vec3(0.16, 0.36, 0.55)), vec3(0.004))); }
+vec3 waves(vec3 p) {
+    vec3 a = vec3(p.x * 0.35 + clock * 0.6, clock * 0.2, p.z * 0.35 - clock * 0.4);
+    vec3 b = vec3(p.x * 1.1 - clock * 0.9, clock * 0.3, p.z * 1.3 + clock * 0.7);
+    float dx = (noise3(a) - noise3(a + vec3(0.5, 0.0, 0.0))) * 0.9 + (noise3(b) - noise3(b + vec3(0.3, 0.0, 0.0))) * 0.4;
+    float dz = (noise3(a) - noise3(a + vec3(0.0, 0.0, 0.5))) * 0.9 + (noise3(b) - noise3(b + vec3(0.0, 0.0, 0.3))) * 0.4;
+    return normalize(vec3(dx, 1.0, dz));
+}
 uniform float night;
 // Light from the nearest street lamps (none by day: their strengths are 0).
 vec3 lamplight(vec3 n) {
@@ -409,6 +420,8 @@ float sunlit() {
 }
 void main() {
     vec3 n = normalize(v_normal);
+    bool water = is_water(v_color);
+    if (water) n = waves(v_world);
     float d = max(dot(n, sun), 0.0);
     float lit = d > 0.0 ? sunlit() : 0.0;
     vec3 around = mix(ground, sky_top, n.y * 0.5 + 0.5) * 0.55;
@@ -418,6 +431,14 @@ void main() {
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(v_color.r, max(v_color.g, v_color.b)) > 1.0)
         c = night > 0.5 ? v_color * 0.5 : v_color * (0.35 * (around + d * lit * sun_colour) + 0.12);
+    if (water) {
+        // The sky in it (more at a low look), and the sun's glint.
+        vec3 to_eye = normalize(eye - v_world);
+        float fres = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
+        c = mix(c, sky_horizon * 0.9, 0.15 + 0.5 * fres);
+        float glint = pow(max(dot(reflect(-sun, n), to_eye), 0.0), 160.0);
+        c += sun_colour * glint * lit * 1.2;
+    }
     float dist = length(v_world - eye) * fog;
     c = mix(c, sky_horizon, 1.0 - exp(-dist * dist));
     // Model colours are linear; the screen wants sRGB (wgpu does this step by itself).
@@ -479,6 +500,7 @@ void main() {
 /// The scene's program and the places of its per-frame settings.
 struct Shading {
     prog: WebGlProgram,
+    clock: WebGlUniformLocation,
     view_proj: WebGlUniformLocation,
     light_vp: WebGlUniformLocation,
     eye: WebGlUniformLocation,
@@ -605,6 +627,8 @@ struct App {
     /// The pits' lids (see `LID_VS`): their program and where its view goes, the mesh and how
     /// many corners.
     lids: (WebGlProgram, WebGlUniformLocation, WebGlBuffer, i32),
+    /// The views the lids are drawn in this frame: the sun's, the camera's.
+    lid_view: [Mat4; 2],
     lifts: [rr_play::built::Lifts; 2],
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
@@ -1062,6 +1086,7 @@ impl App {
             if cfg.shadows { 1.0 } else { 0.0 },
         );
         let main = Shading {
+            clock: place(&prog, "clock")?,
             view_proj: place(&prog, "view_proj")?,
             light_vp: place(&prog, "light_vp")?,
             eye: place(&prog, "eye")?,
@@ -1408,6 +1433,7 @@ impl App {
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
             lids,
+            lid_view: [Mat4::IDENTITY; 2],
             lifts: Default::default(),
             mark_cap,
             script,
@@ -1534,16 +1560,26 @@ impl App {
             self.drew(u64::from(count) / 3);
             gl.draw_arrays(GL::TRIANGLES, first as i32, count as i32);
         }
-        // Pits: the map's ground over them is marked far away, so they show through it.
-        if !shadow && self.lids.3 > 0 {
+        // Pits: the map's ground over them is marked far away, so they show through it (and, in
+        // the sun's view, so it casts no shadow into them).
+        if self.lids.3 > 0 {
             gl.use_program(Some(&self.lids.0));
+            gl.uniform_matrix4fv_with_f32_array(
+                Some(&self.lids.1),
+                false,
+                &self.lid_view[usize::from(!shadow)].to_cols_array(),
+            );
             gl.color_mask(false, false, false, false);
             gl.depth_func(GL::ALWAYS);
             bind(gl, &self.lids.2, None);
             gl.draw_arrays(GL::TRIANGLES, 0, self.lids.3);
             gl.depth_func(GL::LESS);
             gl.color_mask(true, true, true, true);
-            gl.use_program(Some(&self.main.prog));
+            gl.use_program(Some(if shadow {
+                &self.shadow.prog
+            } else {
+                &self.main.prog
+            }));
         }
         // Walkers near the camera in full (they also cast shadows), the rest plainly.
         let (near, all) = (self.walkers.shaded(), self.walkers.drawn());
@@ -1858,10 +1894,11 @@ impl App {
         }
         // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
         if let Some(g) = self.walkers.ground_mut() {
-            self.lifts[0].apply(g, &self.built);
+            self.lifts[0].apply(g, &self.built, false);
         }
+        // The character wades into water (down to its chest) where walkers may not go.
         if let Some((_, ground, _)) = &mut self.hero {
-            self.lifts[1].apply(ground, &self.built);
+            self.lifts[1].apply(ground, &self.built, true);
         }
         for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
@@ -1883,14 +1920,21 @@ impl App {
             }
         }
         if let Some((_, ground, _)) = &mut self.hero {
-            let rects: Vec<[f32; 4]> = self.built[self.built_blocked..]
+            let new = &self.built[self.built_blocked..];
+            let rects: Vec<[f32; 4]> = new
                 .iter()
+                .flat_map(|p| p.rects_among(&self.built))
+                .collect();
+            // Water is in the walkers' way, not the character's: it swims.
+            let dry: Vec<[f32; 4]> = new
+                .iter()
+                .filter(|p| !rr_play::built::is_water(p))
                 .flat_map(|p| p.rects_among(&self.built))
                 .collect();
             self.built_blocked = self.built.len();
             if !rects.is_empty() {
                 self.walkers.block(&rects);
-                let cells: usize = rects
+                let cells: usize = dry
                     .iter()
                     .map(|r| ground.block([r[0], r[1]], [r[2], r[3]]))
                     .sum();
@@ -2384,6 +2428,7 @@ impl App {
         rr_play::edit::serve_page(vp, eye, self.walkers.ground(), (self.map_lo, self.map_hi));
         self.move_effects(dt, at, eye);
         self.prof.lap(Stage::Rules, now());
+        self.lid_view = [light_vp, vp];
         let gl = &self.gl;
 
         // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
@@ -2411,6 +2456,7 @@ impl App {
         gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
         gl.use_program(Some(&self.main.prog));
         gl.uniform_matrix4fv_with_f32_array(Some(&self.main.view_proj), false, &vp.to_cols_array());
+        gl.uniform1f(Some(&self.main.clock), ((now() / 1000.0) % 3600.0) as f32);
         gl.uniform_matrix4fv_with_f32_array(
             Some(&self.main.light_vp),
             false,
@@ -2420,11 +2466,6 @@ impl App {
         if let (true, Some((lamps, _))) = (self.night, &self.lamps) {
             let lit = lamps.nearest(at);
             gl.uniform4fv_with_f32_array(Some(&self.main.lamps), lit.as_flattened());
-        }
-        if self.lids.3 > 0 {
-            gl.use_program(Some(&self.lids.0));
-            gl.uniform_matrix4fv_with_f32_array(Some(&self.lids.1), false, &vp.to_cols_array());
-            gl.use_program(Some(&self.main.prog));
         }
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.tex));
