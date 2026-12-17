@@ -50,11 +50,11 @@ Coast, forest, village, city centre, each with tags, so a description picks the 
 What Unity and Unreal let people do that Rustreal does not yet, in the order we take them (the
 first three bring "make the game you want" closest):
 
-1. **Rules of your own** (in progress): "when this happens, do that" blocks: things to take
+1. **Rules of your own** (done 2026-12-17: in recipes, and told in plain Turkish on the "anlat"
+   page; more to come: opening a way, weather and night, a score): "when this happens, do that" blocks: things to take
    and places to reach, named by the game; when one is taken or reached, or after a while, or when
-   caught, show or hide things, say something, add lives or time, send chasers, win or lose. In
-   recipes first, then from plain Turkish.
-2. **An editor**: put things, goals and chasers on the map by tapping, instead of only where the
+   caught, show or hide things, say something, add lives or time, send chasers, win or lose.
+2. **An editor** (next): put things, goals and chasers on the map by tapping, instead of only where the
    factory puts them.
 3. **Any model**: a model made in Sculta-TR and moved in kımıltı used as a character or a thing in
    the game; driving, weapons, animals, flying come with it.

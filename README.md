@@ -170,6 +170,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 27: the character's actions land](docs/measurements/2026-12-17-hits.md)
 - [Measurement 28: crowds that differ, game controllers, pausing](docs/measurements/2026-12-17-variety-pad-pause.md)
 - [Measurement 29: rules of the game's own](docs/measurements/2026-12-17-rule-blocks.md)
+- [Measurement 30: rules told in plain Turkish](docs/measurements/2026-12-17-told-rules.md)
 
 ## Data in the example games
 
