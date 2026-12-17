@@ -11,6 +11,52 @@ pub const GROUND: [f32; 3] = [0.34, 0.30, 0.25];
 /// Sunlight, a little warm.
 pub const SUN_COLOUR: [f32; 3] = [1.0, 0.95, 0.86];
 
+/// The sky's colours and how hazy the air is, for the weather.
+#[derive(Clone, Copy, Debug)]
+pub struct Sky {
+    pub top: [f32; 3],
+    pub horizon: [f32; 3],
+    pub ground: [f32; 3],
+    pub sun: [f32; 3],
+    /// Haze the weather adds, per metre (on top of the clear sky's).
+    pub mist: f32,
+    /// How bright the sun's glow in the sky is (none behind rain clouds).
+    pub glow: f32,
+}
+
+impl Sky {
+    /// Clear and blue; grey and dim under rain; pale, bright and white-hazy with snow.
+    pub fn of(weather: Option<crate::effects::Weather>) -> Sky {
+        use crate::effects::Weather;
+        match weather {
+            None => Sky {
+                top: SKY_TOP,
+                horizon: SKY_HORIZON,
+                ground: GROUND,
+                sun: SUN_COLOUR,
+                mist: 0.0,
+                glow: 0.8,
+            },
+            Some(Weather::Rain) => Sky {
+                top: [0.36, 0.39, 0.44],
+                horizon: [0.55, 0.58, 0.61],
+                ground: [0.30, 0.29, 0.28],
+                sun: [0.30, 0.31, 0.33],
+                mist: 0.0015,
+                glow: 0.0,
+            },
+            Some(Weather::Snow) => Sky {
+                top: [0.62, 0.66, 0.72],
+                horizon: [0.84, 0.86, 0.89],
+                ground: [0.62, 0.62, 0.66],
+                sun: [0.50, 0.52, 0.55],
+                mist: 0.0022,
+                glow: 0.1,
+            },
+        }
+    }
+}
+
 /// Texels on a side of the shadow map.
 pub const SHADOW_SIZE: u32 = 2048;
 

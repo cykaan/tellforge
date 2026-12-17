@@ -49,8 +49,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
   // game.js comes from the factory: the recipe's settings plus the model files.
   const $ = id => document.getElementById(id), samples = [];
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
-  const flat = h.includes('flat');
-  const set = (nn, nr, fl = flat) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : ''); location.reload(); };
+  const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
+  const set = (nn, nr, fl = flat, w = sky) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : ''); location.reload(); };
   const hint = matchMedia('(pointer:fine)').matches
     ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
     : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
@@ -155,6 +155,11 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     const sh = document.createElement('button');
     sh.textContent = c.shadows === false ? 'Gölge: kapalı' : 'Gölge: açık';
     sh.onclick = () => set(c.walkers, c.near, c.shadows !== false); $('btns').append(sh);
+    // The weather: the page's choice over the recipe's, round and round.
+    const now = sky || (c.weather ? c.weather[0] : 'clear'), next = { clear: 'rain', rain: 'snow', snow: 'clear' }[now];
+    const wb = document.createElement('button');
+    wb.textContent = 'Hava: ' + { clear: 'açık', rain: 'yağmur', snow: 'kar' }[now];
+    wb.onclick = () => set(c.walkers, c.near, c.shadows === false, next); $('btns').append(wb);
     // A test page may carry the other player in a "wgpu" folder: one button switches between them.
     if (g.config.compare) {
       const inWgpu = location.pathname.includes('/wgpu/');

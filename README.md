@@ -34,6 +34,10 @@ shadows = false              # sun shadows are on unless turned off
 
 [sound]                      # optional; made on the spot, no sound files
 ambient = "wind"             # "city" (the default), "wind" or "none"; on = false: no sound
+
+[weather]                    # optional
+kind = "rain"                # "clear" (the default), "rain" or "snow"; also yağmur, kar
+amount = 0.7                 # 0 to 1
 ```
 
 ```sh
@@ -84,6 +88,8 @@ from the clips themselves, so its feet do not slide. Full example:
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
   uses it to find the ground walkers can use
 - `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
+- `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
+- `players/common/src/pieces.rs`: the map in squares, so only the squares in view are drawn
 - `players/audio`: sound made on the spot in the browser (footsteps, bumps, the sound of the
   place); `players/common/src/sound.rs` finds when feet touch the ground
 - `nav`: the ground as a grid, the way from here to there, and a crowd that keeps going places
@@ -104,6 +110,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 9: sun shadows, sky and haze](docs/measurements/2026-12-16-light.md)
 - [Measurement 10: sound](docs/measurements/2026-12-17-sound.md)
 - [Measurement 11: leaving out what is not seen](docs/measurements/2026-12-17-unseen.md)
+- [Measurement 12: rain, snow and dust](docs/measurements/2026-12-17-weather.md)
 
 ## License
 

@@ -19,6 +19,12 @@ struct Vertex {
     color: [f32; 3],
 }
 
+/// One kind of effect (rain or snow, dust): a box mesh and where each copy is.
+struct Effect {
+    vbuf: wgpu::Buffer,
+    inst: wgpu::Buffer,
+}
+
 /// One mesh of the walker, drawn for every robot with the robots' matrices.
 struct Part {
     node: usize,
@@ -61,6 +67,18 @@ struct Config {
     spots: Vec<[f32; 2]>,
     /// Walking speed when the game has a ground file: walkers then find their own way.
     speed: Option<f32>,
+    /// Rain or snow and how much of it (0 to 1); `None`: a clear sky.
+    weather: Option<(rr_play::effects::Weather, f32)>,
+}
+
+/// The weather: the page's address over the recipe's.
+fn weather_asked(
+    recipe: Option<(rr_play::effects::Weather, f32)>,
+) -> Option<(rr_play::effects::Weather, f32)> {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::effects::asked(&hash, recipe)
 }
 
 fn game_config() -> Config {
@@ -99,6 +117,11 @@ fn game_config() -> Config {
                 )
             }),
             speed: get(&c, "speed").and_then(|v| v.as_f64()).map(|v| v as f32),
+            weather: weather_asked(get(&c, "weather").and_then(|v| {
+                let v = js_sys::Array::from(&v);
+                let kind = rr_play::effects::Weather::named(&v.get(0).as_string()?)?;
+                Some((kind, v.get(1).as_f64().unwrap_or(1.0) as f32))
+            })),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -143,6 +166,7 @@ fn game_config() -> Config {
         boxes: None,
         spots: Vec::new(),
         speed: None,
+        weather: weather_asked(None),
     }
 }
 
@@ -151,7 +175,7 @@ const SHADER: &str = r#"
 // sky and the ground, haze in the distance, a sky that fades to the horizon.
 struct Globals {
     view_proj: mat4x4<f32>, light_vp: mat4x4<f32>, inv_vp: mat4x4<f32>,
-    sun: vec4<f32>,
+    sun: vec4<f32>,          // w: how bright the sun's glow in the sky is
     eye: vec4<f32>,          // w: how thick the haze is
     sky_top: vec4<f32>,      // w: one shadow-map texel
     sky_horizon: vec4<f32>,  // w: 1 with shadows, 0 without
@@ -228,7 +252,7 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) dir: vec3<f32> 
 @fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
     let d = normalize(i.dir);
     var c = mix(g.sky_horizon.xyz, g.sky_top.xyz, pow(clamp(d.y, 0.0, 1.0), 0.6));
-    c += vec3<f32>(1.0, 0.9, 0.7) * pow(max(dot(d, g.sun.xyz), 0.0), 300.0) * 0.8;
+    c += vec3<f32>(1.0, 0.9, 0.7) * pow(max(dot(d, g.sun.xyz), 0.0), 300.0) * g.sun.w;
     return vec4<f32>(c, 1.0);
 }
 "#;
@@ -292,6 +316,11 @@ struct App {
     played: [u32; 2],
     #[cfg(feature = "physics")]
     bumped: Vec<([f32; 3], f32)>,
+    /// Rain or snow and dust (drawn in the picture only, not the sun's view).
+    effects: rr_play::effects::Effects,
+    flakes: Effect,
+    dust: Effect,
+    rain: f32,
 }
 
 fn now() -> f64 {
@@ -733,6 +762,32 @@ impl App {
             cache: None,
         });
         let depth = depth_view(&device, w, h);
+        let effects = rr_play::effects::Effects::new(
+            cfg.weather.map(|w| w.0),
+            cfg.weather.map_or(0.0, |w| w.1),
+        );
+        let effect = |colour: [f32; 3], most: usize| Effect {
+            vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("effect"),
+                contents: bytemuck::cast_slice(&rr_play::effects::cube(colour)),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+            inst: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("effect instances"),
+                size: (most.max(1) * 64) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+        };
+        let flakes = effect(
+            effects.weather().map_or([1.0; 3], |w| w.colour()),
+            effects.flake_count(),
+        );
+        let dust = effect(rr_play::effects::DUST, rr_play::effects::MOST_DUST);
+        let rain = match cfg.weather {
+            Some((rr_play::effects::Weather::Rain, amount)) => amount,
+            _ => 0.0,
+        };
         Ok(App {
             surface,
             device,
@@ -774,6 +829,10 @@ impl App {
             played: [0; 2],
             #[cfg(feature = "physics")]
             bumped: Vec::new(),
+            effects,
+            flakes,
+            dust,
+            rain,
         })
     }
 
@@ -805,6 +864,42 @@ impl App {
             pass.set_vertex_buffer(1, b.inst.slice(..));
             pass.draw(0..36, 0..b.poses.len() as u32);
         }
+        // Rain, snow and dust cast no shadow.
+        if !shadow {
+            for (e, n) in [
+                (&self.flakes, self.effects.flake_count()),
+                (&self.dust, self.effects.dust_count()),
+            ] {
+                if n > 0 {
+                    pass.set_vertex_buffer(0, e.vbuf.slice(..));
+                    pass.set_vertex_buffer(1, e.inst.slice(..));
+                    pass.draw(0..36, 0..n as u32);
+                }
+            }
+        }
+    }
+
+    /// Rain or snow around what the camera looks at, and dust where boxes landed.
+    fn move_effects(&mut self, dt: f32, at: Vec3, eye: Vec3) {
+        #[cfg(feature = "physics")]
+        if let Some(b) = &self.boxes {
+            for (p, hard) in &self.bumped {
+                self.effects.puff(Vec3::from(*p), *hard, b.size);
+            }
+        }
+        self.effects.update(dt, at, eye);
+        let mut mats = Vec::new();
+        self.effects.flakes(&mut mats);
+        if !mats.is_empty() {
+            self.queue
+                .write_buffer(&self.flakes.inst, 0, bytemuck::cast_slice(&mats));
+        }
+        mats.clear();
+        self.effects.dust(&mut mats);
+        if !mats.is_empty() {
+            self.queue
+                .write_buffer(&self.dust.inst, 0, bytemuck::cast_slice(&mats));
+        }
     }
 
     /// This frame's sounds: footsteps and bumps near the camera, heard from where the camera is.
@@ -820,6 +915,11 @@ impl App {
             && let Some(kind) = self.ambient
         {
             self.audio = rr_audio::Audio::attach(kind);
+            if let Some(a) = &mut self.audio
+                && self.rain > 0.0
+            {
+                a.rain(self.rain);
+            }
         }
         let Some(audio) = &mut self.audio else {
             return;
@@ -919,23 +1019,25 @@ impl App {
         self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, rr_play::sound::ear(eye, at));
+        self.move_effects(dt, at, eye);
         let mut g = Vec::with_capacity(72);
         g.extend(vp.to_cols_array());
         g.extend(light_vp.to_cols_array());
         g.extend(vp.inverse().to_cols_array());
         let sun = light::sun();
-        g.extend([sun.x, sun.y, sun.z, 0.0]);
+        let look = light::Sky::of(self.effects.weather());
+        g.extend([sun.x, sun.y, sun.z, look.glow]);
         g.extend([
             eye.x,
             eye.y,
             eye.z,
-            light::fog_density(self.map_lo, self.map_hi),
+            light::fog_density(self.map_lo, self.map_hi) + look.mist,
         ]);
         let v4 = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
-        g.extend(v4(light::SKY_TOP, 1.0 / light::SHADOW_SIZE as f32));
-        g.extend(v4(light::SKY_HORIZON, if self.shadows { 1.0 } else { 0.0 }));
-        g.extend(v4(light::GROUND, 0.0));
-        g.extend(v4(light::SUN_COLOUR, 0.0));
+        g.extend(v4(look.top, 1.0 / light::SHADOW_SIZE as f32));
+        g.extend(v4(look.horizon, if self.shadows { 1.0 } else { 0.0 }));
+        g.extend(v4(look.ground, 0.0));
+        g.extend(v4(look.sun, 0.0));
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::cast_slice(&g));
 
