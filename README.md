@@ -99,6 +99,7 @@ from the clips themselves, so its feet do not slide. Full example:
   uses it to find the ground walkers can use
 - `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
+- `players/common/src/prof.rs`: where a frame's time goes (the "Ölçüm" panel)
 - `players/common/src/stumble.rs`: the character cannot pass through walkers, and falls when it runs
   into one
 - `players/audio/src/music.rs`: the music, made on the spot
@@ -134,6 +135,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 17: surfaces without textures](docs/measurements/2026-12-17-surfaces.md)
 - [Measurement 18: far walkers drawn plainly](docs/measurements/2026-12-17-far-walkers.md)
 - [Measurement 19: bumping into people, music and action sounds](docs/measurements/2026-12-17-bumps-and-music.md)
+- [Measurement 20: where a frame's time goes](docs/measurements/2026-12-17-prof.md)
 
 ## Data in the example games
 

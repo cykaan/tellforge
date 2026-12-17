@@ -5,6 +5,7 @@
 #[cfg(feature = "physics")]
 use glam::Quat;
 use glam::{Mat4, Vec3};
+use rr_play::prof::Stage;
 use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
@@ -446,6 +447,9 @@ struct App {
     /// The camera that follows a walker, and where it has open sky.
     follow: rr_play::Follow,
     sky_bits: Vec<u8>,
+    /// Where the frame's time goes ("Ölçüm"), and the draws asked for in it so far.
+    prof: rr_play::prof::Prof,
+    tally: std::cell::Cell<[u64; 2]>,
     /// The character knocked down (or not), and how its body is drawn this frame.
     stumble: rr_play::stumble::Stumble,
     hero_draw: Mat4,
@@ -946,6 +950,8 @@ impl App {
             game,
             hero_was: None,
             stumble: Default::default(),
+            prof: Default::default(),
+            tally: Default::default(),
             hero_draw: Mat4::IDENTITY,
             actions: cfg.actions.clone(),
             music: cfg.music,
@@ -1004,6 +1010,7 @@ impl App {
         let gl = &self.gl;
         bind(gl, &self.map.0, None);
         for &(first, count) in &self.runs[usize::from(!shadow)] {
+            self.drew(u64::from(count) / 3);
             gl.draw_arrays(GL::TRIANGLES, first as i32, count as i32);
         }
         // Walkers near the camera in full (they also cast shadows), the rest plainly.
@@ -1011,10 +1018,12 @@ impl App {
         for (part, plain) in self.parts.iter().zip(&self.plain) {
             if near > 0 {
                 bind(gl, &part.vbuf, Some(&part.inst));
+                self.drew(part.count as u64 * near as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, near as i32);
             }
             if !shadow && all > near {
                 bind_from(gl, &plain.1, Some(&part.inst), near);
+                self.drew(plain.0 as u64 * (all - near) as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, plain.0, (all - near) as i32);
             }
         }
@@ -1025,6 +1034,7 @@ impl App {
         if let (Some((_, _, parts)), false) = (&self.hero, blink) {
             for part in parts {
                 bind(gl, &part.vbuf, Some(&part.inst));
+                self.drew(part.count as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
             }
         }
@@ -1032,15 +1042,18 @@ impl App {
             && game.left() > 0
         {
             bind(gl, &part.vbuf, Some(&part.inst));
+            self.drew(12 * game.left() as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, game.left() as i32);
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {
             bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
+            self.drew(12 * b.poses.len() as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
         }
         if let Some((lamps, part)) = &self.lamps {
             bind(gl, &part.vbuf, Some(&part.inst));
+            self.drew(part.count as u64 * lamps.places.len() as u64 / 3);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, lamps.places.len() as i32);
         }
         // Rain, snow and dust cast no shadow.
@@ -1051,6 +1064,7 @@ impl App {
             ] {
                 if n > 0 {
                     bind(gl, &mesh.vbuf, Some(&mesh.inst));
+                    self.drew(12 * n as u64);
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
                 }
             }
@@ -1185,11 +1199,42 @@ impl App {
         }
     }
 
+    /// A draw of `triangles` triangles was asked for (counted for "Ölçüm").
+    fn drew(&self, triangles: u64) {
+        let [d, t] = self.tally.get();
+        self.tally.set([d + 1, t + triangles]);
+    }
+
+    /// Once a second: where the time went, in the log (`rr-prof`) and for the page's panel
+    /// (`window.RR_PROF`: fps, then milliseconds a frame for crowd, physics, rules and effects,
+    /// sound, upload, draw, then draws and triangles a frame, walkers drawn, near, posed).
+    fn report(&mut self, fps: f64) {
+        let (ms, draws, tris) = self.prof.take();
+        log(&format!(
+            "rr-prof crowd={:.2} physics={:.2} rules={:.2} sound={:.2} upload={:.2} draw={:.2} draws={:.0} triangles={:.0}",
+            ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], draws, tris
+        ));
+        let mut r = vec![fps];
+        r.extend(ms);
+        r.extend([
+            draws,
+            tris,
+            self.walkers.drawn() as f64,
+            self.walkers.shaded() as f64,
+            self.walkers.posed() as f64,
+        ]);
+        if let Some(w) = web_sys::window() {
+            let _ =
+                js_sys::Reflect::set(&w, &"RR_PROF".into(), &js_sys::Float64Array::from(&r[..]));
+        }
+    }
+
     fn frame(&mut self) {
         use rr_play::light;
         let now_ms = now();
         let dt = ((now_ms - self.last) / 1000.0) as f32;
         self.last = now_ms;
+        self.prof.start(now_ms);
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
         if let Some((hero, ground, _)) = &mut self.hero {
@@ -1232,12 +1277,15 @@ impl App {
             self.hero_was = Some(hero.pos);
             self.walkers.guest(Some((hero.pos, vel)));
         }
+        self.prof.lap(Stage::Crowd, now());
         self.play_rules(dt);
+        self.prof.lap(Stage::Rules, now());
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {
             b.world.advance(dt);
             b.world.box_poses(&mut b.poses);
         }
+        self.prof.lap(Stage::Physics, now());
         self.upload_instances();
 
         let aspect = self.width as f32 / self.height as f32;
@@ -1260,7 +1308,9 @@ impl App {
         let (centre, half) = light::shadow_area(self.map_lo, self.map_hi, close.then_some(at));
         let light_vp =
             light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, true);
+        self.prof.lap(Stage::Upload, now());
         self.hear(eye, at);
+        self.prof.lap(Stage::Sound, now());
         let [sun_runs, eye_runs] = &mut self.runs;
         self.pieces
             .seen(Some(&rr_play::View::of(light_vp)), sun_runs);
@@ -1268,6 +1318,7 @@ impl App {
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, eye, rr_play::sound::ear(eye, at));
         self.move_effects(dt, at, eye);
+        self.prof.lap(Stage::Rules, now());
         let gl = &self.gl;
 
         // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
@@ -1320,6 +1371,7 @@ impl App {
         }
         gl.depth_func(GL::LEQUAL);
         gl.depth_mask(false);
+        self.drew(1);
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
         gl.depth_mask(true);
         gl.depth_func(GL::LESS);
@@ -1327,6 +1379,9 @@ impl App {
         let _ = dt;
 
         let ms = now();
+        self.prof.lap(Stage::Draw, ms);
+        let [d, t] = self.tally.take();
+        self.prof.drew_all(d, t);
         if !self.ready {
             self.ready = true;
             self.since = ms;
@@ -1343,6 +1398,7 @@ impl App {
                 "rr-fps {:.1}",
                 self.frames as f64 * 1000.0 / (ms - self.since)
             ));
+            self.report(self.frames as f64 * 1000.0 / (ms - self.since));
             let share = |r: &Vec<(u32, u32)>| {
                 r.iter().map(|x| x.1).sum::<u32>() as f32 * 100.0 / (self.map.1 as f32).max(1.0)
             };

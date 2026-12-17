@@ -12,6 +12,7 @@ mod hero;
 pub mod lamps;
 pub mod light;
 pub mod pieces;
+pub mod prof;
 pub mod rules;
 pub mod sound;
 pub mod stumble;
@@ -355,6 +356,11 @@ impl Walkers {
             o.crowd.guests.clear();
             o.crowd.guests.extend(guest);
         }
+    }
+
+    /// How many walkers were posed (arms and legs worked out) this frame.
+    pub fn posed(&self) -> usize {
+        self.live.len()
     }
 
     /// How many walkers are drawn this frame.
