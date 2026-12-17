@@ -567,6 +567,9 @@ pub struct Crowd {
     /// Seconds until each chaser looks for the way to the prey again, whether it is after it, and
     /// seconds it keeps still after a catch.
     hunt: Vec<(f32, bool, f32)>,
+    /// Walkers knocked down: seconds till they walk again, and how they slide meanwhile (velocity,
+    /// seconds).
+    down: Vec<(f32, [f32; 2], f32)>,
     finder: Finder,
     seed: u64,
     turn: usize,
@@ -574,6 +577,9 @@ pub struct Crowd {
 
 /// Chasers come after their prey when it is this near (metres); farther away they walk about.
 pub const SIGHT: f32 = 30.0;
+/// A chaser knocked down keeps away this much longer after it gets up, seconds: knocking one
+/// down buys time.
+pub const KNOCKED_REST: f32 = 2.5;
 /// Chasers look for the way to their prey this often (seconds; a little more, so they spread).
 const HUNT_EVERY: f32 = 0.5;
 
@@ -596,6 +602,7 @@ impl Crowd {
             chase_speed: speed * 1.9,
             prey: None,
             hunt: Vec::new(),
+            down: Vec::new(),
             finder: Finder::default(),
             seed: seed | 1,
             turn: 0,
@@ -660,7 +667,7 @@ impl Crowd {
             if budget == 0 {
                 break;
             }
-            let resting = self.hunt.get(i).is_some_and(|h| h.2 > 0.0);
+            let resting = self.hunt.get(i).is_some_and(|h| h.2 > 0.0) || self.is_down(i);
             if self.walkers[i].next >= self.walkers[i].way.len() && !self.hunting(i) && !resting {
                 budget -= 1;
                 self.plan(g, i);
@@ -672,6 +679,17 @@ impl Crowd {
         let near = Buckets::new(&self.walkers);
         let mut moves = Vec::with_capacity(n);
         for i in 0..n {
+            // Knocked down: it slides a little, then lies still till it gets up.
+            if let Some(&(_, slide, t)) = self.down.get(i).filter(|d| d.0 > 0.0) {
+                // Only as long as the slide lasts, even within this step.
+                let k = if dt > 0.0 {
+                    (t.max(0.0) / dt).min(1.0)
+                } else {
+                    0.0
+                };
+                moves.push([slide[0] * k, slide[1] * k]);
+                continue;
+            }
             let hunting = self.hunting(i);
             let speed = if hunting {
                 self.chase_speed
@@ -722,6 +740,10 @@ impl Crowd {
                 let most = 5.0 * dt;
                 w.yaw += diff.clamp(-most, most);
             }
+        }
+        for d in &mut self.down {
+            d.0 -= dt;
+            d.2 -= dt;
         }
         self.keep_apart(g);
         for w in &mut self.walkers {
@@ -825,11 +847,37 @@ impl Crowd {
         }
     }
 
+    /// Walker `i` is knocked down, pushed `push` metres along `way` (length 1) over a moment, and
+    /// lies `secs` seconds before it walks again (a chaser stops coming meanwhile, and
+    /// `KNOCKED_REST` seconds after).
+    pub fn knock(&mut self, i: usize, way: [f32; 2], push: f32, secs: f32) {
+        if i >= self.walkers.len() {
+            return;
+        }
+        const SLIDE: f32 = 0.3;
+        if self.down.len() < self.walkers.len() {
+            self.down.resize(self.walkers.len(), (0.0, [0.0; 2], 0.0));
+        }
+        let v = push / SLIDE;
+        self.down[i] = (secs, [way[0] * v, way[1] * v], SLIDE);
+        self.walkers[i].way.clear();
+        self.walkers[i].next = 0;
+        if let Some(h) = self.hunt.get_mut(i) {
+            *h = (secs + KNOCKED_REST, false, secs + KNOCKED_REST);
+        }
+    }
+
+    /// Whether walker `i` is down just now.
+    pub fn is_down(&self, i: usize) -> bool {
+        self.down.get(i).is_some_and(|d| d.0 > 0.0)
+    }
+
     /// Puts the walkers farthest from `from` first, so the chasers (the first ones) start far
     /// from whoever they will chase.
     pub fn far_first(&mut self, from: [f32; 2]) {
         self.walkers
             .sort_by(|a, b| dist(b.pos, from).total_cmp(&dist(a.pos, from)));
+        self.down.clear();
     }
 
     /// Whether walker `i` is after the prey just now.
@@ -1005,6 +1053,42 @@ impl Crowd {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_knocked_walker_slides_lies_and_walks_on() {
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 40,
+            h: 40,
+            max_step: 0.5,
+            heights: vec![0.0; 1600],
+        };
+        let mut c = Crowd::new(&g, &[[20.0, 20.0]], 1.4, 3);
+        c.step(&g, 0.05);
+        let at = c.walkers[0].pos;
+        c.knock(0, [1.0, 0.0], 2.0, 1.5);
+        for _ in 0..10 {
+            c.step(&g, 0.05);
+        }
+        // Pushed about 2 m the way it was hit, and down.
+        assert!(
+            (c.walkers[0].pos[0] - at[0] - 2.0).abs() < 0.3,
+            "{:?} {at:?}",
+            c.walkers[0].pos
+        );
+        assert!(c.is_down(0));
+        let lying = c.walkers[0].pos;
+        for _ in 0..15 {
+            c.step(&g, 0.05);
+        }
+        assert!(dist(c.walkers[0].pos, lying) < 0.05, "it lies still");
+        for _ in 0..40 {
+            c.step(&g, 0.05);
+        }
+        assert!(!c.is_down(0));
+        assert!(dist(c.walkers[0].pos, lying) > 0.5, "up and walking again");
+    }
 
     #[test]
     fn chasers_come_after_the_prey_and_lose_it_far_away() {

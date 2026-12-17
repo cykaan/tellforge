@@ -16,6 +16,7 @@ pub mod pieces;
 pub mod prof;
 pub mod rules;
 pub mod sound;
+pub mod strike;
 pub mod stumble;
 pub mod traffic;
 pub use hero::{Hero, Input, ground_speed};
@@ -235,6 +236,8 @@ pub struct Walkers {
     /// walker who stops stops stepping.
     clocks: Vec<f32>,
     legs: f32,
+    /// Walkers knocked down by the character: each one's fall (by walker).
+    falls: Vec<stumble::Stumble>,
 }
 
 /// A camera's view space as six planes, to tell what it can see.
@@ -316,6 +319,7 @@ impl Walkers {
             live: Vec::new(),
             clocks: Vec::new(),
             legs: 0.0,
+            falls: Vec::new(),
         }
     }
 
@@ -370,6 +374,7 @@ impl Walkers {
             live: Vec::new(),
             clocks,
             legs: legs.max(0.1),
+            falls: Vec::new(),
         }
     }
 
@@ -432,6 +437,10 @@ impl Walkers {
         };
         let c = &o.crowd;
         for (i, w) in c.walkers.iter().enumerate().take(c.chasers) {
+            // None over one lying on the ground.
+            if c.is_down(i) {
+                continue;
+            }
             let on = c.hunting(i);
             let lift = if on {
                 0.12 * (t * 6.0 + i as f32).sin()
@@ -446,6 +455,28 @@ impl Walkers {
             out.extend(
                 Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, at).to_cols_array(),
             );
+        }
+    }
+
+    /// Walker `i` (as in `places`) is knocked down: pushed `push` metres along `way` (x, z,
+    /// length 1), it falls over that way, lies a moment and gets up.
+    pub fn knock(&mut self, i: usize, way: [f32; 2], push: f32) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            o.crowd.knock(i, way, push, stumble::LASTS);
+            if self.falls.len() < o.crowd.walkers.len() {
+                self.falls
+                    .resize(o.crowd.walkers.len(), stumble::Stumble::default());
+            }
+            self.falls[i] = stumble::Stumble::default();
+            self.falls[i].fall(way);
+        }
+    }
+
+    /// Whether walker `i` is down just now (it catches no one then).
+    pub fn is_down(&self, i: usize) -> bool {
+        match &self.mode {
+            Mode::OwnWay(o) => o.crowd.is_down(i),
+            Mode::Fixed(_) => false,
         }
     }
 
@@ -495,6 +526,9 @@ impl Walkers {
         let nodes = self.nodes;
         self.drawn.clear();
         self.live.clear();
+        for f in &mut self.falls {
+            f.step(dt);
+        }
         match &mut self.mode {
             Mode::Fixed(places) => {
                 self.rig.pose(time, &mut self.mats);
@@ -526,7 +560,17 @@ impl Walkers {
                     o.crowd.speed
                 };
                 let most = fastest * dt.min(0.1) * 1.2;
-                for ((c, w), b) in self.clocks.iter_mut().zip(&o.crowd.walkers).zip(&before) {
+                for (i, ((c, w), b)) in self
+                    .clocks
+                    .iter_mut()
+                    .zip(&o.crowd.walkers)
+                    .zip(&before)
+                    .enumerate()
+                {
+                    // Legs do not walk while it lies (or slides) on the ground.
+                    if o.crowd.is_down(i) {
+                        continue;
+                    }
                     let went = (w.pos[0] - b[0]).hypot(w.pos[1] - b[1]).min(most);
                     *c = (*c + went / self.legs) % dur.max(1e-3);
                 }
@@ -552,7 +596,11 @@ impl Walkers {
                         Vec3::new(w.pos[0], w.y + t.y, w.pos[1]),
                     );
                     // The body, not the root, where the crowd has the walker.
-                    let to_place = place * Mat4::from_translation(-o.centre) * anim.inverse();
+                    let mut to_place = place * Mat4::from_translation(-o.centre) * anim.inverse();
+                    // Knocked down: over its feet, the way it was hit.
+                    if let Some(f) = self.falls.get(i).filter(|f| f.down()) {
+                        to_place = f.tilt(Vec3::new(w.pos[0], w.y, w.pos[1])) * to_place;
+                    }
                     for (m, a) in self.mats[i * nodes..(i + 1) * nodes]
                         .iter_mut()
                         .zip(&self.scratch)
@@ -844,6 +892,32 @@ mod tests {
                 "frame {f}: body at {c:?}, walker at {p:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_knocked_walker_falls_over_and_gets_up() {
+        let mut ws = Walkers::own_way(&walker(), ground(0.0), &[[30.0, 30.0]], 1.5);
+        let up = |ws: &Walkers| {
+            let mut inst = Vec::new();
+            ws.instances(0, &mut inst);
+            Mat4::from_cols_slice(&inst[..16])
+                .transform_vector3(Vec3::Y)
+                .normalize()
+        };
+        ws.update(0.0, 1.0 / 30.0);
+        assert!(up(&ws).y > 0.99);
+        ws.knock(0, [1.0, 0.0], 1.5);
+        assert!(ws.is_down(0));
+        for f in 0..20 {
+            ws.update(f as f32 / 30.0, 1.0 / 30.0);
+        }
+        // Lying, over towards +x.
+        let u = up(&ws);
+        assert!(u.y < 0.3 && u.x > 0.9, "{u:?}");
+        for f in 0..60 {
+            ws.update(f as f32 / 30.0, 1.0 / 30.0);
+        }
+        assert!(!ws.is_down(0) && up(&ws).y > 0.99);
     }
 
     #[test]

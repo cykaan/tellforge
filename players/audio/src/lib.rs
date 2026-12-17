@@ -466,9 +466,10 @@ impl Audio {
         {
             return;
         }
-        if ["tekme", "kick", "vur", "punch", "yumruk"]
-            .iter()
-            .any(|w| n.contains(w))
+        if !n.contains("savur")
+            && ["tekme", "kick", "vur", "punch", "yumruk"]
+                .iter()
+                .any(|w| n.contains(w))
         {
             self.whoosh(0.2);
             self.thud(0.15, 0.6);
