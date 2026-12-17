@@ -176,6 +176,9 @@ struct Light {
     /// Smooth edges (on by default; off makes slow devices faster).
     #[serde(default = "yes")]
     smooth: bool,
+    /// Surface detail on the map, a grain and patches without textures (on by default).
+    #[serde(default = "yes")]
+    detail: bool,
 }
 
 fn day() -> String {
@@ -205,6 +208,7 @@ impl Default for Light {
             time: day(),
             lamps: true,
             smooth: true,
+            detail: true,
         }
     }
 }
@@ -482,6 +486,9 @@ fn summary(r: &Recipe) -> String {
     }
     if !r.light.smooth {
         s += "Light: rough edges\n";
+    }
+    if !r.light.detail {
+        s += "Light: plain surfaces\n";
     }
     if let Some(g) = &r.goal {
         s += &format!("Goal: collect {} gems", g.collect);
@@ -1432,6 +1439,14 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         (false, true) => "",
         (false, false) => ",\"smooth\":false",
     };
+    let night = format!(
+        "{night}{}",
+        if r.light.detail {
+            ""
+        } else {
+            ",\"detail\":false"
+        }
+    );
     let eye = eye.map_or(String::new(), |[[a, b, c], [x, y, z]]| {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
@@ -1722,6 +1737,8 @@ mod tests {
         assert!(!r.light.night() && r.light.lamps && r.light.smooth);
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\nsmooth=false").unwrap();
         assert!(!r.light.smooth && summary(&r).contains("rough edges"));
+        let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[light]\ndetail=false").unwrap();
+        assert!(!r.light.detail && summary(&r).contains("plain surfaces"));
     }
 
     #[test]

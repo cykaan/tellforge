@@ -34,6 +34,7 @@ shadows = false              # sun shadows are on unless turned off
 time = "night"               # "day" (the default) or "night" (gece): street lamps lit
 lamps = false                # street lamps are on maps with walkers unless turned off
 smooth = false               # smooth edges are on unless turned off
+detail = false               # surface grain and patches (no texture files) are on unless turned off
 
 [sound]                      # optional; made on the spot, no sound files
 ambient = "wind"             # "city" (the default), "wind" or "none"; on = false: no sound
@@ -126,6 +127,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 14: game rules](docs/measurements/2026-12-17-rules.md)
 - [Measurement 15: walkers walk the way they face](docs/measurements/2026-12-17-walk-right.md)
 - [Measurement 16: smooth edges](docs/measurements/2026-12-17-edges.md)
+- [Measurement 17: surfaces without textures](docs/measurements/2026-12-17-surfaces.md)
 
 ## Data in the example games
 
