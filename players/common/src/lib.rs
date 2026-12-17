@@ -602,6 +602,14 @@ impl Walkers {
         }
     }
 
+    /// The ground walkers find their way over, to change (hills lift it).
+    pub fn ground_mut(&mut self) -> Option<&mut rr_nav::NavGrid> {
+        match &mut self.mode {
+            Mode::OwnWay(o) => Some(&mut o.ground),
+            Mode::Fixed(_) => None,
+        }
+    }
+
     /// Others walkers make way for (the player's character, cars): where each is (x, z) and how
     /// it moves (x, z, metres per second).
     pub fn guests(&mut self, guests: impl IntoIterator<Item = ([f32; 2], [f32; 2])>) {

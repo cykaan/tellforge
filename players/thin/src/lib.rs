@@ -28,6 +28,8 @@ struct Effect {
 
 /// The most walls, and the most houses, drawn.
 const BUILT_MOST: usize = 400;
+/// The most hills drawn.
+const HILLS_MOST: usize = 32;
 
 /// A mesh (`vertices`) with room for `most` copies.
 fn effect_from(device: &wgpu::Device, vertices: &[f32], most: usize) -> Effect {
@@ -624,6 +626,10 @@ struct App {
     built_blocked: usize,
     built_seen: f64,
     built_cfg: Vec<f32>,
+    /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
+    /// walkers and for the character.
+    hills: (Effect, u32),
+    lifts: [rr_play::built::Lifts; 2],
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
     /// how many of each are drawn.
@@ -1380,6 +1386,19 @@ impl App {
             },
             _ => None,
         };
+        let hills = Effect {
+            vbuf: device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("hills"),
+                size: (HILLS_MOST * rr_play::built::HILL_FLOATS * 4) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            }),
+            inst: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("hills instance"),
+                contents: bytemuck::cast_slice(&Mat4::IDENTITY.to_cols_array()),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+        };
         let built_parts = [
             effect(rr_play::built::WALL, BUILT_MOST),
             effect(rr_play::built::HOUSE, BUILT_MOST),
@@ -1444,6 +1463,8 @@ impl App {
             built_blocked: 0,
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
+            hills: (hills, 0),
+            lifts: Default::default(),
             mark_cap,
             script,
             knocked_now: 0,
@@ -1537,6 +1558,12 @@ impl App {
                     pass.draw(0..36, 0..n as u32);
                 }
             }
+        }
+        if self.hills.1 > 0 {
+            pass.set_vertex_buffer(0, self.hills.0.vbuf.slice(..));
+            pass.set_vertex_buffer(1, self.hills.0.inst.slice(..));
+            self.drew(u64::from(self.hills.1) / 3);
+            pass.draw(0..self.hills.1, 0..1);
         }
         for (part, &n) in self.built_parts.iter().zip(&self.built_counts) {
             if n > 0 {
@@ -1764,6 +1791,20 @@ impl App {
         };
         self.built = rr_play::built::parse(&flat);
         self.built_blocked = self.built_blocked.min(self.built.len());
+        let mesh = rr_play::built::hill_mesh(&self.built);
+        let mesh = &mesh[..mesh.len().min(HILLS_MOST * rr_play::built::HILL_FLOATS)];
+        self.hills.1 = (mesh.len() / 9) as u32;
+        if !mesh.is_empty() {
+            self.queue
+                .write_buffer(&self.hills.0.vbuf, 0, bytemuck::cast_slice(mesh));
+        }
+        // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
+        if let Some(g) = self.walkers.ground_mut() {
+            self.lifts[0].apply(g, &self.built);
+        }
+        if let Some((_, ground, _)) = &mut self.hero {
+            self.lifts[1].apply(ground, &self.built);
+        }
         for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
                 .built

@@ -588,6 +588,10 @@ struct App {
     built_blocked: usize,
     built_seen: f64,
     built_cfg: Vec<f32>,
+    /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
+    /// walkers and for the character.
+    hills: (Part, u32),
+    lifts: [rr_play::built::Lifts; 2],
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
     /// how many of each are drawn.
@@ -642,6 +646,8 @@ fn program(gl: &GL, vs: &str, fs: &str) -> Result<WebGlProgram, JsValue> {
 
 /// The most walls, and the most houses, drawn.
 const BUILT_MOST: usize = 400;
+/// The most hills drawn.
+const HILLS_MOST: usize = 32;
 
 fn upload(gl: &GL, target: u32, data: &[f32], usage: u32) -> Result<WebGlBuffer, JsValue> {
     let b = gl.create_buffer().ok_or("no buffer")?;
@@ -1304,6 +1310,22 @@ impl App {
                 )?,
             })
         };
+        let hills = Part {
+            node: 0,
+            count: 0,
+            vbuf: upload(
+                &gl,
+                GL::ARRAY_BUFFER,
+                &vec![0.0; HILLS_MOST * rr_play::built::HILL_FLOATS],
+                GL::DYNAMIC_DRAW,
+            )?,
+            inst: upload(
+                &gl,
+                GL::ARRAY_BUFFER,
+                &Mat4::IDENTITY.to_cols_array(),
+                GL::STATIC_DRAW,
+            )?,
+        };
         let built_parts = [
             built_part(rr_play::built::WALL)?,
             built_part(rr_play::built::HOUSE)?,
@@ -1359,6 +1381,8 @@ impl App {
             built_blocked: 0,
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
+            hills: (hills, 0),
+            lifts: Default::default(),
             mark_cap,
             script,
             knocked_now: 0,
@@ -1537,6 +1561,11 @@ impl App {
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
                 }
             }
+        }
+        if self.hills.1 > 0 {
+            bind(gl, &self.hills.0.vbuf, Some(&self.hills.0.inst));
+            self.drew(u64::from(self.hills.1) / 3);
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, self.hills.1 as i32, 1);
         }
         for (part, &n) in self.built_parts.iter().zip(&self.built_counts) {
             if n > 0 {
@@ -1767,6 +1796,25 @@ impl App {
         };
         self.built = rr_play::built::parse(&flat);
         self.built_blocked = self.built_blocked.min(self.built.len());
+        let mesh = rr_play::built::hill_mesh(&self.built);
+        let mesh = &mesh[..mesh.len().min(HILLS_MOST * rr_play::built::HILL_FLOATS)];
+        self.hills.1 = (mesh.len() / 9) as u32;
+        if !mesh.is_empty() {
+            self.gl
+                .bind_buffer(GL::ARRAY_BUFFER, Some(&self.hills.0.vbuf));
+            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(mesh),
+            );
+        }
+        // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
+        if let Some(g) = self.walkers.ground_mut() {
+            self.lifts[0].apply(g, &self.built);
+        }
+        if let Some((_, ground, _)) = &mut self.hero {
+            self.lifts[1].apply(ground, &self.built);
+        }
         for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
                 .built
