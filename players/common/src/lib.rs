@@ -97,6 +97,29 @@ impl Follow {
     }
 }
 
+/// A part drawn plainly, far away: the box round its corners (in its own node's terms), in its
+/// average colour; vertices as the players take them (position, normal, colour; 36 corners).
+pub fn plain(vertices: &[[f32; 9]]) -> Vec<f32> {
+    if vertices.is_empty() {
+        return Vec::new();
+    }
+    let (mut lo, mut hi, mut colour) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN), Vec3::ZERO);
+    for v in vertices {
+        let p = Vec3::new(v[0], v[1], v[2]);
+        lo = lo.min(p);
+        hi = hi.max(p);
+        colour += Vec3::new(v[6], v[7], v[8]);
+    }
+    let colour = (colour / vertices.len() as f32).to_array();
+    let (size, mid) = (hi - lo, (hi + lo) / 2.0);
+    let mut out = effects::cube(colour);
+    for c in out.as_chunks_mut::<9>().0 {
+        let p = Vec3::new(c[0], c[1], c[2]) * size + mid;
+        c[..3].copy_from_slice(&p.to_array());
+    }
+    out
+}
+
 /// How a walk animation walks, from its feet: the way the model faces in its root's own terms and
 /// how fast its legs carry it (metres per second). The foot on the ground moves back under the body
 /// as fast as the body goes forward, so that is measured, in the body's own terms; corners in the
@@ -169,6 +192,8 @@ pub struct Walkers {
     feet: sound::Feet,
     /// What the camera saw last frame and where the ears were; `None` until the first `look`.
     view: Option<(View, Vec3)>,
+    /// Where the camera was.
+    eye: Vec3,
     /// Walkers to draw this frame (in the camera's view), those casting a shadow first.
     drawn: Vec<u32>,
     /// How many of `drawn` (from the front) cast a shadow: those near the ears.
@@ -212,8 +237,10 @@ impl View {
 const REACH: f32 = 3.0;
 /// Walkers nearer than this to the ears keep moving even out of view, so their steps are heard.
 const HEARD: f32 = 25.0;
-/// Walkers farther than this from the ears cast no shadow: from there on it is a few pixels, and
-/// drawing everyone into the sun's view is most of the frame when the whole town is in view.
+/// Walkers farther than this from the camera cast no shadow and are drawn plainly (each part a box
+/// of its colour): from there on a walker is a few pixels, and its head alone is most of its
+/// triangles; drawing everyone in full, and into the sun's view, was most of the frame when the
+/// whole town is in view.
 const SHADED: f32 = 60.0;
 
 enum Mode {
@@ -244,6 +271,7 @@ impl Walkers {
             scratch: Vec::new(),
             feet: sound::Feet::of(model),
             view: None,
+            eye: Vec3::ZERO,
             drawn: Vec::new(),
             shaded: 0,
             live: Vec::new(),
@@ -295,6 +323,7 @@ impl Walkers {
             scratch: Vec::new(),
             feet: sound::Feet::of(model),
             view: None,
+            eye: Vec3::ZERO,
             drawn: Vec::new(),
             shaded: 0,
             live: Vec::new(),
@@ -335,7 +364,8 @@ impl Walkers {
         }
     }
 
-    /// How many walkers cast a shadow this frame: the first ones of those drawn.
+    /// How many walkers are near the camera this frame (drawn in full, casting a shadow): the first
+    /// ones of those drawn; the rest are drawn plainly.
     pub fn shaded(&self) -> usize {
         match &self.mode {
             Mode::Fixed(_) if self.view.is_none() => self.count(),
@@ -343,10 +373,12 @@ impl Walkers {
         }
     }
 
-    /// What the camera sees (`view_proj`) and where the ears are, for the next `update`: walkers
-    /// out of view are not drawn, and those also out of earshot are not posed either.
-    pub fn look(&mut self, view_proj: Mat4, ear: Vec3) {
+    /// What the camera sees (`view_proj`, from `eye`) and where the ears are, for the next
+    /// `update`: walkers out of view are not drawn, and those also out of earshot are not posed
+    /// either; those near the camera come first in the drawn list.
+    pub fn look(&mut self, view_proj: Mat4, eye: Vec3, ear: Vec3) {
         self.view = Some((View::of(view_proj), ear));
+        self.eye = eye;
     }
 
     /// Moves everything to `time` seconds (`dt` since the last call).
@@ -416,10 +448,11 @@ impl Walkers {
                 }
             }
         }
-        // Those near the ears (casting a shadow) to the front, keeping their order.
-        let ear = self.view.map(|(_, e)| e);
+        // Those near the camera (drawn in full and casting a shadow) to the front, keeping their
+        // order; the far ones are drawn plainly (see `plain`).
+        let eye = self.view.map(|_| self.eye);
         let near = |i: &u32| {
-            ear.is_none_or(|e| {
+            eye.is_none_or(|e| {
                 let p = self.place(*i as usize);
                 (p - e).length() < SHADED
             })
@@ -648,7 +681,7 @@ mod tests {
                 Mat4::perspective_rh(0.8, 1.0, 1.0, 2000.0)
                     * Mat4::look_at_rh(eye, eye + Vec3::X, Vec3::Y)
             };
-            ws.look(vp, eye);
+            ws.look(vp, eye, eye);
             ws.update(0.0, 0.0);
             let mut out = Vec::new();
             ws.instances(0, &mut out);
@@ -677,7 +710,7 @@ mod tests {
         #[allow(deprecated)]
         let vp = Mat4::perspective_rh_gl(0.8, 1.0, 1.0, 2000.0)
             * Mat4::look_at_rh(eye, eye - Vec3::Z, Vec3::Y);
-        ws.look(vp, eye);
+        ws.look(vp, eye, eye);
         let before = ws.first().unwrap().0;
         for f in 0..120 {
             ws.update(f as f32 / 60.0, 1.0 / 60.0);
@@ -725,5 +758,26 @@ mod tests {
         // Without a sky map it stays back.
         let (eye, _) = Follow::default().camera(0.016, me, Some(&g), &[]);
         assert!((eye.x - 18.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_part_drawn_plainly_is_its_box_in_its_colour() {
+        let tri = |p: [f32; 3]| [p[0], p[1], p[2], 0.0, 1.0, 0.0, 0.2, 0.4, 0.6];
+        let part = [
+            tri([0.0, 0.0, 0.0]),
+            tri([2.0, 1.0, 0.0]),
+            tri([0.0, 1.0, 4.0]),
+        ];
+        let b = plain(&part);
+        assert_eq!(b.len(), 36 * 9);
+        for c in b.as_chunks::<9>().0 {
+            assert!(
+                [0.0, 2.0].contains(&c[0])
+                    && [0.0, 1.0].contains(&c[1])
+                    && [0.0, 4.0].contains(&c[2])
+            );
+            assert!((c[6] - 0.2).abs() < 1e-6 && (c[8] - 0.6).abs() < 1e-6);
+        }
+        assert!(plain(&[]).is_empty());
     }
 }
