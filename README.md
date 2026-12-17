@@ -128,6 +128,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 15: walkers walk the way they face](docs/measurements/2026-12-17-walk-right.md)
 - [Measurement 16: smooth edges](docs/measurements/2026-12-17-edges.md)
 - [Measurement 17: surfaces without textures](docs/measurements/2026-12-17-surfaces.md)
+- [Measurement 18: far walkers drawn plainly](docs/measurements/2026-12-17-far-walkers.md)
 
 ## Data in the example games
 

@@ -406,6 +406,8 @@ struct App {
     runs: [Vec<(u32, u32)>; 2],
     identity: wgpu::Buffer,
     parts: Vec<Part>,
+    /// Each walker part drawn plainly (corners, mesh), for walkers far from the camera.
+    plain: Vec<(u32, wgpu::Buffer)>,
     walkers: rr_play::Walkers,
     hero: Option<(rr_play::Hero, rr_nav::NavGrid, Meshes)>,
     others: Vec<[f32; 2]>,
@@ -676,6 +678,22 @@ impl App {
             })
         };
         let parts = walker.parts.iter().map(part).collect::<Vec<_>>();
+        // The same parts drawn plainly, for walkers far from the camera.
+        let plain = walker
+            .parts
+            .iter()
+            .map(|p| {
+                let v = rr_play::plain(&p.vertices);
+                (
+                    (v.len() / 9) as u32,
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("plain part"),
+                        contents: bytemuck::cast_slice(&v),
+                        usage: wgpu::BufferUsages::VERTEX,
+                    }),
+                )
+            })
+            .collect::<Vec<_>>();
         let inst = parts.iter().map(|_| room_for(n)).collect();
         let hero = hero.map(|(h, ground, m)| {
             let parts = m.parts.iter().map(|p| (part(p), room_for(1)));
@@ -1018,6 +1036,7 @@ impl App {
             runs: [Vec::new(), Vec::new()],
             identity,
             parts,
+            plain,
             walkers,
             hero,
             others: Vec::new(),
@@ -1063,15 +1082,19 @@ impl App {
         for &(first, count) in &self.runs[usize::from(!shadow)] {
             pass.draw(first..first + count, 0..1);
         }
-        let n = if shadow {
-            self.walkers.shaded()
-        } else {
-            self.walkers.drawn()
-        } as u32;
-        for (part, buf) in self.parts.iter().zip(&self.inst) {
-            pass.set_vertex_buffer(0, part.vbuf.slice(..));
-            pass.set_vertex_buffer(1, buf.slice(..));
-            pass.draw(0..part.count, 0..n);
+        // Walkers near the camera in full (they also cast shadows), the rest plainly.
+        let (near, all) = (self.walkers.shaded() as u32, self.walkers.drawn() as u32);
+        for ((part, buf), plain) in self.parts.iter().zip(&self.inst).zip(&self.plain) {
+            if near > 0 {
+                pass.set_vertex_buffer(0, part.vbuf.slice(..));
+                pass.set_vertex_buffer(1, buf.slice(..));
+                pass.draw(0..part.count, 0..near);
+            }
+            if !shadow && all > near {
+                pass.set_vertex_buffer(0, plain.1.slice(..));
+                pass.set_vertex_buffer(1, buf.slice(near as u64 * 64..));
+                pass.draw(0..plain.0, 0..all - near);
+            }
         }
         // The character blinks while it cannot be caught again.
         let blink = !shadow
@@ -1297,7 +1320,7 @@ impl App {
             .seen(Some(&rr_play::View::of(light_vp)), sun_runs);
         self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
-        self.walkers.look(vp, rr_play::sound::ear(eye, at));
+        self.walkers.look(vp, eye, rr_play::sound::ear(eye, at));
         self.move_effects(dt, at, eye);
         let mut g = Vec::with_capacity(72);
         g.extend(vp.to_cols_array());

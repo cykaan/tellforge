@@ -394,6 +394,8 @@ struct App {
     /// Runs of the map's corners to draw this frame: in the sun's view, in the camera's.
     runs: [Vec<(u32, u32)>; 2],
     parts: Vec<Part>,
+    /// Each walker part drawn plainly (corners, mesh), for walkers far from the camera.
+    plain: Vec<(i32, WebGlBuffer)>,
     walkers: rr_play::Walkers,
     hero: Option<(rr_play::Hero, rr_nav::NavGrid, Vec<Part>)>,
     others: Vec<[f32; 2]>,
@@ -478,6 +480,11 @@ fn upload(gl: &GL, target: u32, data: &[f32], usage: u32) -> Result<WebGlBuffer,
 /// Vertex layout: position, normal, colour (9 floats) from `vbuf`, model matrix per robot from
 /// `inst` (or one fixed identity matrix for the map).
 fn bind(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>) {
+    bind_from(gl, vbuf, inst, 0);
+}
+
+/// As `bind`, with the matrices starting at the `first`-th one.
+fn bind_from(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>, first: usize) {
     gl.bind_buffer(GL::ARRAY_BUFFER, Some(vbuf));
     for (loc, off) in [(0, 0), (1, 12), (2, 24)] {
         gl.enable_vertex_attrib_array(loc);
@@ -488,7 +495,14 @@ fn bind(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>) {
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(b));
             for c in 0..4 {
                 gl.enable_vertex_attrib_array(3 + c);
-                gl.vertex_attrib_pointer_with_i32(3 + c, 4, GL::FLOAT, false, 64, c as i32 * 16);
+                gl.vertex_attrib_pointer_with_i32(
+                    3 + c,
+                    4,
+                    GL::FLOAT,
+                    false,
+                    64,
+                    first as i32 * 64 + c as i32 * 16,
+                );
                 gl.vertex_attrib_divisor(3 + c, 1);
             }
         }
@@ -643,6 +657,18 @@ impl App {
             model.parts.iter().map(part).collect()
         };
         let parts = parts_of(&walker, n)?;
+        // The same parts drawn plainly, for walkers far from the camera.
+        let plain = walker
+            .parts
+            .iter()
+            .map(|p| {
+                let v = rr_play::plain(&p.vertices);
+                Ok((
+                    (v.len() / 9) as i32,
+                    upload(&gl, GL::ARRAY_BUFFER, &v, GL::STATIC_DRAW)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, JsValue>>()?;
         let hero = match hero {
             Some((h, ground, m)) => Some((h, ground, parts_of(&m, 1)?)),
             None => None,
@@ -869,6 +895,7 @@ impl App {
             pieces,
             runs: [Vec::new(), Vec::new()],
             parts,
+            plain,
             walkers,
             hero,
             others: Vec::new(),
@@ -957,14 +984,17 @@ impl App {
         for &(first, count) in &self.runs[usize::from(!shadow)] {
             gl.draw_arrays(GL::TRIANGLES, first as i32, count as i32);
         }
-        let n = if shadow {
-            self.walkers.shaded()
-        } else {
-            self.walkers.drawn()
-        } as i32;
-        for part in &self.parts {
-            bind(gl, &part.vbuf, Some(&part.inst));
-            gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n);
+        // Walkers near the camera in full (they also cast shadows), the rest plainly.
+        let (near, all) = (self.walkers.shaded(), self.walkers.drawn());
+        for (part, plain) in self.parts.iter().zip(&self.plain) {
+            if near > 0 {
+                bind(gl, &part.vbuf, Some(&part.inst));
+                gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, near as i32);
+            }
+            if !shadow && all > near {
+                bind_from(gl, &plain.1, Some(&part.inst), near);
+                gl.draw_arrays_instanced(GL::TRIANGLES, 0, plain.0, (all - near) as i32);
+            }
         }
         // The character blinks while it cannot be caught again.
         let blink = !shadow
@@ -1171,7 +1201,7 @@ impl App {
             .seen(Some(&rr_play::View::of(light_vp)), sun_runs);
         self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
-        self.walkers.look(vp, rr_play::sound::ear(eye, at));
+        self.walkers.look(vp, eye, rr_play::sound::ear(eye, at));
         self.move_effects(dt, at, eye);
         let gl = &self.gl;
 
