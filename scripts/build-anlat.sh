@@ -18,7 +18,7 @@ if [ -n "$opt" ]; then
     --enable-mutable-globals "$out/describe_bg.wasm" -o "$out/describe_bg.wasm"
 fi
 cp players/describe/web/index.html "$out/index.html"
-for base in mahalle tepe harabe; do
+for base in mahalle tepe harabe alan; do
   target/release/rr build "games/anlat/$base/recipe.toml" -o "$out/$base" --player players/webgl/pkg
 done
 echo "page ready in $out"

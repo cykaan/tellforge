@@ -1,0 +1,90 @@
+# A base for games told on the "anlat" page: an empty field in summer, nothing on it, to build on
+# in the editor (walls, houses, roads); the page sets the rest (night, weather, walkers, the goal).
+name = "Alan"
+
+[map]
+field = 400
+season = "summer"
+
+[player]
+model = "../../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+
+[[crowd]]
+model = "../../mahalle/walker.kimilti"
+count = 60
+spacing = 12
+
+
+# Models for things told on the "anlat" page (games/things, made in Sculta-TR).
+[looks]
+anahtar = "../../things/anahtar.sculta"
+"sandık" = "../../things/sandik.sculta"
+mektup = "../../things/mektup.sculta"
+kristal = "../../things/kristal.sculta"
+iksir = "../../things/iksir.sculta"
+kitap = "../../things/kitap.sculta"
+"çanta" = "../../things/canta.sculta"
+bomba = "../../things/bomba.sculta"
+telsiz = "../../things/telsiz.sculta"
+"ilaç" = "../../things/ilac.sculta"
+"şifre" = "../../things/sifre.sculta"
+"kapı" = "../../things/kapi.sculta"
+"çıkış" = "../../things/cikis.sculta"
+kule = "../../things/kule.sculta"
+"köprü" = "../../things/kopru.sculta"
+kale = "../../things/kale.sculta"
+"sığınak" = "../../things/siginak.sculta"
+liman = "../../things/liman.sculta"
+istasyon = "../../things/istasyon.sculta"
+meydan = "../../things/meydan.sculta"
+"tapınak" = "../../things/tapinak.sculta"
+# People to talk to stand in a body of their own.
+"bekçi" = "../../bodies/polis.kimilti"
+komutan = "../../bodies/asker.kimilti"
+"satıcı" = "../../mahalle/walker.kimilti"
+"büyücü" = "../../mahalle/walker.kimilti"
+"köylü" = "../../mahalle/walker.kimilti"
+doktor = "../../mahalle/walker.kimilti"
+"yaşlı" = "../../mahalle/walker.kimilti"
+
+# Chasers told as one of these walk in its body.
+[bodies]
+zombi = "../../bodies/zombi.kimilti"
+polis = "../../bodies/polis.kimilti"
+asker = "../../bodies/asker.kimilti"
+hayalet = "../../bodies/hayalet.kimilti"
+haydut = "../../bodies/haydut.kimilti"
+"köpek" = "../../bodies/kopek.kimilti"
+kedi = "../../bodies/kedi.kimilti"
+
+# Others to play as, told on the anlat page ("tavşan olarak oynayayım") or chosen in its editor.
+[characters."tavşan"]
+model = "../../karakterler/tavsan.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 0.9   # its front feet touch the ground too: speeds given
+run_speed = 3.3
+
+[characters."köpek"]
+model = "../../karakterler/kopek.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 1.0   # its front feet touch the ground too: speeds given
+run_speed = 4.8
+
+[characters."kedi"]
+model = "../../karakterler/kedi.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["zıpla 2", "tekme", "selam"]
+walk_speed = 0.8   # its front feet touch the ground too: speeds given
+run_speed = 3.3

@@ -15,6 +15,8 @@ pub enum Base {
     Tepe,
     /// The sample town after the end of the world, in winter.
     Harabe,
+    /// An empty field, to build on in the editor.
+    Alan,
 }
 
 impl Base {
@@ -23,6 +25,7 @@ impl Base {
             Base::Mahalle => "mahalle",
             Base::Tepe => "tepe",
             Base::Harabe => "harabe",
+            Base::Alan => "alan",
         }
     }
 
@@ -31,6 +34,7 @@ impl Base {
             Base::Mahalle => "Sonbaharda bir mahalle",
             Base::Tepe => "Malatya'da tepeli bir mahalle",
             Base::Harabe => "Kışın, kıyamet sonrası yıkık bir mahalle",
+            Base::Alan => "Boş, düz bir alan (üstüne editörde inşa edersin)",
         }
     }
 }
@@ -1140,7 +1144,21 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         let not = not_part[word.part] || without(word);
         let hit = &mut true;
         // The map.
-        if is(word, &["tepe", "yokuş", "malatya", "yamaç"]) || eq(word, &["dağ", "dağda", "dağlık"])
+        // "boş (bir) alan": the word that says the field is empty, if there is one.
+        let empty = (1..=2)
+            .filter(|&k| i >= k)
+            .map(|k| i - k)
+            .take_while(|&j| j + 1 == i || eq(&w[j + 1], &["bir"]))
+            .find(|&j| eq(&w[j], &["boş", "düz", "açık", "yeşil"]));
+        if is(word, &["çayır", "çimen", "düzlük", "tarla"])
+            || (is(word, &["alan", "arazi"]) && empty.is_some())
+        {
+            base = Some(Base::Alan);
+            if let Some(j) = empty {
+                used[j] = true;
+            }
+        } else if is(word, &["tepe", "yokuş", "malatya", "yamaç"])
+            || eq(word, &["dağ", "dağda", "dağlık"])
         {
             base = Some(Base::Tepe);
         } else if is(
@@ -1775,6 +1793,8 @@ impl Plan {
                 "A ruined town after the end of the world, in winter".into()
             }
             (Base::Mahalle, _) => "Осіннє місто".into(),
+            (Base::Alan, Lang::En) => "An empty, flat field (build on it in the editor)".into(),
+            (Base::Alan, _) => "Порожнє рівне поле (будуй на ньому в редакторі)".into(),
             (Base::Tepe, _) => "Місто на пагорбах у Малатії".into(),
             (Base::Harabe, _) => "Зруйноване місто після кінця світу, взимку".into(),
         }];
@@ -2153,6 +2173,7 @@ impl Plan {
                 (None, Base::Tepe) => l.pick("", "hills", "пагорби"),
                 (None, Base::Harabe) => l.pick("", "ruins", "руїни"),
                 (None, Base::Mahalle) => l.pick("", "town", "місто"),
+                (None, Base::Alan) => l.pick("", "field", "поле"),
             });
             return title(&parts.join(" ").to_lowercase());
         }
@@ -2174,6 +2195,7 @@ impl Plan {
             (None, Base::Tepe) => "tepe",
             (None, Base::Harabe) => "harabe",
             (None, Base::Mahalle) => "mahalle",
+            (None, Base::Alan) => "alan",
         });
         let mut name = parts.join(" ");
         if let Some(first) = name.chars().next() {
@@ -2741,6 +2763,23 @@ mod tests {
             p.things,
             p.unknown
         );
+    }
+
+    #[test]
+    fn an_empty_field_to_build_on() {
+        for (text, lang) in [
+            ("boş bir alanda gece oynayayım", Lang::Tr),
+            ("boş alanda kuleye varınca kazan", Lang::Tr),
+            ("çayırda yağmur olsun", Lang::Tr),
+            ("an empty field at night", Lang::En),
+            ("нічне поле, дощ", Lang::Uk),
+        ] {
+            let (p, _) = describe_in(text, Some(lang));
+            assert_eq!(p.base, Base::Alan, "{text}");
+            assert!(p.unknown.is_empty(), "{text}: {:?}", p.unknown);
+            assert!(p.settings().contains("\"base\":\"alan\"") || p.base.name() == "alan");
+        }
+        assert!(describe("boş bir alanda").summary()[0].starts_with("Boş, düz bir alan"));
     }
 
     #[test]

@@ -513,6 +513,10 @@ struct Physics {
 #[serde(deny_unknown_fields)]
 struct Map {
     osm: Option<PathBuf>,
+    /// An empty field this many metres across, with nothing on it: no OpenStreetMap, no Fl0wers
+    /// (things are built on it in the editor).
+    #[serde(alias = "alan", alias = "bos_alan", alias = "boş_alan", alias = "поле")]
+    field: Option<f32>,
     #[serde(alias = "yer", alias = "місце")]
     place: Option<String>,
     /// Real ground heights (ESRI ASCII grid, as Fl0wers takes them), for hills.
@@ -754,9 +758,20 @@ fn load(path: &Path) -> Result<Recipe, String> {
     let mut r: Recipe = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     same_words(&mut r);
     let dir = path.parent().unwrap_or(Path::new("."));
+    if let Some(f) = r.map.field {
+        if r.map.osm.is_some() || r.map.place.is_some() || r.map.terrain.is_some() {
+            return Err("map: a field has no osm, place or terrain".into());
+        }
+        if !(50.0..=2000.0).contains(&f) {
+            return Err("map: field is 50 to 2000 metres across".into());
+        }
+    }
     match (&r.map.osm, &r.map.place) {
         (Some(_), Some(_)) => return Err("map: give either osm or place, not both".into()),
-        (None, None) => return Err("map: needs osm = \"file.osm\" or place = \"name\"".into()),
+        (None, None) if r.map.field.is_some() => {}
+        (None, None) => {
+            return Err("map: needs osm = \"file.osm\", place = \"name\" or field = metres".into());
+        }
         (Some(f), None) if !dir.join(f).is_file() => {
             return Err(format!("map: osm file {} not found", dir.join(f).display()));
         }
@@ -2072,12 +2087,13 @@ fn credits(dir: &Path, r: &Recipe) -> Vec<String> {
     out
 }
 
-fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
-    let dir = recipe.parent().unwrap_or(Path::new("."));
-    let work = o.out.join(".work");
-    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-
-    // 1. The level.
+/// The town the recipe asks for, made by Fl0wers.
+fn fl0wers_map(
+    dir: &Path,
+    r: &Recipe,
+    o: &Opts,
+    work: &Path,
+) -> Result<rr_format::MapMesh, String> {
     let map_glb = work.join("map.glb");
     let mut c = Command::new(&o.fl0wers);
     c.arg("build");
@@ -2110,9 +2126,61 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     }
     c.args(&r.map.extra);
     run("map (Fl0wers)", c)?;
-
     let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
-    let map = map_from_glb(&glb)?;
+    map_from_glb(&glb)
+}
+
+/// An empty, flat field `size` metres across, centred on the origin: grass (dry in autumn, snowy
+/// in winter) in 10 m squares of two shades, so it reads as ground.
+fn field(size: f32, season: Option<&str>) -> rr_format::MapMesh {
+    let (a, b) = match season {
+        Some("winter") => ([0.86, 0.88, 0.9], [0.82, 0.84, 0.87]),
+        Some("autumn") => ([0.48, 0.5, 0.26], [0.44, 0.46, 0.24]),
+        _ => ([0.3, 0.52, 0.24], [0.27, 0.48, 0.22]),
+    };
+    let tile = 10.0f32;
+    let n = (size / tile).ceil() as i32;
+    let half = n as f32 * tile / 2.0;
+    let mut m = rr_format::MapMesh::default();
+    for shade in [a, b] {
+        let first = m.positions.len() as u32;
+        for j in 0..n {
+            for i in 0..n {
+                if ((i + j) % 2 == 0) != (shade == a) {
+                    continue;
+                }
+                let (x, z) = (i as f32 * tile - half, j as f32 * tile - half);
+                let k = m.positions.len() as u32;
+                m.positions.extend([
+                    [x, 0.0, z],
+                    [x + tile, 0.0, z],
+                    [x + tile, 0.0, z + tile],
+                    [x, 0.0, z + tile],
+                ]);
+                m.indices.extend([k, k + 2, k + 1, k, k + 3, k + 2]);
+            }
+        }
+        m.groups.push(rr_format::Group {
+            first,
+            count: m.positions.len() as u32 - first,
+            color: shade,
+        });
+    }
+    m
+}
+
+fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
+    let dir = recipe.parent().unwrap_or(Path::new("."));
+    let work = o.out.join(".work");
+    fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
+    // 1. The level: an empty field, or a town from Fl0wers.
+    let map = match r.map.field {
+        Some(f) => {
+            say::tell(&format!("  field {f:.0} m"));
+            field(f, r.map.season.as_deref())
+        }
+        None => fl0wers_map(dir, r, o, &work)?,
+    };
     let mut spots = Vec::new();
     let mut eye = None;
     let mut speed = 0.0f32;
@@ -2759,6 +2827,21 @@ mod tests {
         let bad: Recipe =
             toml::from_str("name='a'\n[map]\nosm='a'\n[[thing]]\nname='kapı'\nsays='x'").unwrap();
         assert!(script_text(&bad.thing, &bad.rule, &[[0.0; 3]]).is_err());
+    }
+
+    #[test]
+    fn an_empty_field_is_flat_ground_to_walk_on() {
+        let m = field(100.0, Some("winter"));
+        assert_eq!(m.positions.len(), 100 * 4, "10 m squares");
+        assert!(m.positions.iter().all(|p| p[1] == 0.0));
+        assert_eq!(m.groups.len(), 2);
+        let (ground, _) = ground_grid(&m).unwrap();
+        let open = (0..ground.w * ground.h)
+            .filter(|&i| ground.walkable(i))
+            .count();
+        assert!(open as f32 * CELL * CELL > 0.9 * 100.0 * 100.0, "{open}");
+        let r: Recipe = toml::from_str("name='a'\n[harita]\nalan=300").unwrap();
+        assert_eq!(r.map.field, Some(300.0));
     }
 
     #[test]

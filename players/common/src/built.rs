@@ -2,7 +2,8 @@
 //! as numbers, seven for each piece: kind, the first point (x, ground height, z), the second
 //! point (x, z), and the height.
 //!
-//! A wall goes from the first point to the second; a house fills the rectangle between them.
+//! A wall goes from the first point to the second, and so does a road (painted on the ground, not
+//! in the way); a house fills the rectangle between them.
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -11,6 +12,13 @@ pub const THICK: f32 = 0.6;
 /// The colours: a wall of grey stone, a house of warm plaster.
 pub const WALL: [f32; 3] = [0.56, 0.54, 0.5];
 pub const HOUSE: [f32; 3] = [0.82, 0.66, 0.48];
+/// A road: dark asphalt, this wide (metres) and this thick (it lies just over the ground).
+pub const ROAD: [f32; 3] = [0.2, 0.2, 0.22];
+pub const ROAD_WIDTH: f32 = 6.0;
+const ROAD_THICK: f32 = 0.06;
+/// Every kind, in the order the players keep their meshes.
+pub const KINDS: [(Kind, [f32; 3]); 3] =
+    [(Kind::Wall, WALL), (Kind::House, HOUSE), (Kind::Road, ROAD)];
 /// A house is at least this wide each way, metres.
 const LEAST: f32 = 2.0;
 
@@ -18,6 +26,7 @@ const LEAST: f32 = 2.0;
 pub enum Kind {
     Wall,
     House,
+    Road,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -41,6 +50,7 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
             let kind = match c[0] as i32 {
                 0 => Kind::Wall,
                 1 => Kind::House,
+                2 => Kind::Road,
                 _ => return None,
             };
             Some(Piece {
@@ -74,6 +84,15 @@ impl Piece {
                     mid,
                 )
             }
+            Kind::Road => {
+                let len = (bx - ax).hypot(bz - az).max(0.1);
+                let yaw = -(bz - az).atan2(bx - ax);
+                Mat4::from_scale_rotation_translation(
+                    Vec3::new(len + ROAD_WIDTH, ROAD_THICK, ROAD_WIDTH),
+                    Quat::from_rotation_y(yaw),
+                    Vec3::new(mid.x, self.a.y + 0.02, mid.z),
+                )
+            }
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -91,6 +110,7 @@ impl Piece {
         let (ax, az) = (self.a.x, self.a.z);
         let (bx, bz) = (self.b[0], self.b[1]);
         match self.kind {
+            Kind::Road => Vec::new(),
             Kind::Wall => {
                 let len = (bx - ax).hypot(bz - az);
                 let steps = (len / 0.5).ceil().max(1.0) as usize;
@@ -141,6 +161,12 @@ mod tests {
         assert!(!r.iter().any(|r| r[1] <= 2.0 && 2.0 <= r[3]));
         // The house fills its rectangle.
         assert_eq!(p[1].rects(), vec![[20.0, 20.0, 30.0, 28.0]]);
+        // A road lies on the ground and is in no one's way.
+        let r = parse(&[2.0, 0.0, 0.0, 0.0, 20.0, 0.0, 3.0])[0];
+        assert_eq!(r.kind, Kind::Road);
+        assert!(r.rects().is_empty());
+        let top = r.matrix().transform_point3(Vec3::new(0.0, 0.5, 0.0));
+        assert!(top.y < 0.1, "{top}");
         // A wall turned along z.
         let w = parse(&[0.0, 0.0, 0.0, 0.0, 0.0, 8.0, 3.0])[0];
         let end = w.matrix().transform_point3(Vec3::new(0.5, 0.0, 0.0));

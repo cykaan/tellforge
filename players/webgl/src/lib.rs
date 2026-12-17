@@ -579,12 +579,12 @@ struct App {
     /// Marks over the chasers' heads, and how many there are this frame.
     marks: Option<Part>,
     mark_count: usize,
-    /// Walls and houses built in the editor: the pieces, a cube mesh for each kind (walls,
-    /// houses) with how many of each are drawn, how many pieces block the ground already, and the
+    /// Walls, houses and roads built in the editor: the pieces, a cube mesh for each kind (walls,
+    /// houses, roads) with how many of each are drawn, how many pieces block the ground already, and the
     /// page's count of changes last read.
     built: Vec<rr_play::built::Piece>,
-    built_parts: [Part; 2],
-    built_counts: [usize; 2],
+    built_parts: [Part; 3],
+    built_counts: [usize; 3],
     built_blocked: usize,
     built_seen: f64,
     built_cfg: Vec<f32>,
@@ -1307,6 +1307,7 @@ impl App {
         let built_parts = [
             built_part(rr_play::built::WALL)?,
             built_part(rr_play::built::HOUSE)?,
+            built_part(rr_play::built::ROAD)?,
         ];
         Ok(App {
             gl,
@@ -1354,7 +1355,7 @@ impl App {
             mark_count: 0,
             built: Vec::new(),
             built_parts,
-            built_counts: [0; 2],
+            built_counts: [0; 3],
             built_blocked: 0,
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
@@ -1766,10 +1767,7 @@ impl App {
         };
         self.built = rr_play::built::parse(&flat);
         self.built_blocked = self.built_blocked.min(self.built.len());
-        for (k, kind) in [rr_play::built::Kind::Wall, rr_play::built::Kind::House]
-            .into_iter()
-            .enumerate()
-        {
+        for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
                 .built
                 .iter()
