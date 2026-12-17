@@ -63,8 +63,12 @@ first three bring "make the game you want" closest):
 3. **Any model** (begun 2026-12-17):
    - done: things and places drawn as Sculta-TR, kımıltı or .glb models; 21 made for the words the
      translator knows; characters from a .glb with its own moves
-   - next: models that stop the character, told characters (police, zombies) with models of their
-     own, choosing a model in the editor; driving, weapons, animals, flying
+   - done: walls of places stop the character and the walkers (a tower, a door); a deck or a
+     bridge stays walkable
+   - done: told chasers dressed by what they are (zombi green, polis blue, asker olive, hayalet
+     pale, haydut red), in descriptions and recipes (`chaser_look`)
+   - next: choosing a model in the editor; chasers with a body of their own (not only clothes);
+     driving, weapons, animals, flying
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.

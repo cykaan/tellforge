@@ -21,6 +21,7 @@ model = "../mahalle/walker.kimilti"
 count = 60
 spacing = 10
 chasers = 10
+chaser_look = "zombi"   # green-clad
 
 [light]
 time = "night"

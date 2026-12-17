@@ -415,6 +415,8 @@ struct Crowd {
     /// How many of them come after the player's character once it is near (needs a [player]).
     #[serde(default)]
     chasers: usize,
+    /// What the chasers are, for how they look: "zombi", "polis", "asker", "hayalet", "haydut".
+    chaser_look: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -595,6 +597,13 @@ fn load(path: &Path) -> Result<Recipe, String> {
     for c in &r.crowd {
         if c.chasers > c.count {
             return Err("crowd: chasers must be no more than count".into());
+        }
+        if let Some(l) = &c.chaser_look
+            && rr_play::chaser_look(l).is_none()
+        {
+            return Err(format!(
+                "crowd: chaser_look is zombi, polis, asker, hayalet or haydut, not {l:?}"
+            ));
         }
         if c.chasers > 0 && r.player.is_none() {
             return Err("crowd: chasers need a [player] to come after".into());
@@ -1779,6 +1788,10 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let night = match r.crowd.first().map_or(0, |c| c.chasers) {
         0 => night,
         n => format!("{night},\"chasers\":{n}"),
+    };
+    let night = match r.crowd.first().and_then(|c| c.chaser_look.as_deref()) {
+        Some(l) => format!("{night},\"chaser_look\":{}", json_str(l)),
+        None => night,
     };
     let night = format!(
         "{night}{}",
