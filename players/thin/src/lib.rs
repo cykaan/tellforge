@@ -261,6 +261,9 @@ struct App {
     shadow: wgpu::TextureView,
     depth: wgpu::TextureView,
     map: (wgpu::Buffer, u32),
+    pieces: rr_play::pieces::Pieces,
+    /// Runs of the map's corners to draw this frame: in the sun's view, in the camera's.
+    runs: [Vec<(u32, u32)>; 2],
     identity: wgpu::Buffer,
     parts: Vec<Part>,
     walkers: rr_play::Walkers,
@@ -375,8 +378,9 @@ impl App {
         for g in &map.groups {
             colors[g.first as usize..(g.first + g.count) as usize].fill(g.color);
         }
-        let verts: Vec<Vertex> = map
-            .indices
+        // Triangles sorted into pieces, so a frame draws only the pieces in view.
+        let (sorted, pieces) = rr_play::pieces::Pieces::sort(&map.positions, &map.indices);
+        let verts: Vec<Vertex> = sorted
             .iter()
             .map(|&i| Vertex {
                 pos: map.positions[i as usize],
@@ -743,6 +747,8 @@ impl App {
             shadow,
             depth,
             map: (map_buf, verts.len() as u32),
+            pieces,
+            runs: [Vec::new(), Vec::new()],
             identity,
             parts,
             walkers,
@@ -775,7 +781,9 @@ impl App {
     fn draw_scene(&self, pass: &mut wgpu::RenderPass<'_>, shadow: bool) {
         pass.set_vertex_buffer(0, self.map.0.slice(..));
         pass.set_vertex_buffer(1, self.identity.slice(..));
-        pass.draw(0..self.map.1, 0..1);
+        for &(first, count) in &self.runs[usize::from(!shadow)] {
+            pass.draw(first..first + count, 0..1);
+        }
         let n = if shadow {
             self.walkers.shaded()
         } else {
@@ -905,6 +913,10 @@ impl App {
         let light_vp =
             light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, false);
         self.hear(eye, at);
+        let [sun_runs, eye_runs] = &mut self.runs;
+        self.pieces
+            .seen(Some(&rr_play::View::of(light_vp)), sun_runs);
+        self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, rr_play::sound::ear(eye, at));
         let mut g = Vec::with_capacity(72);
