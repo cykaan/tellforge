@@ -247,14 +247,30 @@ layout(location=3) in mat4 model;
 uniform mat4 view_proj, light_vp;
 out vec3 v_normal; out vec3 v_color; out vec3 v_world; out vec4 v_light;
 out float v_map; // 1 for the map itself (drawn unmoved), 0 for what moves
+// A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
+// the colour wheel, y: how much lighter dark ones are); 0 0 for anything else.
+vec3 recolour(vec3 c, vec2 look) {
+    if (look == vec2(0.0)) return c;
+    float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
+    float strong = clamp((hi - lo) * 3.0 - 0.4, 0.0, 1.0);
+    float a = look.x * 6.2831853;
+    vec3 k = vec3(0.57735027);
+    vec3 turned = c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
+    c = mix(c, max(turned, vec3(0.0)), strong);
+    float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    return c * mix(1.0 + look.y, 1.0, clamp(lum * 6.0, 0.0, 1.0));
+}
 void main() {
-    v_map = (model[0] == vec4(1.0, 0.0, 0.0, 0.0) && model[3] == vec4(0.0, 0.0, 0.0, 1.0)) ? 1.0 : 0.0;
-    vec4 w = model * vec4(pos, 1.0);
+    mat4 m = model;
+    vec2 look = vec2(m[0][3], m[1][3]);
+    m[0][3] = 0.0; m[1][3] = 0.0; m[2][3] = 0.0;
+    v_map = (m[0] == vec4(1.0, 0.0, 0.0, 0.0) && m[3] == vec4(0.0, 0.0, 0.0, 1.0)) ? 1.0 : 0.0;
+    vec4 w = m * vec4(pos, 1.0);
     gl_Position = view_proj * w;
     v_world = w.xyz;
     v_light = light_vp * w;
-    v_normal = normalize((model * vec4(normal, 0.0)).xyz);
-    v_color = color;
+    v_normal = normalize((m * vec4(normal, 0.0)).xyz);
+    v_color = recolour(color, look);
 }"#;
 
 const FS: &str = r#"#version 300 es
@@ -341,7 +357,11 @@ const SHADOW_VS: &str = r#"#version 300 es
 layout(location=0) in vec3 pos;
 layout(location=3) in mat4 model;
 uniform mat4 light_vp;
-void main() { gl_Position = light_vp * model * vec4(pos, 1.0); }"#;
+void main() {
+    mat4 m = model;
+    m[0][3] = 0.0; m[1][3] = 0.0; m[2][3] = 0.0;
+    gl_Position = light_vp * m * vec4(pos, 1.0);
+}"#;
 
 const SHADOW_FS: &str = r#"#version 300 es
 precision mediump float;
@@ -1391,7 +1411,13 @@ impl App {
     fn frame(&mut self) {
         use rr_play::light;
         let now_ms = now();
-        let dt = ((now_ms - self.last) / 1000.0) as f32;
+        let paused = rr_play::paused();
+        // Paused, time stands still (the picture is still drawn).
+        let dt = if paused {
+            0.0
+        } else {
+            ((now_ms - self.last) / 1000.0) as f32
+        };
         self.last = now_ms;
         self.prof.start(now_ms);
         self.walkers
@@ -1401,7 +1427,7 @@ impl App {
             self.walkers.places(&mut self.others);
             // While knocked down it takes no orders (they are read all the same, so none wait).
             let input = rr_play::Input::read();
-            let input = if self.stumble.down() {
+            let input = if self.stumble.down() || paused {
                 rr_play::Input::default()
             } else {
                 input

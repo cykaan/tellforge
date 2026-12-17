@@ -307,16 +307,38 @@ struct VOut {
     @location(4) map: f32, // 1 for the map itself (drawn unmoved), 0 for what moves
 };
 
+// A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
+// the colour wheel, y: how much lighter dark ones are); 0 0 for anything else.
+fn recolour(c0: vec3<f32>, look: vec2<f32>) -> vec3<f32> {
+    if (all(look == vec2<f32>(0.0))) { return c0; }
+    let hi = max(c0.r, max(c0.g, c0.b));
+    let lo = min(c0.r, min(c0.g, c0.b));
+    let strong = clamp((hi - lo) * 3.0 - 0.4, 0.0, 1.0);
+    let a = look.x * 6.2831853;
+    let k = vec3<f32>(0.57735027);
+    let turned = c0 * cos(a) + cross(k, c0) * sin(a) + k * dot(k, c0) * (1.0 - cos(a));
+    let c = mix(c0, max(turned, vec3<f32>(0.0)), strong);
+    let lum = dot(c, vec3<f32>(0.2126, 0.7152, 0.0722));
+    return c * mix(1.0 + look.y, 1.0, clamp(lum * 6.0, 0.0, 1.0));
+}
+
+// The instance matrix without the colours riding in its bottom row.
+fn placed(v: VIn) -> mat4x4<f32> {
+    return mat4x4<f32>(
+        vec4<f32>(v.m0.xyz, 0.0), vec4<f32>(v.m1.xyz, 0.0), vec4<f32>(v.m2.xyz, 0.0), v.m3,
+    );
+}
+
 @vertex fn vs(v: VIn) -> VOut {
-    let m = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let m = placed(v);
     let w = m * vec4<f32>(v.pos, 1.0);
     var o: VOut;
     o.clip = g.view_proj * w;
     o.world = w.xyz;
     o.light = g.light_vp * w;
     o.normal = normalize((m * vec4<f32>(v.normal, 0.0)).xyz);
-    o.color = v.color;
-    o.map = select(0.0, 1.0, all(v.m0 == vec4<f32>(1.0, 0.0, 0.0, 0.0)) && all(v.m3 == vec4<f32>(0.0, 0.0, 0.0, 1.0)));
+    o.color = recolour(v.color, vec2<f32>(v.m0.w, v.m1.w));
+    o.map = select(0.0, 1.0, all(m[0] == vec4<f32>(1.0, 0.0, 0.0, 0.0)) && all(v.m3 == vec4<f32>(0.0, 0.0, 0.0, 1.0)));
     return o;
 }
 
@@ -395,7 +417,7 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
 
 // The sun's view: depth only, for the shadow map.
 @vertex fn vs_shadow(v: VIn) -> @builtin(position) vec4<f32> {
-    let m = mat4x4<f32>(v.m0, v.m1, v.m2, v.m3);
+    let m = placed(v);
     return g.light_vp * m * vec4<f32>(v.pos, 1.0);
 }
 
@@ -1447,7 +1469,13 @@ impl App {
 
     fn frame(&mut self) {
         let now_ms = now();
-        let dt = ((now_ms - self.last) / 1000.0) as f32;
+        let paused = rr_play::paused();
+        // Paused, time stands still (the picture is still drawn).
+        let dt = if paused {
+            0.0
+        } else {
+            ((now_ms - self.last) / 1000.0) as f32
+        };
         self.last = now_ms;
         self.prof.start(now_ms);
         self.walkers
@@ -1457,7 +1485,7 @@ impl App {
             self.walkers.places(&mut self.others);
             // While knocked down it takes no orders (they are read all the same, so none wait).
             let input = rr_play::Input::read();
-            let input = if self.stumble.down() {
+            let input = if self.stumble.down() || paused {
                 rr_play::Input::default()
             } else {
                 input
