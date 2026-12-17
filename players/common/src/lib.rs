@@ -16,6 +16,7 @@ pub mod prof;
 pub mod rules;
 pub mod sound;
 pub mod stumble;
+pub mod traffic;
 pub use hero::{Hero, Input, ground_speed};
 
 pub use rr_anim::Rig;
@@ -349,12 +350,12 @@ impl Walkers {
         }
     }
 
-    /// Someone walkers make way for (the player's character): where it stands (x, z) and how it
-    /// moves (x, z, metres per second). `None`: nobody.
-    pub fn guest(&mut self, guest: Option<([f32; 2], [f32; 2])>) {
+    /// Others walkers make way for (the player's character, cars): where each is (x, z) and how
+    /// it moves (x, z, metres per second).
+    pub fn guests(&mut self, guests: impl IntoIterator<Item = ([f32; 2], [f32; 2])>) {
         if let Mode::OwnWay(o) = &mut self.mode {
             o.crowd.guests.clear();
-            o.crowd.guests.extend(guest);
+            o.crowd.guests.extend(guests);
         }
     }
 

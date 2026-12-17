@@ -45,6 +45,9 @@ collect = 12                 # taking them all wins
 time = 180                   # optional clock, seconds
 lives = 3                    # optional: walkers who touch the character take one
 
+[traffic]                    # optional: cars on the map's roads
+cars = 14
+
 [weather]                    # optional
 kind = "rain"                # "clear" (the default), "rain" or "snow"; also yağmur, kar
 amount = 0.7                 # 0 to 1
@@ -99,6 +102,7 @@ from the clips themselves, so its feet do not slide. Full example:
   uses it to find the ground walkers can use
 - `players/common/src/light.rs`: the sun, its shadows, the sky and the haze, for both players
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
+- `players/common/src/traffic.rs`: cars on the roads, stopping for people and each other
 - `players/common/src/prof.rs`: where a frame's time goes (the "Ölçüm" panel)
 - `players/common/src/stumble.rs`: the character cannot pass through walkers, and falls when it runs
   into one
@@ -136,6 +140,7 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 18: far walkers drawn plainly](docs/measurements/2026-12-17-far-walkers.md)
 - [Measurement 19: bumping into people, music and action sounds](docs/measurements/2026-12-17-bumps-and-music.md)
 - [Measurement 20: where a frame's time goes](docs/measurements/2026-12-17-prof.md)
+- [Measurement 21: cars](docs/measurements/2026-12-17-traffic.md)
 
 ## Data in the example games
 

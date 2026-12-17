@@ -17,3 +17,6 @@ spacing = 16                # metres between them
 
 [camera]
 view = "far"                # far (whole town), near (street level) or crowd (in front of them)
+
+[traffic]
+cars = 14
