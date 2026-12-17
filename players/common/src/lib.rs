@@ -9,6 +9,7 @@ use glam::{Mat4, Quat, Vec3};
 
 mod hero;
 pub mod light;
+pub mod pieces;
 pub mod sound;
 pub use hero::{Hero, Input, ground_speed};
 

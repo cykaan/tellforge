@@ -260,6 +260,9 @@ struct App {
     shadow: Shadow,
     sky: Sky,
     map: (WebGlBuffer, i32),
+    pieces: rr_play::pieces::Pieces,
+    /// Runs of the map's corners to draw this frame: in the sun's view, in the camera's.
+    runs: [Vec<(u32, u32)>; 2],
     parts: Vec<Part>,
     walkers: rr_play::Walkers,
     hero: Option<(rr_play::Hero, rr_nav::NavGrid, Vec<Part>)>,
@@ -382,8 +385,10 @@ impl App {
         for g in &map.groups {
             colors[g.first as usize..(g.first + g.count) as usize].fill(g.color);
         }
-        let mut verts = Vec::with_capacity(map.indices.len() * 9);
-        for &i in &map.indices {
+        // Triangles sorted into pieces, so a frame draws only the pieces in view.
+        let (sorted, pieces) = rr_play::pieces::Pieces::sort(&map.positions, &map.indices);
+        let mut verts = Vec::with_capacity(sorted.len() * 9);
+        for &i in &sorted {
             let i = i as usize;
             verts.extend(map.positions[i]);
             verts.extend(normals[i]);
@@ -627,6 +632,8 @@ impl App {
             shadow,
             sky,
             map: (map_buf, (verts.len() / 9) as i32),
+            pieces,
+            runs: [Vec::new(), Vec::new()],
             parts,
             walkers,
             hero,
@@ -702,7 +709,9 @@ impl App {
     fn draw_scene(&self, shadow: bool) {
         let gl = &self.gl;
         bind(gl, &self.map.0, None);
-        gl.draw_arrays(GL::TRIANGLES, 0, self.map.1);
+        for &(first, count) in &self.runs[usize::from(!shadow)] {
+            gl.draw_arrays(GL::TRIANGLES, first as i32, count as i32);
+        }
         let n = if shadow {
             self.walkers.shaded()
         } else {
@@ -805,6 +814,10 @@ impl App {
         let light_vp =
             light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, true);
         self.hear(eye, at);
+        let [sun_runs, eye_runs] = &mut self.runs;
+        self.pieces
+            .seen(Some(&rr_play::View::of(light_vp)), sun_runs);
+        self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, rr_play::sound::ear(eye, at));
         let gl = &self.gl;
@@ -877,6 +890,14 @@ impl App {
             log(&format!(
                 "rr-fps {:.1}",
                 self.frames as f64 * 1000.0 / (ms - self.since)
+            ));
+            let share = |r: &Vec<(u32, u32)>| {
+                r.iter().map(|x| x.1).sum::<u32>() as f32 * 100.0 / (self.map.1 as f32).max(1.0)
+            };
+            log(&format!(
+                "rr-map eye={:.0}% sun={:.0}%",
+                share(&self.runs[1]),
+                share(&self.runs[0])
             ));
             if let Some(audio) = &mut self.audio {
                 log(&format!(
