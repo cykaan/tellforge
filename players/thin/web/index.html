@@ -174,13 +174,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     lock: n => pick3(`🔒 Kilit: ${n}`, `🔒 Lock: ${n}`, `🔒 Замок: ${n}`), lockNone: pick3('yok', 'none', 'немає'),
     locked2: (a, b) => pick3(`${a} artık ${b} ister.`, `The ${a} now needs the ${b}.`, `${a}: тепер потрібно ${b}.`),
     unlocked: a => pick3(`${a} kilitsiz.`, `The ${a} is not locked.`, `${a}: без замка.`),
-    wall: pick3('🧱 Duvar', '🧱 Wall', '🧱 Стіна'), house: pick3('🏠 Ev', '🏠 House', '🏠 Будинок'),
+    wall: pick3('🧱 Duvar', '🧱 Wall', '🧱 Стіна'), house: pick3('🏠 Ev', '🏠 House', '🏠 Будинок'), road: pick3('🛣 Yol', '🛣 Road', '🛣 Дорога'),
+    roadSay: pick3('Yolun bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the road, then the other.', 'Торкнись одного кінця дороги, потім іншого.'),
     floors: n => pick3(`Kat: ${n}`, `Floors: ${n}`, `Поверхів: ${n}`),
     wallSay: pick3('Duvarın bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the wall, then the other.', 'Торкнись одного кінця стіни, потім іншого.'),
     houseSay: pick3('Evin bir köşesine dokun, sonra karşı köşesine.', 'Tap one corner of the house, then the opposite one.', 'Торкнись одного кута будинку, потім протилежного.'),
     second: pick3('Şimdi öbür uca dokun.', 'Now tap the other end.', 'Тепер торкнись іншого кінця.'),
-    built: (w, n) => pick3(`${w ? 'Duvar' : 'Ev'} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${w ? 'Wall' : 'House'} built (${n}). Go on, or pick something else.`, `${w ? 'Стіну' : 'Будинок'} збудовано (${n}). Продовжуй або вибери інше.`),
-    piece: w => pick3(w ? 'duvar' : 'ev', w ? 'wall' : 'house', w ? 'стіна' : 'будинок'),
+    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
+    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога')][k],
     saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
     again: pick3('Tekrar oyna', 'Play again', 'Грати знову'),
     paused: pick3('Duraklatıldı', 'Paused', 'Пауза'),
@@ -606,7 +607,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const chasers = (plan.chasers_at || []).map(p => [p[0], 0, p[1]]);
     const GEM = { name: 'taş', kind: 'gem' }, CHASER = { name: 'kovalayan', kind: 'chaser' };
     // Walls and houses built on the map: two taps each (a wall's ends, a house's corners).
-    const WALL = { name: 'duvar', kind: 'wall' }, HOUSE = { name: 'ev', kind: 'house' };
+    const WALL = { name: 'duvar', kind: 'wall' }, HOUSE = { name: 'ev', kind: 'house' }, ROAD = { name: 'yol', kind: 'road' };
+    const BUILD = [WALL, HOUSE, ROAD], ICONS3 = ['🧱', '🏠', '🛣'];
     const pieces = [];
     for (let i = 0; i + 7 <= (plan.built || []).length; i += 7) {
       const f = plan.built.slice(i, i + 7);
@@ -686,11 +688,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         });
         del.className = 'del'; box.append(del);
       }
-      box.append(button(L.wall + (pieces.some(p => p.kind === 0) ? ' ' + pieces.filter(p => p.kind === 0).length : ''), () => { pick = WALL; first = null; say(L.wallSay); tools(); }, pick === WALL));
-      box.append(button(L.house + (pieces.some(p => p.kind === 1) ? ' ' + pieces.filter(p => p.kind === 1).length : ''), () => { pick = HOUSE; first = null; say(L.houseSay); tools(); }, pick === HOUSE));
+      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay]].forEach(([label, how], k) => {
+        const n = pieces.filter(p => p.kind === k).length;
+        box.append(button(label + (n ? ' ' + n : ''), () => { pick = BUILD[k]; first = null; say(how); tools(); }, pick === BUILD[k]));
+      });
       if (pick === HOUSE) box.append(button(L.floors(floors), () => { floors = FLOORS[(FLOORS.indexOf(floors) + 1) % FLOORS.length]; tools(); }));
       if (pieces.includes(pick)) {
-        const p = pick, at = pieces.indexOf(p), name = L.piece(p.kind === 0) + ' ' + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1);
+        const p = pick, at = pieces.indexOf(p), name = L.piece(p.kind) + ' ' + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1);
         const del = button('🗑 ' + L.del + name, () => {
           pieces.splice(at, 1); undo.push(() => pieces.splice(at, 0, p));
           pick = start; say(L.deleted(name)); tools();
@@ -909,13 +913,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         waiting = false;
         if (got[3]) {
           const at = [got[0], got[1], got[2]];
-          if (pick === WALL || pick === HOUSE) {
+          if (BUILD.includes(pick)) {
             if (!first) { first = at; say(L.second); return; }
-            const p = { kind: pick === WALL ? 0 : 1, a: first, b: [at[0], at[2]], h: pick === WALL ? 3 : 1 + 3.2 * floors };
+            const kind = BUILD.indexOf(pick);
+            const p = { kind, a: first, b: [at[0], at[2]], h: [3, 1 + 3.2 * floors, 0.1][kind] };
             first = null;
             if (Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]) < 0.5) { say(L.second); first = p.a; return; }
             pieces.push(p); undo.push(() => pieces.splice(pieces.indexOf(p), 1));
-            say(L.built(p.kind === 0, pieces.filter(x => x.kind === p.kind).length));
+            say(L.built(p.kind, pieces.filter(x => x.kind === p.kind).length));
           } else if (pick === GEM || pick === CHASER) {
             const list = pick === GEM ? gems : chasers;
             list.push(at); undo.push(() => list.pop());
@@ -946,7 +951,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             const mid = () => [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
             const m = mid();
             return {
-              name: (p.kind === 0 ? '🧱' : '🏠') + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + p.h, m[2]], obj: p, get: mid,
+              name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + p.h, m[2]], obj: p, get: mid,
               set: at => { const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2]; p.a = [p.a[0] + dx, at[1], p.a[2] + dz]; p.b = [p.b[0] + dx, p.b[1] + dz]; },
             };
           }),

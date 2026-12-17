@@ -310,6 +310,10 @@ const EN: &[(&str, &str, Kind)] = &[
     ("after", "", Kind::When),
     ("if", "", Kind::When),
     ("soon", "", Kind::Drop),
+    // An empty field to build on.
+    ("field", "çayır", Kind::Plain),
+    ("meadow", "çayır", Kind::Plain),
+    ("grassland", "çayır", Kind::Plain),
     // People to talk to, and doors that need a key.
     ("talk", "konuş", Kind::Plain),
     ("speak", "konuş", Kind::Plain),
@@ -574,6 +578,7 @@ const EN_DROP: &[&str] = &[
 /// Ukrainian words by their beginning (Ukrainian changes a word's end): the beginning, what it
 /// says in Turkish, its kind. Longer beginnings come first where two would both fit.
 const UK: &[(&str, &str, Kind)] = &[
+    ("луг", "çayır", Kind::Plain),
     // People to talk to, and doors that need a key.
     ("потріб", "gerek", Kind::Plain),
     ("замкнен", "kilitli", Kind::Plain),
@@ -926,6 +931,10 @@ const UK: &[(&str, &str, Kind)] = &[
 /// Ukrainian words that must be the whole word (short ones, or ones whose beginning other words
 /// share), checked before `UK`.
 const UK_EXACT: &[(&str, &str, Kind)] = &[
+    ("поле", "çayır", Kind::Plain),
+    ("полі", "çayır", Kind::Plain),
+    ("галявина", "çayır", Kind::Plain),
+    ("галявині", "çayır", Kind::Plain),
     ("один", "1", Kind::Plain),
     ("одна", "1", Kind::Plain),
     ("одне", "1", Kind::Plain),
