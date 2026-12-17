@@ -1820,7 +1820,7 @@ impl App {
         if let Some((_, ground, _)) = &mut self.hero {
             let rects: Vec<[f32; 4]> = self.built[self.built_blocked..]
                 .iter()
-                .flat_map(|p| p.rects())
+                .flat_map(|p| p.rects_among(&self.built))
                 .collect();
             self.built_blocked = self.built.len();
             if !rects.is_empty() {
