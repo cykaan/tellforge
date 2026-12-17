@@ -5,3 +5,4 @@
 /players/webgl/pkg
 /players/*/pkg-physics
 /players/describe/pkg
+__pycache__/
