@@ -25,6 +25,7 @@ count = 100
 # chasers = 10               # optional, needs [player]: that many come after the character
 # chaser_look = "zombi"     # optional: dress the chasers (zombi, polis, asker, hayalet, haydut)
 # [bodies]                  # optional: a walking model per kind, e.g. zombi = "zombi.kimilti"
+# animals = 6               # optional: the last walkers are animals; animal = "köpek" or "kedi" (a [bodies] entry)
 
 [camera]
 view = "far"
@@ -181,6 +182,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 34: chasers with a body of their own](docs/measurements/2026-12-17-bodies.md)
 - [Measurement 35: driving](docs/measurements/2026-12-17-drive.md)
 - [Measurement 36: weapons, a pistol](docs/measurements/2026-12-17-weapons.md)
+- [Measurement 37: animals, dogs and cats](docs/measurements/2026-12-17-animals.md)
 
 ## Data in the example games
 

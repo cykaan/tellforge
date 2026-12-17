@@ -421,6 +421,11 @@ struct Crowd {
     chasers: usize,
     /// What the chasers are, for how they look: "zombi", "polis", "asker", "hayalet", "haydut".
     chaser_look: Option<String>,
+    /// How many of them are animals walking about with the others (the last ones), and which
+    /// ("köpek" or "kedi", from `[bodies]`).
+    #[serde(default)]
+    animals: usize,
+    animal: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -599,9 +604,9 @@ fn load(path: &Path) -> Result<Recipe, String> {
         }
     }
     for (name, file) in &r.bodies {
-        if rr_play::chaser_look(name).is_none() {
+        if rr_play::chaser_look(name).is_none() && !rr_play::ANIMALS.contains(&name.as_str()) {
             return Err(format!(
-                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet or haydut"
+                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet, haydut, köpek or kedi"
             ));
         }
         if !dir.join(file).is_file() {
@@ -623,6 +628,17 @@ fn load(path: &Path) -> Result<Recipe, String> {
         }
     }
     for c in &r.crowd {
+        if c.animals > 0 {
+            let a = c.animal.as_deref().unwrap_or("köpek");
+            if !r.bodies.contains_key(a) {
+                return Err(format!(
+                    "crowd: animals need a body for {a:?} under [bodies]"
+                ));
+            }
+            if c.chasers + c.animals > c.count {
+                return Err("crowd: chasers and animals must be no more than count".into());
+            }
+        }
         if c.chasers > c.count {
             return Err("crowd: chasers must be no more than count".into());
         }
@@ -1843,6 +1859,14 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         0 => night,
         n => format!("{night},\"chasers\":{n}"),
     };
+    let night = match r.crowd.first().filter(|c| c.animals > 0) {
+        Some(c) => format!(
+            "{night},\"animals\":{},\"animal\":{}",
+            c.animals,
+            json_str(c.animal.as_deref().unwrap_or("köpek"))
+        ),
+        None => night,
+    };
     let night = match r.crowd.first().and_then(|c| c.chaser_look.as_deref()) {
         Some(l) => format!("{night},\"chaser_look\":{}", json_str(l)),
         None => night,
@@ -2152,6 +2176,7 @@ mod tests {
         let f = dir.join("recipe.toml");
         for (body, says) in [
             ("ejder = 'a'", "zombi, polis"),
+            ("kedi = 'yok.kimilti'", "not found"),
             ("zombi = 'yok.kimilti'", "not found"),
             ("zombi = 'k.png'", ".kimilti or .glb"),
         ] {

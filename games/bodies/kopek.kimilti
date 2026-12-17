@@ -1,0 +1,26 @@
+# Köpek: dört ayaklı, kahverengi, kuyruklu (ön ayaklar bacak, arka ayaklar kol gibi sallanır)
+govde = box(0.72, 0.26, 0.28) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-3, 0, 0.52)
+gogus = box(0.2, 0.27, 0.22) | mat("acik", color=(0.85, 0.75, 0.6)) | move(-2.72, 0, 0.48)
+kafa = box(0.26, 0.22, 0.22) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-2.56, 0, 0.7)
+burun = box(0.13, 0.13, 0.1) | mat("acik", color=(0.85, 0.75, 0.6)) | move(-2.38, 0, 0.66)
+uc = box(0.04, 0.06, 0.05) | mat("kara", color=(0.05, 0.05, 0.05)) | move(-2.31, 0, 0.7)
+sol_kulak = box(0.06, 0.05, 0.12) | mat("koyu", color=(0.3, 0.18, 0.08)) | move(-2.6, 0.09, 0.84)
+sag_kulak = box(0.06, 0.05, 0.12) | mat("koyu", color=(0.3, 0.18, 0.08)) | move(-2.6, -0.09, 0.84)
+kuyruk = box(0.26, 0.06, 0.06) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-3.46, 0, 0.66)
+sol_on = box(0.09, 0.09, 0.39) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-2.76, 0.09, 0.195)
+sag_on = box(0.09, 0.09, 0.39) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-2.76, -0.09, 0.195)
+sol_arka = box(0.09, 0.09, 0.39) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-3.26, 0.09, 0.195)
+sag_arka = box(0.09, 0.09, 0.39) | mat("tuy", color=(0.55, 0.34, 0.16)) | move(-3.26, -0.09, 0.195)
+
+--- hareket ---
+
+bağla gogus -> govde
+bağla kafa -> govde
+bağla burun -> kafa
+bağla uc -> kafa
+bağla sol_kulak -> kafa
+bağla sag_kulak -> kafa
+bağla kuyruk -> govde
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_on sag_on, kollar=sol_arka sag_arka, kol-açı=28, açı=28, adım=0.45
+kuyruk: salla z 25, 0..0.5, tekrar

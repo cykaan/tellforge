@@ -345,21 +345,30 @@ pub struct Walkers {
     /// How chasers look, if not like the others: a turn of their clothes' colour and how light
     /// their dark clothes are (see `look`).
     chaser_look: Option<[f32; 2]>,
-    /// A body of their own for the chasers (a zombie, a police officer), drawn in place of the
+    /// Bodies of their own for some walkers (chasers as zombies, animals), drawn in place of the
     /// others' model.
-    body: Option<Box<Body>>,
+    bodies: Vec<Body>,
 }
 
-/// A second model the chasers are drawn with. The players draw its parts after the walker's,
-/// numbering its nodes from `first`.
+/// Which walkers a body is for.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Who {
+    Chasers,
+    /// The last this many (animals).
+    Last(usize),
+}
+
+/// Another model some walkers are drawn with. The players draw its parts after the walker's
+/// (and the bodies' before it), numbering its nodes from `first`.
 struct Body {
+    who: Who,
     rig: Rig,
     nodes: usize,
     first: usize,
     root: usize,
     facing: Vec3,
     centre: Vec3,
-    /// `nodes` matrices per walker (only chasers' are kept up to date).
+    /// `nodes` matrices per walker (only its own walkers' are kept up to date).
     mats: Vec<Mat4>,
     scratch: Vec<Mat4>,
 }
@@ -469,6 +478,9 @@ pub fn join_parts(mut walker: rr_format::Model, second: &rr_format::Model) -> rr
     walker
 }
 
+/// The animals a game can have walking about (see `Walkers::animal_body`), by name.
+pub const ANIMALS: [&str; 2] = ["köpek", "kedi"];
+
 /// How chasers of a kind look (see `Walkers::dress_chasers`).
 pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
     Some(match what {
@@ -507,7 +519,7 @@ impl Walkers {
             legs: 0.0,
             falls: Vec::new(),
             chaser_look: None,
-            body: None,
+            bodies: Vec::new(),
         }
     }
 
@@ -551,7 +563,7 @@ impl Walkers {
             legs: legs.max(0.1),
             falls: Vec::new(),
             chaser_look: None,
-            body: None,
+            bodies: Vec::new(),
         }
     }
 
@@ -622,6 +634,19 @@ impl Walkers {
     /// Draws the chasers with `model` (which walks like the walkers' model) instead of the
     /// walkers' own; its nodes are numbered after the walkers' (see `join_parts`).
     pub fn chaser_body(&mut self, model: &rr_format::Model) {
+        self.add_body(model, Who::Chasers);
+    }
+
+    /// Makes the last `count` walkers animals drawn with `model` (a dog, a cat; it walks like
+    /// the walkers' model); its nodes are numbered after the walkers' and any chasers' body
+    /// (see `join_parts`). Animals catch no one (see `is_animal`).
+    pub fn animal_body(&mut self, model: &rr_format::Model, count: usize) {
+        if count > 0 {
+            self.add_body(model, Who::Last(count));
+        }
+    }
+
+    fn add_body(&mut self, model: &rr_format::Model, who: Who) {
         if model.nodes.is_empty() {
             return;
         }
@@ -629,16 +654,37 @@ impl Walkers {
         let root = rig.root();
         let (facing, _) = facing(model, &mut rig, 1.0);
         let centre = body_centre(model, &mut rig);
-        self.body = Some(Box::new(Body {
+        let first = self.nodes + self.bodies.iter().map(|b| b.nodes).sum::<usize>();
+        self.bodies.retain(|b| b.who != who);
+        self.bodies.push(Body {
+            who,
             rig,
             nodes: model.nodes.len(),
-            first: self.nodes,
+            first,
             root,
             facing,
             centre,
             mats: Vec::new(),
             scratch: Vec::new(),
-        }));
+        });
+    }
+
+    /// Which body (of `bodies`) walker `i` is drawn with, if not the walkers' own: chasers first.
+    fn body_of(bodies: &[Body], i: usize, chasers: usize, count: usize) -> Option<usize> {
+        bodies.iter().position(|b| match b.who {
+            Who::Chasers => i < chasers,
+            Who::Last(n) => i >= count.saturating_sub(n) && i >= chasers,
+        })
+    }
+
+    /// Whether walker `i` is an animal (they catch no one).
+    pub fn is_animal(&self, i: usize) -> bool {
+        let Mode::OwnWay(o) = &self.mode else {
+            return false;
+        };
+        let (c, n) = (o.crowd.chasers, o.crowd.walkers.len());
+        Self::body_of(&self.bodies, i, c, n)
+            .is_some_and(|k| matches!(self.bodies[k].who, Who::Last(_)))
     }
 
     /// Where the one the chasers come after is (x, z), or none. Set before each step.
@@ -833,13 +879,13 @@ impl Walkers {
                     {
                         *m = to_place * *a;
                     }
-                    // A chaser with a body of its own: that body, as far into its walk.
-                    if let Some(b) = self.body.as_deref_mut()
-                        && i < o.crowd.chasers
-                    {
+                    // One with a body of its own: that body, as far into its walk.
+                    let count = o.crowd.walkers.len();
+                    if let Some(k) = Self::body_of(&self.bodies, i, o.crowd.chasers, count) {
+                        let b = &mut self.bodies[k];
                         let bn = b.nodes;
-                        if b.mats.len() < o.crowd.chasers * bn {
-                            b.mats.resize(o.crowd.chasers * bn, Mat4::IDENTITY);
+                        if b.mats.len() < count * bn {
+                            b.mats.resize(count * bn, Mat4::IDENTITY);
                         }
                         let at = self.clocks[i] / dur.max(1e-3) * b.rig.seconds();
                         b.rig.pose(at, &mut b.scratch);
@@ -963,15 +1009,21 @@ impl Walkers {
                     z
                 };
                 let chasers = o.crowd.chasers;
-                if let Some(b) = self.body.as_deref()
-                    && node >= b.first
+                let count = o.crowd.walkers.len();
+                if let Some(own) = self
+                    .bodies
+                    .iter()
+                    .position(|b| (b.first..b.first + b.nodes).contains(&node))
                 {
-                    // The chasers' own body: drawn as made, for chasers only.
+                    // A body of their own: drawn as made, for its walkers only.
+                    let b = &self.bodies[own];
                     let k = node - b.first;
                     for &i in &self.drawn {
                         let i = i as usize;
                         match b.mats.get(i * b.nodes + k) {
-                            Some(m) if i < chasers => {
+                            Some(m)
+                                if Self::body_of(&self.bodies, i, chasers, count) == Some(own) =>
+                            {
                                 let mut m = m.to_cols_array();
                                 (m[3], m[7]) = (0.0, 0.0);
                                 out.extend(m);
@@ -982,7 +1034,7 @@ impl Walkers {
                     return;
                 }
                 for &i in &self.drawn {
-                    if self.body.is_some() && (i as usize) < chasers {
+                    if Self::body_of(&self.bodies, i as usize, chasers, count).is_some() {
                         out.extend(NONE);
                         continue;
                     }
@@ -1259,6 +1311,32 @@ mod tests {
         let mut was = Vec::new();
         plain.instances(0, &mut was);
         assert!(at(&body[..16]).distance(at(&was[..16])) < 1e-3);
+    }
+
+    #[test]
+    fn animals_are_the_last_walkers_in_their_own_body() {
+        let w = walker();
+        let starts = [[30.0, 30.0], [20.0, 20.0], [25.0, 35.0]];
+        let mut ws = Walkers::own_way(&w, ground(0.0), &starts, 1.5);
+        ws.chasers(1, 2.8, None);
+        ws.chaser_body(&w);
+        ws.animal_body(&w, 1);
+        let n = w.nodes.len();
+        let both = join_parts(join_parts(w.clone(), &w), &w);
+        assert_eq!(both.parts.len(), 3 * w.parts.len());
+        ws.update(0.0, 1.0 / 30.0);
+        let shown = |node: usize| {
+            let mut out = Vec::new();
+            ws.instances(node, &mut out);
+            out.chunks(16)
+                .map(|m| !m[..15].iter().all(|v| *v == 0.0))
+                .collect::<Vec<_>>()
+        };
+        // Walker 0 the chaser, 1 one of the people, 2 the animal.
+        assert_eq!(shown(0), [false, true, false]);
+        assert_eq!(shown(n), [true, false, false]);
+        assert_eq!(shown(2 * n), [false, false, true]);
+        assert!(ws.is_animal(2) && !ws.is_animal(1) && !ws.is_animal(0));
     }
 
     #[test]

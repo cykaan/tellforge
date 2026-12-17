@@ -58,6 +58,9 @@ pub struct Plan {
     pub chasers: usize,
     /// What the chasers are, for how they look ("zombi", "polis"...).
     pub chaser_look: Option<&'static str>,
+    /// Animals walking about with the people, and which ("köpek" or "kedi").
+    pub animals: usize,
+    pub animal: &'static str,
     /// Someone to play as.
     pub player: bool,
     pub goal: Option<Goal>,
@@ -100,6 +103,8 @@ impl Default for Plan {
             cars: 0,
             chasers: 0,
             chaser_look: None,
+            animals: 0,
+            animal: "köpek",
             player: false,
             goal: None,
             notes: Vec::new(),
@@ -1060,9 +1065,24 @@ pub fn describe(text: &str) -> Plan {
         {
             // The character has a sword and a pistol (its "savur" and "ateş").
             p.player = true;
-        } else if let Some(n) = if is(word, &["köpek", "kedi", "hayvan"]) {
-            Some("Hayvanlar henüz yok")
-        } else if is(word, &["arkadaş", "online", "oyunculu"]) {
+        } else if is(word, &["köpek", "köpe", "kedi", "hayvan", "kuçu", "pisi"]) {
+            // Animals walking about: dogs, or cats if cats are said.
+            if is(word, &["kedi", "pisi"]) {
+                p.animal = "kedi";
+            } else if is(word, &["köpek", "köpe", "kuçu"]) {
+                p.animal = "köpek";
+            }
+            p.animals = if not {
+                0
+            } else {
+                match much(&w, i, &mut used) {
+                    Some(Much::Num(n)) => n.min(40),
+                    Some(Much::Many) => 20,
+                    Some(Much::Few) => 3,
+                    None => p.animals.max(6),
+                }
+            };
+        } else if let Some(n) = if is(word, &["arkadaş", "online", "oyunculu"]) {
             Some("Birden çok oyuncu henüz yok")
         } else if is(word, &["kaydet", "kayıt"]) {
             Some("Kaydetme henüz yok")
@@ -1254,6 +1274,17 @@ impl Plan {
                 }
             ));
         }
+        if self.animals > 0 {
+            out.push(format!(
+                "{} {} insanların arasında dolaşıyor",
+                self.animals,
+                if self.animal == "kedi" {
+                    "kedi"
+                } else {
+                    "köpek"
+                }
+            ));
+        }
         out.push(if self.cars > 0 && self.player {
             format!(
                 "{} araba yollarda; birine yaklaşıp E ile (ya da 🚗 Bin) binip sürebilirsin",
@@ -1383,6 +1414,10 @@ impl Plan {
                 );
             }
             None => s += ",\"goal\":null",
+        }
+        match self.animals {
+            0 => s += ",\"animals\":0",
+            n => s += &format!(",\"animals\":{n},\"animal\":\"{}\"", self.animal),
         }
         match self.chaser_look {
             Some(l) => s += &format!(",\"chaser_look\":\"{l}\""),
@@ -1655,6 +1690,17 @@ mod tests {
             describe("zombiler beni kovalasın").chaser_look,
             Some("zombi")
         );
+        let d = describe("5 kedi ve köpeklerle dolu bir mahalle");
+        assert_eq!((d.animals, d.animal), (6, "köpek"), "the last said wins");
+        let d = describe("sokakta 5 kedi");
+        assert_eq!((d.animals, d.animal), (5, "kedi"));
+        assert!(d.notes.is_empty() && d.settings().contains("\"animals\":5,\"animal\":\"kedi\""));
+        assert!(
+            d.summary()
+                .iter()
+                .any(|l| l == "5 kedi insanların arasında dolaşıyor")
+        );
+        assert_eq!(describe("köpeğim olsun").animals, 6);
         let d = describe("araba süreyim, gece");
         assert!(
             d.player && d.cars >= 12 && d.notes.is_empty(),
