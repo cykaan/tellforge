@@ -60,9 +60,14 @@ struct Traffic {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Goal {
-    /// How many gems are spread over the map; taking them all wins.
+    /// How many gems are spread over the map; taking them all wins. 0, with a clock: hold out
+    /// till it runs out.
     #[serde(default = "ten")]
     collect: usize,
+    /// Instead of gems, one place far away to get to (as far as a good run takes in 70% of the
+    /// clock, or 40 s without one).
+    #[serde(default)]
+    reach: bool,
     /// Seconds to do it in; none: no clock.
     time: Option<f32>,
     /// Lives; with them walkers who touch the character take one.
@@ -78,8 +83,10 @@ impl Goal {
         if !has_player {
             return Err("goal: needs a [player] to play it".into());
         }
-        if !(1..=200).contains(&self.collect) {
-            return Err("goal: collect must be between 1 and 200".into());
+        if self.collect > 200 || (self.collect == 0 && !self.reach && self.time.is_none()) {
+            return Err(
+                "goal: collect must be between 1 and 200 (0 only with a time: hold out)".into(),
+            );
         }
         if self.time.is_some_and(|t| !(5.0..=3600.0).contains(&t)) {
             return Err("goal: time must be between 5 and 3600 seconds".into());
@@ -292,6 +299,9 @@ struct Crowd {
     /// Seconds to ease from one clip into the next.
     #[serde(default = "blend")]
     blend: f32,
+    /// How many of them come after the player's character once it is near (needs a [player]).
+    #[serde(default)]
+    chasers: usize,
 }
 
 #[derive(Deserialize, Debug, Default)]
@@ -429,6 +439,14 @@ fn load(path: &Path) -> Result<Recipe, String> {
     if let Some(g) = &r.goal {
         g.check(r.player.is_some())?;
     }
+    for c in &r.crowd {
+        if c.chasers > c.count {
+            return Err("crowd: chasers must be no more than count".into());
+        }
+        if c.chasers > 0 && r.player.is_none() {
+            return Err("crowd: chasers need a [player] to come after".into());
+        }
+    }
     if let Some(p) = &r.physics {
         if p.boxes > 5_000 {
             return Err("physics: boxes must be 5000 or fewer".into());
@@ -515,8 +533,17 @@ fn summary(r: &Recipe) -> String {
     if r.traffic.cars > 0 {
         s += &format!("Traffic: {} cars\n", r.traffic.cars);
     }
+    if let Some(c) = r.crowd.iter().find(|c| c.chasers > 0) {
+        s += &format!("Chasers: {} of the walkers\n", c.chasers);
+    }
     if let Some(g) = &r.goal {
-        s += &format!("Goal: collect {} gems", g.collect);
+        s += &if g.reach {
+            "Goal: get to a place far away".to_string()
+        } else if g.collect == 0 {
+            "Goal: hold out".to_string()
+        } else {
+            format!("Goal: collect {} gems", g.collect)
+        };
         if let Some(t) = g.time {
             s += &format!(" in {t:.0} s");
         }
@@ -1319,9 +1346,21 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             names.join(",")
         );
         if let Some(goal) = &r.goal {
-            let (gems, secs) =
-                rr_play::rules::gems_for(ground, [x, z], goal.collect, goal.time, n[0].hypot(n[1]));
-            if gems.len() < goal.collect {
+            let run = n[0].hypot(n[1]);
+            let (gems, secs) = if goal.reach {
+                let far = rr_play::rules::far_place(
+                    ground,
+                    [x, z],
+                    run,
+                    goal.time.map_or(40.0, |t| t * 0.7),
+                )
+                .ok_or("goal: no place to get to on this map")?;
+                let secs = (far[0] - x).hypot(far[2] - z) / run;
+                (vec![far], secs)
+            } else {
+                rr_play::rules::gems_for(ground, [x, z], goal.collect, goal.time, run)
+            };
+            if !goal.reach && gems.len() < goal.collect {
                 return Err(format!(
                     "goal: room for only {} gems on this map's open ground",
                     gems.len()
@@ -1333,15 +1372,22 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 .collect();
             let num = |v: Option<String>| v.unwrap_or_else(|| "null".into());
             hero += &format!(
-                ",\"goal\":{{\"gems\":[{}],\"time\":{},\"lives\":{}}}",
+                ",\"goal\":{{\"gems\":[{}],\"time\":{},\"lives\":{},\"reach\":{}}}",
                 list.join(","),
                 num(goal.time.map(|t| format!("{t}"))),
-                num(goal.lives.map(|l| format!("{l}")))
+                num(goal.lives.map(|l| format!("{l}"))),
+                goal.reach
             );
-            eprintln!(
-                "  goal: {} gems; a good run takes about {secs:.0} s",
-                gems.len()
-            );
+            if goal.reach {
+                eprintln!("  goal: a place {:.0} m away (straight line)", secs * run);
+            } else if goal.collect == 0 {
+                eprintln!("  goal: hold out");
+            } else {
+                eprintln!(
+                    "  goal: {} gems; a good run takes about {secs:.0} s",
+                    gems.len()
+                );
+            }
             if let Some(t) = goal.time
                 && secs > t
             {
@@ -1477,6 +1523,10 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             String::new()
         }
     );
+    let night = match r.crowd.first().map_or(0, |c| c.chasers) {
+        0 => night,
+        n => format!("{night},\"chasers\":{n}"),
+    };
     let night = format!(
         "{night}{}",
         if r.light.detail {
@@ -1762,6 +1812,38 @@ mod tests {
         assert!(g.check(false).unwrap_err().contains("[player]"));
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\ncollect=0").unwrap();
         assert!(r.goal.unwrap().check(true).unwrap_err().contains("collect"));
+        // Holding out (nothing to collect, a clock) and getting somewhere.
+        let r: Recipe = toml::from_str(
+            "name='x'\n[map]\nosm='a'\n[player]\nmodel='p.kimilti'\n[[crowd]]\nmodel='w.kimilti'\ncount=40\nchasers=6\n[goal]\ncollect=0\ntime=120\nlives=3",
+        )
+        .unwrap();
+        assert!(r.goal.as_ref().unwrap().check(true).is_ok());
+        let s = summary(&r);
+        assert!(
+            s.contains("Chasers: 6 of the walkers") && s.contains("Goal: hold out in 120 s"),
+            "{s}"
+        );
+        let r: Recipe =
+            toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\nreach=true\ntime=90").unwrap();
+        assert!(r.goal.as_ref().unwrap().check(true).is_ok());
+        assert!(summary(&r).contains("Goal: get to a place far away in 90 s"));
+        let dir = std::env::temp_dir().join("rr-chasers-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("recipe.toml");
+        std::fs::write(dir.join("a"), "").unwrap();
+        std::fs::write(dir.join("w.kimilti"), "").unwrap();
+        for (crowd, says) in [
+            ("count=4\nchasers=6", "no more than count"),
+            ("count=40\nchasers=6", "need a [player]"),
+        ] {
+            std::fs::write(
+                &f,
+                format!("name='x'\n[map]\nosm='a'\n[[crowd]]\nmodel='w.kimilti'\n{crowd}"),
+            )
+            .unwrap();
+            let e = load(&f).unwrap_err();
+            assert!(e.contains(says), "{crowd}: {e}");
+        }
     }
 
     #[test]

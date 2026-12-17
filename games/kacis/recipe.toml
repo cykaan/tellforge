@@ -1,0 +1,31 @@
+# Hold out for two minutes in the ruined town at night: ten of the walkers come after you once
+# you are near (a red mark over their heads). Run (Shift, or the stick pushed all the way) to get
+# away; three touches and you are out.
+name = "Kaçış"
+
+[map]
+osm = "../mahalle/ornek_mahalle.osm"
+season = "winter"
+ruin = "apocalyptic"
+ruin_level = 0.8
+
+[player]
+model = "../kahraman/kahraman.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "selam"]
+
+[[crowd]]
+model = "../mahalle/walker.kimilti"
+count = 60
+spacing = 10
+chasers = 10
+
+[light]
+time = "night"
+
+[goal]
+collect = 0
+time = 120
+lives = 3

@@ -301,6 +301,9 @@ pub fn gems_for(
 /// no farther than `within` metres from where it starts: spread out, as far apart as they fit,
 /// none right next to the start.
 pub fn gem_places(g: &rr_nav::NavGrid, start: [f32; 2], n: usize, within: f32) -> Vec<[f32; 3]> {
+    if n == 0 {
+        return Vec::new();
+    }
     let mut cells: Vec<usize> = (0..g.heights.len())
         .filter(|&i| {
             let p = g.centre(i);
@@ -371,6 +374,20 @@ mod tests {
             g.step(2.5, Vec3::ZERO, &[[0.1, 0.0]], &mut ev);
         }
         assert_eq!(g.state, State::Caught);
+    }
+
+    #[test]
+    fn no_gems_asked_none_placed() {
+        let g = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 20,
+            h: 20,
+            max_step: 0.5,
+            heights: vec![0.0; 400],
+        };
+        assert!(gem_places(&g, [5.0, 5.0], 0, 100.0).is_empty());
+        assert_eq!(gems_for(&g, [5.0, 5.0], 0, Some(60.0), 5.0).0.len(), 0);
     }
 
     #[test]
