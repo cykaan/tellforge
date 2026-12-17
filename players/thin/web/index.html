@@ -40,6 +40,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #end b{font-size:34px}
 #end span{color:#d6deea}
 #end button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
+#credits{position:fixed;top:calc(max(10px,env(safe-area-inset-top)) + 46px);right:max(12px,env(safe-area-inset-right));max-width:min(60vw,420px);text-align:right;font-size:11px;line-height:1.35;color:#fff;opacity:.8;text-shadow:0 1px 2px #000;pointer-events:none}
+#credits[hidden]{display:none}
 @media (pointer:fine){.play #pad{display:none}}
 @media (pointer:coarse){#acts kbd{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -53,6 +55,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 </div>
 <div id="pad" aria-hidden="true"><i></i></div>
 <div id="goal" hidden role="status"></div>
+<div id="credits" hidden></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
@@ -184,6 +187,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
     if (flat) c.shadows = false;
     window.RR_CONFIG = c;
     if (g.config.name) document.title = g.config.name;
+    // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
+    if (c.credits && c.credits.length) { $('credits').textContent = c.credits.join(' · '); $('credits').hidden = false; }
     if (c.player) controls(c.actions || []);
     if (c.player && c.goal) rules();
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {

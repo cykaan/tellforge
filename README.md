@@ -127,6 +127,18 @@ from the clips themselves, so its feet do not slide. Full example:
 - [Measurement 15: walkers walk the way they face](docs/measurements/2026-12-17-walk-right.md)
 - [Measurement 16: smooth edges](docs/measurements/2026-12-17-edges.md)
 
+## Data in the example games
+
+- `games/tepe/malatya_pilot.osm`: map data © OpenStreetMap contributors, available under the
+  Open Database License (ODbL), <https://www.openstreetmap.org/copyright>.
+- `games/tepe/malatya_pilot_dem.asc`: Copernicus DEM GLO-30 © DLR e.V. 2010-2014 and © Airbus
+  Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA.
+- `games/mahalle/ornek_mahalle.osm`: a made-up sample town from Fl0wers.
+- The walkers and characters (`.kimilti`) and everything else here were made for this project.
+
+Games built from OpenStreetMap data (by `osm` file or `place`) show the credit on screen by
+themselves, and so do games with a terrain file that has a `.source.txt` next to it.
+
 ## License
 
 MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
