@@ -83,6 +83,8 @@ struct Config {
     boxes: Option<(usize, f32, f32)>,
     /// Where walkers start (x, z), chosen by the factory on open ground; empty: a grid.
     spots: Vec<[f32; 2]>,
+    /// Rules of the game's own (see `rr_play::script`), as the factory wrote them.
+    script: Option<String>,
     /// Walking speed when the game has a ground file: walkers then find their own way.
     speed: Option<f32>,
     /// Rain or snow and how much of it (0 to 1); `None`: a clear sky.
@@ -222,6 +224,7 @@ fn game_config() -> Config {
                     .map(|v| v.as_f64().unwrap_or(0.0) as f32)
                     .collect()
             }),
+            script: get(&c, "script").and_then(|v| v.as_string()),
             spots: get(&c, "spots")
                 .map(|v| {
                     js_sys::Array::from(&v)
@@ -265,6 +268,7 @@ fn game_config() -> Config {
         player: Vec::new(),
         boxes: None,
         spots: Vec::new(),
+        script: None,
         speed: None,
         weather: weather_asked(None),
         night: night_asked(false),
@@ -536,6 +540,12 @@ struct App {
     /// Marks over the chasers' heads, and how many there are this frame.
     marks: Option<Effect>,
     mark_count: usize,
+    mark_cap: usize,
+    /// Rules of the game's own, with the meshes of its things to take and places to reach, and
+    /// how many of each are drawn.
+    script: Option<(rr_play::script::Script, Effect, Effect, [usize; 2])>,
+    /// Walkers knocked down since the rules last looked.
+    knocked_now: u32,
     events: rr_play::rules::Events,
 }
 
@@ -1120,7 +1130,13 @@ impl App {
                 .collect();
             (t, meshes)
         });
-        let marks = (cfg.chasers > 0 && hero.is_some()).then(|| effect(rr_play::MARK, cfg.chasers));
+        // Room for a mark over every walker when rules may send more chasers.
+        let mark_cap = if cfg.script.is_some() {
+            cfg.walkers.max(cfg.chasers)
+        } else {
+            cfg.chasers
+        };
+        let marks = (mark_cap > 0 && hero.is_some()).then(|| effect(rr_play::MARK, mark_cap));
         let game = match (&cfg.goal, &hero) {
             (Some((gems, time, lives, collect, reach, ordered)), Some(_)) => {
                 let gems = rr_play::rules::gems_or_placed(
@@ -1138,9 +1154,33 @@ impl App {
                 };
                 let mut game = rr_play::rules::Game::from_flat(&gems, *time, *lives);
                 game.ordered = *ordered;
+                game.scripted = cfg.script.is_some();
                 let total = game.total();
                 Some((game, effect(rr_play::rules::GEM, total)))
             }
+            _ => None,
+        };
+        // Rules of the game's own: only with someone to play and a game going.
+        let script = match (&cfg.script, &hero, &game) {
+            (Some(text), Some(_), Some(_)) => match rr_play::script::Script::parse(text) {
+                Ok(sc) => {
+                    let count = |k| sc.things.iter().filter(|t| t.kind == k).count();
+                    let (items, zones) = (
+                        count(rr_play::script::Kind::Item),
+                        count(rr_play::script::Kind::Zone),
+                    );
+                    Some((
+                        sc,
+                        effect(rr_play::rules::GEM, items),
+                        effect(rr_play::script::ZONE, zones),
+                        [0, 0],
+                    ))
+                }
+                Err(e) => {
+                    log(&format!("rr-script error: {e}"));
+                    None
+                }
+            },
             _ => None,
         };
         Ok(App {
@@ -1196,6 +1236,9 @@ impl App {
             game,
             marks,
             mark_count: 0,
+            mark_cap,
+            script,
+            knocked_now: 0,
             hero_was: None,
             stumble: Default::default(),
             swing: None,
@@ -1260,6 +1303,16 @@ impl App {
             pass.set_vertex_buffer(1, m.inst.slice(..));
             self.drew(12 * self.mark_count as u64);
             pass.draw(0..36, 0..self.mark_count as u32);
+        }
+        if let Some((_, items, zones, counts)) = &self.script {
+            for (mesh, n) in [(items, counts[0]), (zones, counts[1])] {
+                if n > 0 {
+                    pass.set_vertex_buffer(0, mesh.vbuf.slice(..));
+                    pass.set_vertex_buffer(1, mesh.inst.slice(..));
+                    self.drew(12 * n as u64);
+                    pass.draw(0..36, 0..n as u32);
+                }
+            }
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {
@@ -1336,8 +1389,57 @@ impl App {
             self.queue
                 .write_buffer(&mesh.inst, 0, bytemuck::cast_slice(&mats));
         }
+        // Rules of the game's own: what the character took or reached, what the rules then do.
+        let mut said = Vec::new();
+        if let Some((sc, items, zones, counts)) = &mut self.script {
+            use rr_play::script::Kind;
+            if game.state == rr_play::rules::State::Playing {
+                let me = Vec3::new(hero.pos[0], hero.y, hero.pos[1]);
+                let before = sc.drawn(Kind::Item);
+                let seen = rr_play::script::Seen {
+                    caught: self.events.caught,
+                    knocked: std::mem::take(&mut self.knocked_now),
+                };
+                let mut todo = Vec::new();
+                sc.step(dt, me, &seen, &mut todo);
+                said = rr_play::script::apply(game, &mut self.walkers, &todo);
+                if let Some(a) = &mut self.audio {
+                    if sc.drawn(Kind::Item) < before {
+                        a.chime();
+                    }
+                    if game.state != rr_play::rules::State::Playing {
+                        a.end(game.state == rr_play::rules::State::Won);
+                    }
+                }
+            }
+            let mut mats = Vec::new();
+            for (k, kind, mesh) in [(0, Kind::Item, &*items), (1, Kind::Zone, &*zones)] {
+                mats.clear();
+                sc.instances(kind, &mut mats);
+                counts[k] = mats.len() / 16;
+                if !mats.is_empty() {
+                    self.queue
+                        .write_buffer(&mesh.inst, 0, bytemuck::cast_slice(&mats));
+                }
+            }
+        }
         if let Some(w) = web_sys::window() {
-            let r = game.report(hero);
+            let mut r = game.report(hero);
+            // The arrow points to the nearest of the rules' things too.
+            if let Some((sc, ..)) = &self.script {
+                let (eye, at) = hero.camera();
+                let me = Vec3::new(hero.pos[0], hero.y, hero.pos[1]);
+                if let Some((far, way)) = sc.nearest(me, at - eye)
+                    && (r[5] < 0.0 || (far as f64) < r[5])
+                {
+                    r[5] = far as f64;
+                    r[6] = way as f64;
+                }
+            }
+            for line in &said {
+                log(&format!("rr-say {line}"));
+                let _ = js_sys::Reflect::set(&w, &"RR_SAY".into(), &line.as_str().into());
+            }
             let _ =
                 js_sys::Reflect::set(&w, &"RR_GAME".into(), &js_sys::Float64Array::from(&r[..]));
             // How many walkers are after the character just now (the page warns).
@@ -1515,6 +1617,7 @@ impl App {
                 if !hits.is_empty() {
                     log(&format!("rr-hit {}", hits.len()));
                 }
+                self.knocked_now += hits.len() as u32;
                 self.swing = None;
             }
             // It cannot pass through a walker; running into one knocks it down.
@@ -1587,6 +1690,7 @@ impl App {
         // Marks over the chasers' heads, where they stand now.
         if let Some(m) = &self.marks {
             self.walkers.marks((now() / 1000.0) as f32, &mut mats);
+            mats.truncate(self.mark_cap * 16);
             self.mark_count = mats.len() / 16;
             if !mats.is_empty() {
                 self.queue

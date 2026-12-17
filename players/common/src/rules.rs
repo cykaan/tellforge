@@ -32,6 +32,8 @@ pub enum State {
     OutOfTime,
     /// No lives left.
     Caught,
+    /// A rule of the game's own said so.
+    Lost,
 }
 
 impl State {
@@ -41,6 +43,7 @@ impl State {
             State::Won => "won",
             State::OutOfTime => "time",
             State::Caught => "caught",
+            State::Lost => "lost",
         }
     }
 }
@@ -67,6 +70,9 @@ pub struct Game {
     /// A race: the gems are checkpoints, taken one after another in their order; only the next
     /// one is shown.
     pub ordered: bool,
+    /// The game has rules of its own (`script`): only they win it (a clock running out or lives
+    /// running out still lose it).
+    pub scripted: bool,
     grace: f32,
     clock: f32,
     /// Seconds played (the clock stops when the game ends).
@@ -83,6 +89,7 @@ impl Game {
             lives,
             state: State::Playing,
             ordered: false,
+            scripted: false,
             grace: if lives.is_some() { START_GRACE } else { 0.0 },
             clock: 0.0,
             played: 0.0,
@@ -149,18 +156,20 @@ impl Game {
         if let Some(t) = &mut self.time {
             *t = (*t - dt).max(0.0);
         }
-        self.state = if self.total() > 0 && self.taken() == self.total() {
+        self.state = if self.scripted && self.state != State::Playing {
+            self.state
+        } else if self.total() > 0 && self.taken() == self.total() {
             State::Won
         } else if self.lives == Some(0) {
             State::Caught
         } else if self.time == Some(0.0) {
             // With nothing to collect, holding out till the end wins.
-            if self.total() == 0 {
+            if self.total() == 0 && !self.scripted {
                 State::Won
             } else {
                 State::OutOfTime
             }
-        } else if self.total() == 0 && self.time.is_none() {
+        } else if self.total() == 0 && self.time.is_none() && !self.scripted {
             State::Won
         } else {
             State::Playing
@@ -212,7 +221,7 @@ impl Game {
     }
 
     /// For the page: gems taken, gems in all, seconds left (-1: no clock), lives (-1: none), the
-    /// state (0 playing, 1 won, 2 out of time, 3 caught), metres to the nearest gem (-1: none
+    /// state (0 playing, 1 won, 2 out of time, 3 caught, 4 lost by a rule), metres to the nearest gem (-1: none
     /// left), its way from where the camera looks (radians, positive to the right), and 1 while
     /// the character cannot be caught, and seconds played.
     pub fn report(&self, hero: &crate::Hero) -> [f64; 9] {
@@ -229,12 +238,20 @@ impl Game {
                 State::Won => 1.0,
                 State::OutOfTime => 2.0,
                 State::Caught => 3.0,
+                State::Lost => 4.0,
             },
             far as f64,
             way as f64,
             if self.safe() { 1.0 } else { 0.0 },
             self.played as f64,
         ]
+    }
+
+    /// Ends the game now, won or lost (a rule of the game's own said so).
+    pub fn end(&mut self, won: bool) {
+        if self.state == State::Playing {
+            self.state = if won { State::Won } else { State::Lost };
+        }
     }
 
     /// How many gems are drawn: those not yet taken (in a race, only the next).

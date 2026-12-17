@@ -1,0 +1,498 @@
+//! Rules of the game's own: things to take and places to reach, named by the game, and "when this
+//! happens, do that" rules. Kept apart from the character's own code: it only reads where the
+//! character is.
+//!
+//! The factory places the things and writes them, with the rules, as lines of text, one each:
+//!
+//! ```text
+//! thing anahtar item 12.0 0.0 -40.5 shown
+//! thing kapı zone -30.0 0.0 20.0 hidden
+//! rule took anahtar => show kapı; say Kapı açıldı!; chasers +6
+//! rule reached kapı => win
+//! rule after 90 => say Acele et!
+//! ```
+//!
+//! What can happen (`when`): `took X` (a thing taken), `reached X` (a place reached), `all`
+//! (every thing to take taken), `caught` (a walker caught the character), `after N` (N seconds
+//! into the game), `knocked N` (N walkers knocked down in all). Turkish words do too: `aldı`,
+//! `ulaştı`, `hepsi`, `yakalandı`, `süre`, `devirdi`.
+//!
+//! What a rule can do (`then`, after `=>`, separated by `;`): `win`, `lose`, `lives +N` / `-N`,
+//! `time +N` / `-N`, `say TEXT`, `show X`, `hide X`, `chasers +N`. In Turkish: `kazan`,
+//! `kaybet`, `can`, `süre`, `söyle`, `göster`, `gizle`, `kovalayan`.
+//!
+//! Each rule happens once.
+
+use glam::{Mat4, Quat, Vec3};
+
+/// How near the character must come to take a thing or reach a place (metres, along the ground).
+pub const NEAR: f32 = 1.6;
+/// A place's colour (a tall glowing post): teal, above 1 so it glows at night.
+pub const ZONE: [f32; 3] = [0.15, 1.6, 1.4];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// Taken when the character comes near; then it is gone.
+    Item,
+    /// Reached when the character comes near; it stays.
+    Zone,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Thing {
+    pub name: String,
+    pub kind: Kind,
+    pub at: Vec3,
+    pub shown: bool,
+    pub taken: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum When {
+    Took(String),
+    Reached(String),
+    All,
+    Caught,
+    After(f32),
+    Knocked(u32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Do {
+    Win,
+    Lose,
+    Lives(i32),
+    Time(f32),
+    Say(String),
+    Show(String),
+    Hide(String),
+    Chasers(i32),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Rule {
+    pub when: When,
+    pub then: Vec<Do>,
+    fired: bool,
+}
+
+/// What happened in the game this step, for the script to react to.
+#[derive(Default, Debug)]
+pub struct Seen {
+    /// The character was caught by a walker.
+    pub caught: bool,
+    /// Walkers knocked down this step.
+    pub knocked: u32,
+}
+
+/// The game's own things and rules.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Script {
+    pub things: Vec<Thing>,
+    pub rules: Vec<Rule>,
+    clock: f32,
+    knocked: u32,
+}
+
+/// The first word of `s` and the rest.
+fn split(s: &str) -> (&str, &str) {
+    let s = s.trim();
+    match s.split_once(char::is_whitespace) {
+        Some((a, b)) => (a, b.trim()),
+        None => (s, ""),
+    }
+}
+
+/// A signed number: "+5", "-2", "5".
+fn signed(s: &str) -> Result<f32, String> {
+    s.trim()
+        .trim_start_matches('+')
+        .parse::<f32>()
+        .map_err(|_| format!("not a number: {s:?}"))
+}
+
+fn when(s: &str) -> Result<When, String> {
+    let (w, rest) = split(s);
+    let name = || {
+        if rest.is_empty() {
+            Err(format!("{w}: which thing?"))
+        } else {
+            Ok(rest.to_string())
+        }
+    };
+    Ok(match w.to_lowercase().as_str() {
+        "took" | "aldı" | "alındı" | "alınca" => When::Took(name()?),
+        "reached" | "ulaştı" | "ulaşınca" | "varınca" => When::Reached(name()?),
+        "all" | "hepsi" => When::All,
+        "caught" | "yakalandı" | "yakalanınca" => When::Caught,
+        "after" | "süre" | "sonra" => When::After(signed(rest)?),
+        "knocked" | "devirdi" | "devirince" => When::Knocked(signed(rest)? as u32),
+        _ => return Err(format!("unknown \"when\": {s:?}")),
+    })
+}
+
+fn action(s: &str) -> Result<Do, String> {
+    let (w, rest) = split(s);
+    let name = || {
+        if rest.is_empty() {
+            Err(format!("{w}: which thing?"))
+        } else {
+            Ok(rest.to_string())
+        }
+    };
+    Ok(match w.to_lowercase().as_str() {
+        "win" | "kazan" => Do::Win,
+        "lose" | "kaybet" => Do::Lose,
+        "lives" | "can" => Do::Lives(signed(rest)? as i32),
+        "time" | "süre" => Do::Time(signed(rest)?),
+        "say" | "söyle" | "yaz" => Do::Say(rest.to_string()),
+        "show" | "göster" | "aç" => Do::Show(name()?),
+        "hide" | "gizle" | "kapat" => Do::Hide(name()?),
+        "chasers" | "kovalayan" => Do::Chasers(signed(rest)? as i32),
+        _ => return Err(format!("unknown action: {s:?}")),
+    })
+}
+
+impl Script {
+    /// From the factory's lines (see the module's notes).
+    pub fn parse(text: &str) -> Result<Script, String> {
+        let mut s = Script::default();
+        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            let (head, rest) = split(line);
+            match head {
+                "thing" => {
+                    let p: Vec<&str> = rest.split_whitespace().collect();
+                    let [name, kind, x, y, z, show] = p[..] else {
+                        return Err(format!("thing: name kind x y z shown|hidden: {line:?}"));
+                    };
+                    let n = |v: &str| v.parse::<f32>().map_err(|_| format!("thing: {line:?}"));
+                    s.things.push(Thing {
+                        name: name.to_string(),
+                        kind: match kind {
+                            "item" => Kind::Item,
+                            "zone" => Kind::Zone,
+                            _ => return Err(format!("thing: kind is item or zone: {line:?}")),
+                        },
+                        at: Vec3::new(n(x)?, n(y)?, n(z)?),
+                        shown: show == "shown",
+                        taken: false,
+                    });
+                }
+                "rule" => {
+                    let Some((w, t)) = rest.split_once("=>") else {
+                        return Err(format!("rule: when => then: {line:?}"));
+                    };
+                    let then = t
+                        .split(';')
+                        .map(str::trim)
+                        .filter(|a| !a.is_empty())
+                        .map(action)
+                        .collect::<Result<Vec<_>, _>>()?;
+                    if then.is_empty() {
+                        return Err(format!("rule: nothing to do: {line:?}"));
+                    }
+                    s.rules.push(Rule {
+                        when: when(w)?,
+                        then,
+                        fired: false,
+                    });
+                }
+                _ => return Err(format!("a line is a thing or a rule: {line:?}")),
+            }
+        }
+        s.check()?;
+        Ok(s)
+    }
+
+    /// Every thing a rule names is in the game.
+    pub fn check(&self) -> Result<(), String> {
+        let known = |n: &str| self.things.iter().any(|t| t.name == n);
+        for r in &self.rules {
+            let mut names = Vec::new();
+            match &r.when {
+                When::Took(n) | When::Reached(n) => names.push(n),
+                _ => {}
+            }
+            for d in &r.then {
+                if let Do::Show(n) | Do::Hide(n) = d {
+                    names.push(n);
+                }
+            }
+            if let Some(n) = names.into_iter().find(|n| !known(n)) {
+                return Err(format!("a rule names {n:?}, but there is no such thing"));
+            }
+        }
+        Ok(())
+    }
+
+    /// One step of `dt` seconds with the character standing at `me`. Things it comes near are
+    /// taken or reached; the rules that happen give what to do, in order.
+    pub fn step(&mut self, dt: f32, me: Vec3, seen: &Seen, out: &mut Vec<Do>) {
+        out.clear();
+        self.clock += dt;
+        self.knocked += seen.knocked;
+        let mut took: Vec<String> = Vec::new();
+        let mut reached: Vec<String> = Vec::new();
+        for t in &mut self.things {
+            if !t.shown || t.taken {
+                continue;
+            }
+            let flat = Vec3::new(t.at.x - me.x, 0.0, t.at.z - me.z).length();
+            if flat < NEAR && (t.at.y - me.y).abs() < 2.5 {
+                match t.kind {
+                    Kind::Item => {
+                        t.taken = true;
+                        took.push(t.name.clone());
+                    }
+                    Kind::Zone => reached.push(t.name.clone()),
+                }
+            }
+        }
+        let all = self.things.iter().any(|t| t.kind == Kind::Item)
+            && self.things.iter().all(|t| t.kind != Kind::Item || t.taken);
+        for r in &mut self.rules {
+            if r.fired {
+                continue;
+            }
+            let now = match &r.when {
+                When::Took(n) => took.contains(n),
+                When::Reached(n) => reached.contains(n),
+                When::All => all,
+                When::Caught => seen.caught,
+                When::After(s) => self.clock >= *s,
+                When::Knocked(n) => self.knocked >= *n,
+            };
+            if now {
+                r.fired = true;
+                out.extend(r.then.iter().cloned());
+            }
+        }
+        // Showing and hiding happen here; the rest is for the game.
+        for d in out.iter() {
+            match d {
+                Do::Show(n) | Do::Hide(n) => {
+                    let on = matches!(d, Do::Show(_));
+                    for t in self.things.iter_mut().filter(|t| &t.name == n) {
+                        t.shown = on;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// How many things of `kind` are drawn: shown and not taken.
+    pub fn drawn(&self, kind: Kind) -> usize {
+        self.things
+            .iter()
+            .filter(|t| t.kind == kind && t.shown && !t.taken)
+            .count()
+    }
+
+    /// The matrix of each thing of `kind` drawn: things turn and bob like gems; places stand as a
+    /// tall glowing post.
+    pub fn instances(&self, kind: Kind, out: &mut Vec<f32>) {
+        for (i, t) in self.things.iter().enumerate() {
+            if t.kind != kind || !t.shown || t.taken {
+                continue;
+            }
+            let m = match kind {
+                Kind::Item => {
+                    let c = self.clock + i as f32 * 0.7;
+                    Mat4::from_scale_rotation_translation(
+                        Vec3::splat(0.55),
+                        Quat::from_rotation_y(c * 1.5)
+                            * Quat::from_rotation_x(std::f32::consts::FRAC_PI_4),
+                        t.at + Vec3::Y * (1.0 + 0.15 * (c * 2.0).sin()),
+                    )
+                }
+                Kind::Zone => Mat4::from_scale_rotation_translation(
+                    Vec3::new(0.7, 7.0, 0.7),
+                    Quat::from_rotation_y(self.clock * 0.8),
+                    t.at + Vec3::Y * 3.5,
+                ),
+            };
+            out.extend(m.to_cols_array());
+        }
+    }
+
+    /// The nearest thing shown and not taken: how far and which way from where the camera looks
+    /// (as `rules::Game::nearest`).
+    pub fn nearest(&self, me: Vec3, look: Vec3) -> Option<(f32, f32)> {
+        let t = self
+            .things
+            .iter()
+            .filter(|t| t.shown && !t.taken)
+            .min_by(|a, b| {
+                a.at.distance_squared(me)
+                    .total_cmp(&b.at.distance_squared(me))
+            })?;
+        let to = Vec3::new(t.at.x - me.x, 0.0, t.at.z - me.z);
+        let look = Vec3::new(look.x, 0.0, look.z).normalize_or(Vec3::Z);
+        let right = Vec3::new(-look.z, 0.0, look.x);
+        Some((to.length(), to.dot(right).atan2(to.dot(look))))
+    }
+}
+
+/// Does what the rules said, to the game and the walkers (showing and hiding are done already).
+/// Gives what to say on the screen.
+pub fn apply(
+    game: &mut crate::rules::Game,
+    walkers: &mut crate::Walkers,
+    todo: &[Do],
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for d in todo {
+        match d {
+            Do::Win => game.end(true),
+            Do::Lose => game.end(false),
+            Do::Lives(n) => {
+                let now = game.lives.unwrap_or(0) as i32;
+                game.lives = Some((now + n).max(0) as u32);
+            }
+            Do::Time(t) => game.time = Some((game.time.unwrap_or(0.0) + t).max(0.0)),
+            Do::Say(t) => said.push(t.clone()),
+            Do::Chasers(n) => walkers.add_chasers(*n),
+            Do::Show(_) | Do::Hide(_) => {}
+        }
+    }
+    said
+}
+
+/// Places for things on ground the character can reach from `start`, each about `metres` away
+/// along the ground (as far as the ground goes if less), at least 15 m from each other.
+pub fn places(g: &rr_nav::NavGrid, start: [f32; 2], metres: &[f32]) -> Vec<[f32; 3]> {
+    let Some(s) = g.cell_of(start) else {
+        return Vec::new();
+    };
+    let d = g.distances(s);
+    let reach: Vec<usize> = (0..d.len()).filter(|&i| d[i].is_finite()).collect();
+    let mut out: Vec<[f32; 3]> = Vec::new();
+    for &want in metres {
+        let best = reach
+            .iter()
+            .filter(|&&i| {
+                let c = g.centre(i);
+                out.iter().all(|q| (q[0] - c[0]).hypot(q[2] - c[1]) > 15.0)
+            })
+            .min_by(|&&a, &&b| (d[a] - want).abs().total_cmp(&(d[b] - want).abs()));
+        if let Some(&i) = best {
+            let c = g.centre(i);
+            out.push([c[0], g.heights[i], c[1]]);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY_AND_DOOR: &str = "
+        thing anahtar item 10 0 0 shown
+        thing kapı zone 0 0 20 hidden
+        rule took anahtar => show kapı; say Kapı açıldı!; kovalayan +4
+        rule ulaştı kapı => kazan
+        rule after 5 => söyle Acele et
+        rule yakalandı => can -1
+    ";
+
+    #[test]
+    fn reads_things_and_rules_in_either_language() {
+        let s = Script::parse(KEY_AND_DOOR).unwrap();
+        assert_eq!(s.things.len(), 2);
+        assert_eq!(s.rules.len(), 4);
+        assert_eq!(
+            s.rules[0].then,
+            [
+                Do::Show("kapı".into()),
+                Do::Say("Kapı açıldı!".into()),
+                Do::Chasers(4)
+            ]
+        );
+        assert_eq!(s.rules[1].when, When::Reached("kapı".into()));
+        // Mistakes are said plainly.
+        let e = Script::parse("rule took altın => win").unwrap_err();
+        assert!(e.contains("\"altın\""), "{e}");
+        assert!(
+            Script::parse("rule uç => win")
+                .unwrap_err()
+                .contains("unknown")
+        );
+        assert!(Script::parse("thing a item 1 2 => x").is_err());
+    }
+
+    #[test]
+    fn the_key_opens_the_door() {
+        let mut s = Script::parse(KEY_AND_DOOR).unwrap();
+        let mut out = Vec::new();
+        let seen = Seen::default();
+        assert_eq!(s.drawn(Kind::Item), 1);
+        assert_eq!(s.drawn(Kind::Zone), 0, "the door is hidden at first");
+        // Walking to where the door will be does nothing yet.
+        s.step(1.0, Vec3::new(0.0, 0.0, 20.0), &seen, &mut out);
+        assert!(out.is_empty());
+        // The key.
+        s.step(1.0, Vec3::new(10.0, 0.0, 0.5), &seen, &mut out);
+        assert_eq!(out.len(), 3);
+        assert_eq!(s.drawn(Kind::Item), 0);
+        assert_eq!(s.drawn(Kind::Zone), 1);
+        // Taken once only.
+        s.step(1.0, Vec3::new(10.0, 0.0, 0.5), &seen, &mut out);
+        assert!(out.is_empty());
+        // Five seconds in.
+        s.step(2.0, Vec3::new(5.0, 0.0, 5.0), &seen, &mut out);
+        assert_eq!(out, [Do::Say("Acele et".into())]);
+        // Caught.
+        s.step(
+            0.1,
+            Vec3::new(5.0, 0.0, 5.0),
+            &Seen {
+                caught: true,
+                knocked: 0,
+            },
+            &mut out,
+        );
+        assert_eq!(out, [Do::Lives(-1)]);
+        // The door.
+        s.step(0.1, Vec3::new(0.0, 0.0, 19.5), &seen, &mut out);
+        assert_eq!(out, [Do::Win]);
+        // The arrow pointed at the door after the key.
+        assert!(s.nearest(Vec3::ZERO, Vec3::Z).unwrap().0 > 19.0);
+    }
+
+    #[test]
+    fn all_taken_and_knocked_down() {
+        let mut s = Script::parse(
+            "thing a item 5 0 0 shown\nthing b item -5 0 0 shown\nrule hepsi => win\nrule devirdi 3 => say Üç!",
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let hit = |n| Seen {
+            caught: false,
+            knocked: n,
+        };
+        s.step(0.1, Vec3::new(5.0, 0.0, 0.0), &hit(2), &mut out);
+        assert!(out.is_empty());
+        s.step(0.1, Vec3::new(-5.0, 0.0, 0.0), &hit(1), &mut out);
+        assert_eq!(out, [Do::Win, Do::Say("Üç!".into())]);
+    }
+
+    #[test]
+    fn things_are_placed_near_and_far_along_the_ground() {
+        let g = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 200,
+            h: 3,
+            max_step: 0.5,
+            heights: vec![0.0; 600],
+        };
+        let p = places(&g, [0.5, 1.5], &[30.0, 120.0, 500.0, 30.0]);
+        assert_eq!(p.len(), 4);
+        assert!((p[0][0] - 30.5).abs() < 1.5 && (p[1][0] - 120.5).abs() < 1.5);
+        assert!(p[2][0] > 195.0, "as far as the ground goes");
+        // Not on top of the first one.
+        assert!((p[3][0] - p[0][0]).abs() >= 15.0);
+    }
+}

@@ -49,6 +49,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #pause button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
 #pause[hidden],#hold[hidden]{display:none}
 #hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
+#say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);max-width:min(90vw,520px);padding:10px 16px;border-radius:12px;background:rgba(10,16,28,.78);color:#fff;font:600 18px system-ui,sans-serif;text-align:center;pointer-events:none;z-index:2}
+#say[hidden]{display:none}
 #end{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:rgba(10,16,28,.55);color:#fff}
 #end b{font-size:34px}
 #end span{color:#d6deea}
@@ -72,6 +74,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="goal" hidden role="status"></div>
 <div id="credits" hidden></div>
 <div id="prof" hidden aria-live="off"></div>
+<div id="say" hidden role="status" aria-live="polite"></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
 <div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button></div>
 <button id="hold" hidden aria-label="Duraklat">Dur</button>
@@ -114,11 +117,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     ? 'Yürü: W A S D ya da oklar · Koş: Shift · Kamera: fareyle sürükle'
     : 'Sol alttaki çubukla yürü, sonuna kadar itince koşar · Kamera: ekranı sürükle';
   // The game's rules: the player program reports in window.RR_GAME = [taken, total, seconds left
-  // (-1: no clock), lives (-1: none), state (0 playing, 1 won, 2 out of time, 3 caught), metres to
+  // (-1: no clock), lives (-1: none), state (0 playing, 1 won, 2 out of time, 3 caught, 4 lost by a rule), metres to
   // the nearest gem, its way from where the camera looks (radians, right +), safe (1/0)].
   // `goal` is the game's goal settings: `reach` (one place far away), or nothing to collect (hold out).
   const rules = goal => {
-    const reach = !!(goal && goal.reach), race = !!(goal && goal.ordered);
+    const reach = !!(goal && goal.reach), race = !!(goal && goal.ordered), ruled = !!(goal && goal.script);
+    // What the game's own rules say, for a moment on the screen.
+    let said = null;
     // A race's best time, kept in this browser (it may not keep it).
     const key = 'rr-best:' + location.pathname + ':' + (document.title || '');
     const best = () => { try { return +localStorage.getItem(key) || 0; } catch (e) { return 0; } };
@@ -137,7 +142,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const r = window.RR_GAME;
       if (r) {
         const [taken, total, left, lives, state, far, way, , played] = r;
-        const parts = reach ? ['🏁'] : race ? [`🏁 ${taken}/${total}`] : total > 0 ? [`💎 ${taken}/${total}`] : ['🛡'];
+        const parts = reach ? ['🏁'] : race ? [`🏁 ${taken}/${total}`] : total > 0 ? [`💎 ${taken}/${total}`] : ruled ? [] : ['🛡'];
+        if (window.RR_SAY) { $('say').textContent = window.RR_SAY; $('say').hidden = false; clearTimeout(said); said = setTimeout(() => { $('say').hidden = true; }, 3500); window.RR_SAY = ''; }
         // A race without a time limit: the time so far.
         if (race && left < 0) parts.push(`⏱ ${clock(played || 0)}`);
         if (left >= 0) parts.push(`<span class="${left < 15 ? 'low' : ''}">⏱ ${clock(left)}</span>`);
@@ -149,15 +155,15 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (state > 0 && !over) {
           over = true;
           window.RR_INPUT = [0, 0, 0, 0, 0];   // the character stands still from now on
-          const won = reach ? 'Ulaştın!' : race ? 'Bitirdin!' : total > 0 ? 'Kazandın!' : 'Dayandın!';
-          end.querySelector('b').textContent = ['', won, 'Süre bitti', 'Yakalandın'][state];
+          const won = reach ? 'Ulaştın!' : race ? 'Bitirdin!' : total > 0 || ruled ? 'Kazandın!' : 'Dayandın!';
+          end.querySelector('b').textContent = ['', won, 'Süre bitti', 'Yakalandın', 'Kaybettin'][state];
           let raced = '';
           if (race && state === 1) {
             const was = best(), now = played || 0;
             if (!was || now < was) keep(now);
             raced = `Süren ${clock(now)}` + (was ? (now < was ? ` · yeni rekor! (önceki ${clock(was)})` : ` · en iyi ${clock(was)}`) : '');
           }
-          end.querySelector('span').textContent = raced ? raced : reach || total === 0
+          end.querySelector('span').textContent = raced ? raced : reach || total === 0 || ruled
             ? (lives >= 0 ? `❤️ ${lives}` : '') + (reach && state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '')
             : `${taken} / ${total} taş` + (state === 1 && left >= 0 ? ` · ${clock(left)} kala` : '');
           end.hidden = false; end.querySelector('button').focus();
@@ -301,7 +307,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
     if (c.credits && c.credits.length) { $('credits').textContent = c.credits.join(' · '); $('credits').hidden = false; }
     if (c.player) controls(c.actions || []);
-    if (c.player && c.goal) rules(c.goal);
+    if (c.player && c.goal) rules({ ...c.goal, script: !!c.script });
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {
       const b = document.createElement('button');
       b.textContent = k + ' robot'; b.setAttribute('aria-pressed', k === c.walkers);

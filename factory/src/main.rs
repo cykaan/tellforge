@@ -45,6 +45,107 @@ struct Recipe {
     goal: Option<Goal>,
     #[serde(default)]
     traffic: Traffic,
+    /// Things of the game's own to take or reach (needs a [player]).
+    #[serde(default)]
+    thing: Vec<Thing>,
+    /// "When this happens, do that" rules (see `rr_play::script`).
+    #[serde(default)]
+    rule: Vec<Rule>,
+}
+
+/// A thing of the game's own, placed by the factory.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Thing {
+    /// Its name, as the rules call it (one word).
+    name: String,
+    /// "item" (eşya: taken when the character comes near, then gone) or "zone" (bölge: a place
+    /// reached when it comes near).
+    #[serde(default = "item")]
+    kind: String,
+    /// How far from the start along the ground: "near" (yakın, 30 m), "middle" (orta, 80 m), "far"
+    /// (uzak, 200 m, or as far as the ground goes), or metres as a number.
+    #[serde(default = "middle")]
+    at: toml::Value,
+    /// Hidden at first (a rule can show it).
+    #[serde(default)]
+    hidden: bool,
+}
+
+fn item() -> String {
+    "item".into()
+}
+
+fn middle() -> toml::Value {
+    toml::Value::String("middle".into())
+}
+
+impl Thing {
+    fn kind(&self) -> Result<&'static str, String> {
+        match self.kind.to_lowercase().as_str() {
+            "item" | "eşya" | "esya" => Ok("item"),
+            "zone" | "bölge" | "bolge" | "yer" => Ok("zone"),
+            k => Err(format!(
+                "thing {}: kind is item (eşya) or zone (bölge), not {k:?}",
+                self.name
+            )),
+        }
+    }
+
+    /// Metres from the start, along the ground.
+    fn metres(&self) -> Result<f32, String> {
+        match &self.at {
+            toml::Value::String(w) => match w.to_lowercase().as_str() {
+                "near" | "yakın" | "yakin" => Ok(30.0),
+                "middle" | "orta" => Ok(80.0),
+                "far" | "uzak" => Ok(200.0),
+                _ => Err(format!(
+                    "thing {}: at is near, middle, far or metres, not {w:?}",
+                    self.name
+                )),
+            },
+            toml::Value::Integer(n) if *n > 0 => Ok(*n as f32),
+            toml::Value::Float(n) if *n > 0.0 => Ok(*n as f32),
+            v => Err(format!(
+                "thing {}: at is near, middle, far or metres, not {v}",
+                self.name
+            )),
+        }
+    }
+}
+
+/// A rule: when something happens, things to do.
+#[derive(Deserialize, Debug)]
+#[serde(deny_unknown_fields)]
+struct Rule {
+    when: String,
+    then: Vec<String>,
+}
+
+/// The things and rules as the players read them (see `rr_play::script`), with the things at
+/// `places`.
+fn script_text(things: &[Thing], rules: &[Rule], places: &[[f32; 3]]) -> Result<String, String> {
+    let mut out = String::new();
+    for (t, p) in things.iter().zip(places) {
+        out += &format!(
+            "thing {} {} {:.2} {:.2} {:.2} {}\n",
+            t.name,
+            t.kind()?,
+            p[0],
+            p[1],
+            p[2],
+            if t.hidden { "hidden" } else { "shown" }
+        );
+    }
+    for r in rules {
+        if r.when.contains("=>") || r.then.iter().any(|d| d.contains(';') || d.contains("=>")) {
+            return Err(format!("rule {:?}: no ; or => inside", r.when));
+        }
+        out += &format!("rule {} => {}\n", r.when, r.then.join("; "));
+    }
+    // The players' own reading, so a mistake shows here and not in the game.
+    rr_play::script::Script::parse(&out).map_err(|e| format!("rule: {e}"))?;
+    Ok(out)
 }
 
 /// Cars driving on the map's roads.
@@ -83,11 +184,13 @@ fn ten() -> usize {
 }
 
 impl Goal {
-    fn check(&self, has_player: bool) -> Result<(), String> {
+    /// `ruled`: the game has rules of its own, which may be all there is to do.
+    fn check(&self, has_player: bool, ruled: bool) -> Result<(), String> {
         if !has_player {
             return Err("goal: needs a [player] to play it".into());
         }
-        if self.collect > 200 || (self.collect == 0 && !self.reach && self.time.is_none()) {
+        if self.collect > 200 || (self.collect == 0 && !self.reach && self.time.is_none() && !ruled)
+        {
             return Err(
                 "goal: collect must be between 1 and 200 (0 only with a time: hold out)".into(),
             );
@@ -441,7 +544,26 @@ fn load(path: &Path) -> Result<Recipe, String> {
         return Err("traffic: cars need the ground of a game with walkers or a player".into());
     }
     if let Some(g) = &r.goal {
-        g.check(r.player.is_some())?;
+        g.check(r.player.is_some(), !r.rule.is_empty())?;
+    }
+    if !r.thing.is_empty() || !r.rule.is_empty() {
+        if r.player.is_none() {
+            return Err("thing and rule: need a [player] to play them".into());
+        }
+        if r.thing.len() > 50 {
+            return Err("thing: 50 at most".into());
+        }
+        for (k, t) in r.thing.iter().enumerate() {
+            t.kind()?;
+            t.metres()?;
+            if t.name.is_empty() || t.name.contains(char::is_whitespace) {
+                return Err(format!("thing {:?}: a name is one word", t.name));
+            }
+            if r.thing[..k].iter().any(|o| o.name == t.name) {
+                return Err(format!("thing {:?}: two things with one name", t.name));
+            }
+        }
+        script_text(&r.thing, &r.rule, &vec![[0.0; 3]; r.thing.len()])?;
     }
     for c in &r.crowd {
         if c.chasers > c.count {
@@ -1401,6 +1523,8 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             );
             if goal.reach {
                 eprintln!("  goal: a place {:.0} m away (straight line)", secs * run);
+            } else if goal.collect == 0 && !r.rule.is_empty() {
+                eprintln!("  goal: the game's own rules");
             } else if goal.collect == 0 {
                 eprintln!("  goal: hold out");
             } else {
@@ -1416,6 +1540,37 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                     "goal: {} gems take about {secs:.0} s even nearby; give more time or fewer gems",
                     goal.collect
                 ));
+            }
+        }
+        // Things and rules of the game's own.
+        if !r.thing.is_empty() || !r.rule.is_empty() {
+            let metres: Vec<f32> = r
+                .thing
+                .iter()
+                .map(Thing::metres)
+                .collect::<Result<_, _>>()?;
+            let places = rr_play::script::places(ground, [x, z], &metres);
+            if places.len() < r.thing.len() {
+                return Err(format!(
+                    "thing: room for only {} things on this map's open ground",
+                    places.len()
+                ));
+            }
+            for (t, p) in r.thing.iter().zip(&places) {
+                eprintln!(
+                    "  thing {} ({}) {:.0} m from the start (straight line)",
+                    t.name,
+                    t.kind()?,
+                    (p[0] - x).hypot(p[2] - z)
+                );
+            }
+            hero += &format!(
+                ",\"script\":{}",
+                json_str(&script_text(&r.thing, &r.rule, &places)?)
+            );
+            // Rules alone are a game too.
+            if r.goal.is_none() {
+                hero += ",\"goal\":{\"gems\":[],\"time\":null,\"lives\":null}";
             }
         }
     }
@@ -1822,23 +1977,55 @@ mod tests {
     }
 
     #[test]
+    fn things_and_rules_are_read_and_checked() {
+        let r: Recipe = toml::from_str(include_str!("../../games/anahtar/recipe.toml")).unwrap();
+        assert_eq!((r.thing.len(), r.rule.len()), (2, 4));
+        assert_eq!(r.thing[1].kind().unwrap(), "zone");
+        assert_eq!(r.thing[0].metres().unwrap(), 200.0);
+        let text = script_text(&r.thing, &r.rule, &[[1.0, 0.0, 2.0], [3.0, 0.0, 4.0]]).unwrap();
+        assert!(text.starts_with("thing anahtar item 1.00 0.00 2.00 shown\nthing kapı zone"));
+        assert!(text.contains("rule aldı anahtar => göster kapı; söyle Anahtarı buldun!"));
+        // A rule naming a thing that is not there, and a word it does not know.
+        let bad = |when: &str, then: &str| {
+            script_text(
+                &r.thing,
+                &[Rule {
+                    when: when.into(),
+                    then: vec![then.into()],
+                }],
+                &[[0.0; 3]; 2],
+            )
+            .unwrap_err()
+        };
+        assert!(bad("aldı altın", "kazan").contains("altın"));
+        assert!(bad("aldı anahtar", "uç").contains("unknown"));
+        assert!(bad("aldı anahtar", "söyle a; b").contains("no ;"));
+    }
+
+    #[test]
     fn goals_are_read_and_checked() {
         let r: Recipe = toml::from_str(
             "name='x'\n[map]\nosm='a'\n[player]\nmodel='p.kimilti'\n[goal]\ncollect=5\ntime=90\nlives=3",
         )
         .unwrap();
         let g = r.goal.as_ref().unwrap();
-        assert!(g.check(true).is_ok());
+        assert!(g.check(true, false).is_ok());
         assert!(summary(&r).contains("Goal: collect 5 gems in 90 s, 3 lives"));
-        assert!(g.check(false).unwrap_err().contains("[player]"));
+        assert!(g.check(false, false).unwrap_err().contains("[player]"));
         let r: Recipe = toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\ncollect=0").unwrap();
-        assert!(r.goal.unwrap().check(true).unwrap_err().contains("collect"));
+        assert!(
+            r.goal
+                .unwrap()
+                .check(true, false)
+                .unwrap_err()
+                .contains("collect")
+        );
         // Holding out (nothing to collect, a clock) and getting somewhere.
         let r: Recipe = toml::from_str(
             "name='x'\n[map]\nosm='a'\n[player]\nmodel='p.kimilti'\n[[crowd]]\nmodel='w.kimilti'\ncount=40\nchasers=6\n[goal]\ncollect=0\ntime=120\nlives=3",
         )
         .unwrap();
-        assert!(r.goal.as_ref().unwrap().check(true).is_ok());
+        assert!(r.goal.as_ref().unwrap().check(true, false).is_ok());
         let s = summary(&r);
         assert!(
             s.contains("Chasers: 6 of the walkers") && s.contains("Goal: hold out in 120 s"),
@@ -1846,7 +2033,7 @@ mod tests {
         );
         let r: Recipe =
             toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\nreach=true\ntime=90").unwrap();
-        assert!(r.goal.as_ref().unwrap().check(true).is_ok());
+        assert!(r.goal.as_ref().unwrap().check(true, false).is_ok());
         assert!(summary(&r).contains("Goal: get to a place far away in 90 s"));
         let r: Recipe =
             toml::from_str("name='x'\n[map]\nosm='a'\n[goal]\ncollect=6\nordered=true").unwrap();
