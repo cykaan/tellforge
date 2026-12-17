@@ -123,6 +123,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - `players/common/src/effects.rs`: rain and snow around the camera, dust where things land
 - `players/common/src/traffic.rs`: cars on the roads, stopping for people and each other
 - `players/common/src/prof.rs`: where a frame's time goes (the "Ölçüm" panel)
+- `players/common/src/edit.rs`: what the page's editor needs: the camera, the ground under a tap
 - `players/common/src/script.rs`: rules of a game's own, "when this happens, do that"
 - `players/common/src/strike.rs`: the character's kicks and swings knock walkers down
 - `players/common/src/stumble.rs`: the character cannot pass through walkers, and falls when it runs
@@ -171,6 +172,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 - [Measurement 28: crowds that differ, game controllers, pausing](docs/measurements/2026-12-17-variety-pad-pause.md)
 - [Measurement 29: rules of the game's own](docs/measurements/2026-12-17-rule-blocks.md)
 - [Measurement 30: rules told in plain Turkish](docs/measurements/2026-12-17-told-rules.md)
+- [Measurement 31: an editor, placing by tapping](docs/measurements/2026-12-17-editor.md)
 
 ## Data in the example games
 

@@ -1,0 +1,124 @@
+//! What the page's editor needs from the player: where the camera looks (to show its marks over
+//! the map), and the point of the ground under a tap.
+
+use glam::{Mat4, Vec3, Vec4};
+
+/// The point of walkable ground seen at `ndc` (x and y from -1 to 1, up is +1) through `view_proj`
+/// from `eye`: x, ground height, z. `None` when the ray meets no ground someone can stand on
+/// within 3 km.
+pub fn pick(view_proj: Mat4, eye: Vec3, ndc: [f32; 2], ground: &rr_nav::NavGrid) -> Option<Vec3> {
+    // Any depth inside the view gives a point on the ray (for both depth ranges, -1..1 and 0..1).
+    let p = view_proj.inverse() * Vec4::new(ndc[0], ndc[1], 0.5, 1.0);
+    if p.w.abs() < 1e-9 {
+        return None;
+    }
+    let dir = (p.truncate() / p.w - eye).normalize_or_zero();
+    if dir == Vec3::ZERO {
+        return None;
+    }
+    let step = (ground.cell * 0.5).max(0.1);
+    let mut t = 0.0;
+    while t < 3000.0 {
+        let q = eye + dir * t;
+        if let Some(c) = ground.cell_of([q.x, q.z])
+            && ground.walkable(c)
+            && q.y <= ground.heights[c]
+        {
+            return Some(Vec3::new(q.x, ground.heights[c], q.z));
+        }
+        t += step;
+    }
+    None
+}
+
+/// Where `p` shows on the page, x and y from -1 to 1 (up is +1), or `None` behind the camera.
+pub fn on_screen(view_proj: Mat4, p: Vec3) -> Option<[f32; 2]> {
+    let c = view_proj * p.extend(1.0);
+    (c.w > 1e-6).then(|| [c.x / c.w, c.y / c.w])
+}
+
+/// Hands the page the camera (`window.RR_VIEW`: view-projection matrix, 16 numbers) and answers
+/// its tap (`window.RR_PICK` = [x, y] from -1 to 1 → `window.RR_PICKED` = [x, height, z, 1], or
+/// [0, 0, 0, 0] when no ground is there).
+#[cfg(target_arch = "wasm32")]
+pub fn serve_page(view_proj: Mat4, eye: Vec3, ground: Option<&rr_nav::NavGrid>) {
+    let g = js_sys::global();
+    let _ = js_sys::Reflect::set(
+        &g,
+        &"RR_VIEW".into(),
+        &js_sys::Float32Array::from(&view_proj.to_cols_array()[..]),
+    );
+    let Ok(ask) = js_sys::Reflect::get(&g, &"RR_PICK".into()) else {
+        return;
+    };
+    if ask.is_undefined() || ask.is_null() {
+        return;
+    }
+    let a = js_sys::Array::from(&ask);
+    let ndc = [
+        a.get(0).as_f64().unwrap_or(0.0) as f32,
+        a.get(1).as_f64().unwrap_or(0.0) as f32,
+    ];
+    let hit = ground.and_then(|gr| pick(view_proj, eye, ndc, gr));
+    let out = match hit {
+        Some(p) => [p.x, p.y, p.z, 1.0],
+        None => [0.0; 4],
+    };
+    let _ = js_sys::Reflect::set(
+        &g,
+        &"RR_PICKED".into(),
+        &js_sys::Float32Array::from(&out[..]),
+    );
+    let _ = js_sys::Reflect::set(&g, &"RR_PICK".into(), &wasm_bindgen::JsValue::NULL);
+}
+
+/// Outside the browser there is no page.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn serve_page(_: Mat4, _: Vec3, _: Option<&rr_nav::NavGrid>) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_tap_finds_the_ground_under_it() {
+        // Flat ground 100 x 100 at height 2, with a block no one can stand on in the middle.
+        let mut heights = vec![2.0f32; 100 * 100];
+        for z in 40..60 {
+            for x in 40..60 {
+                heights[z * 100 + x] = f32::NAN;
+            }
+        }
+        let g = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 100,
+            h: 100,
+            max_step: 0.5,
+            heights,
+        };
+        // Looking straight down from 80 m over (20, 20); both depth conventions.
+        let eye = Vec3::new(20.0, 80.0, 20.0);
+        let view = Mat4::look_at_rh(eye, Vec3::new(20.0, 0.0, 20.0), -Vec3::Z);
+        #[allow(deprecated)]
+        for proj in [
+            Mat4::perspective_rh_gl(0.8, 1.0, 1.0, 2000.0),
+            Mat4::perspective_rh(0.8, 1.0, 1.0, 2000.0),
+        ] {
+            let vp = proj * view;
+            let p = pick(vp, eye, [0.0, 0.0], &g).unwrap();
+            assert!((p - Vec3::new(20.0, 2.0, 20.0)).length() < 0.6, "{p:?}");
+            // And back to the middle of the screen.
+            let s = on_screen(vp, p).unwrap();
+            assert!(s[0].abs() < 0.02 && s[1].abs() < 0.02, "{s:?}");
+            // Off the ground altogether: nothing.
+            assert!(pick(vp, eye, [0.99, 0.99], &g).is_none());
+        }
+        // Onto the block no one can stand on, from straight above it: nothing.
+        let eye = Vec3::new(50.0, 80.0, 50.0);
+        #[allow(deprecated)]
+        let vp = Mat4::perspective_rh_gl(0.2, 1.0, 1.0, 2000.0)
+            * Mat4::look_at_rh(eye, Vec3::new(50.0, 0.0, 50.0), -Vec3::Z);
+        assert!(pick(vp, eye, [0.0, 0.0], &g).is_none());
+    }
+}

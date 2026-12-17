@@ -22,7 +22,8 @@ section h2{margin:0;font-size:15px;color:#b9c6d8;font-weight:600}
 ul{margin:0;padding-left:20px}
 li{margin:2px 0}
 #go{font:700 17px system-ui,sans-serif;min-height:52px;border-radius:12px;border:0;background:#ff6a1a;color:#fff}
-#go:disabled{background:#3c4a60;color:#9aa8bd}
+#go:disabled,#place:disabled{background:#3c4a60;color:#9aa8bd}
+#place{font:600 16px system-ui,sans-serif;min-height:48px;border-radius:12px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
 #msg{color:#ffb38a;font-size:14px;min-height:1em}
 small{color:#8796ad}
 #ai{font:600 15px system-ui,sans-serif;min-height:46px;border-radius:12px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
@@ -51,6 +52,7 @@ small{color:#8796ad}
 </section>
 <button id="ai" hidden>Yapay zekâ anlasın (serbest anlatım)</button>
 <button id="go" disabled>Onayla ve oyna</button>
+<button id="place" disabled>Haritada kendim yerleştireyim</button>
 <div id="msg"></div>
 <small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar/sis/fırtına, robot ve araba sayısı ("çok", "az" da olur), kovalayanlar (zombi, polis), görev (taş topla, hedefe ulaş, hayatta kal, yarış), hikâye ("anahtarı bulunca kapı açılsın, kapıya varınca kazanayım"), süre, can, kolay/zor. "Olmasın", "-sız" gibi olumsuzları ve Türkçe harfsiz yazımı da anlarım. Motorda olmayan bir şey istersen en yakınını koyar ve söylerim; anlamadığım kelimeleri gösteririm. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
 </main>
@@ -76,7 +78,7 @@ const show = () => {
   render($('text').value.trim());
 };
 const render = t => {
-  if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('notes').hidden = true; $('unk').hidden = true; $('go').disabled = true; return; }
+  if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('notes').hidden = true; $('unk').hidden = true; $('go').disabled = true; $('place').disabled = true; return; }
   plan = JSON.parse(describe(t));
   $('name').textContent = plan.name;
   const items = list => list.map(l => { const li = document.createElement('li'); li.textContent = l; return li; });
@@ -86,6 +88,7 @@ const render = t => {
   $('unk').textContent = plan.unknown.length ? 'Anlamadığım kelimeler: ' + plan.unknown.join(', ') : '';
   $('unk').hidden = !plan.unknown.length;
   $('go').disabled = false;
+  $('place').disabled = plan.settings.player === null; // placing is for a game someone plays
 };
 init().then(() => {
   for (const e of examples) {
@@ -146,6 +149,11 @@ The description:
     }
   };
 }).catch(() => {});
+// The editor: the same game, its map seen from above, things and the start placed by tapping.
+$('place').onclick = () => {
+  if (!plan) return;
+  location.href = plan.base + '/index.html?p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
+};
 $('go').onclick = () => {
   if (!plan) return;
   location.href = plan.base + '/index.html?p=' + encodeURIComponent(JSON.stringify(plan.settings));

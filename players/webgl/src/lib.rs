@@ -1685,6 +1685,8 @@ impl App {
         self.pieces.seen(Some(&rr_play::View::of(vp)), eye_runs);
         // What is out of view is left undrawn (and unposed, if also out of earshot) next frame.
         self.walkers.look(vp, eye, rr_play::sound::ear(eye, at));
+        // The page's editor: where the camera looks, and the ground under a tap.
+        rr_play::edit::serve_page(vp, eye, self.walkers.ground());
         self.move_effects(dt, at, eye);
         self.prof.lap(Stage::Rules, now());
         let gl = &self.gl;
