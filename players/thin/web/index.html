@@ -145,6 +145,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   })();
   document.documentElement.lang = LANG;
   const pick3 = (tr, en, uk) => ({ tr, en, uk })[LANG];
+  // Games kept in this browser from the editor (the "anlat" page lists them too).
+  const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
   const NAMES = {
     'anahtar': ['key', 'ключ'], 'sandık': ['chest', 'скриня'], 'kristal': ['crystal', 'кристал'], 'iksir': ['potion', 'зілля'],
     'mektup': ['letter', 'лист'], 'kitap': ['book', 'книга'], 'çanta': ['bag', 'сумка'], 'bomba': ['bomb', 'бомба'],
@@ -174,6 +176,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     lock: n => pick3(`🔒 Kilit: ${n}`, `🔒 Lock: ${n}`, `🔒 Замок: ${n}`), lockNone: pick3('yok', 'none', 'немає'),
     locked2: (a, b) => pick3(`${a} artık ${b} ister.`, `The ${a} now needs the ${b}.`, `${a}: тепер потрібно ${b}.`),
     unlocked: a => pick3(`${a} kilitsiz.`, `The ${a} is not locked.`, `${a}: без замка.`),
+    save: pick3('💾 Kaydet', '💾 Save', '💾 Зберегти'), keep: pick3('Bu tarayıcıda kaydet', 'Save in this browser', 'Зберегти в цьому браузері'),
+    toFile: pick3('⬇ Dosya olarak indir', '⬇ Download as a file', '⬇ Завантажити файлом'), gameName: pick3('Oyunun adı', 'The game\'s name', 'Назва гри'),
+    myGame: pick3('Oyunum', 'My game', 'Моя гра'),
+    saveSay: pick3('Bir ad ver. Bu tarayıcıda kaydedilir ("Oyununu anlat" sayfasında "Kaydettiklerim"de çıkar); dosya olarak da indirebilirsin.', 'Give it a name. It is kept in this browser ("My games" on the "tell your game" page); you can also download it as a file.', 'Дай назву. Гру збережено в цьому браузері ("Мої ігри" на сторінці розповіді); можна й завантажити файлом.'),
+    kept: n => pick3(`Kaydedildi: ${n}. Düzenlemeye devam edebilirsin.`, `Saved: ${n}. You can go on editing.`, `Збережено: ${n}. Можна редагувати далі.`),
+    notKept: pick3('Bu tarayıcı kaydetmeye izin vermedi; dosya olarak indir.', 'This browser would not keep it; download it as a file.', 'Цей браузер не дозволив зберегти; завантаж файлом.'),
+    filed: n => pick3(`${n} dosya olarak indirildi.`, `${n} downloaded as a file.`, `${n} завантажено файлом.`),
     wall: pick3('🧱 Duvar', '🧱 Wall', '🧱 Стіна'), house: pick3('🏠 Ev', '🏠 House', '🏠 Будинок'), road: pick3('🛣 Yol', '🛣 Road', '🛣 Дорога'),
     roadSay: pick3('Yolun bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the road, then the other.', 'Торкнись одного кінця дороги, потім іншого.'),
     floors: n => pick3(`Kat: ${n}`, `Floors: ${n}`, `Поверхів: ${n}`),
@@ -639,6 +648,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const tools = () => {
       const box = $('tools'); box.replaceChildren();
       if (ruling) return rulesPanel(box);
+      if (saving) {
+        // Its name, then kept here or downloaded as a file.
+        const name = document.createElement('input');
+        name.value = (saved().find(g => g.id === savedAs) || {}).name || plan.name || document.title || L.myGame;
+        name.style.cssText = 'min-height:44px;border-radius:10px;background:#121b2b;color:#fff;border:1px solid #5d6b82;padding:0 10px;font:15px system-ui,sans-serif;min-width:200px';
+        name.setAttribute('aria-label', L.gameName);
+        box.append(name);
+        const n = () => name.value.trim() || L.myGame;
+        const ok = button(L.keep, () => { say(keep(n()) ? L.kept(n()) : L.notKept); saving = false; tools(); });
+        ok.className = 'play'; box.append(ok);
+        box.append(button(L.toFile, () => { download(n()); say(L.filed(n())); }));
+        box.append(button(L.cancel, () => { saving = false; say(L.editSay); tools(); }));
+        say(L.saveSay);
+        return;
+      }
       if (choosing) {
         // Which model: every one not on the map yet.
         const names = (choosing === 'zone' ? ZONES : choosing === 'person' ? PEOPLE : ITEMS).filter(n => !things.some(t => t.name === n));
@@ -724,6 +748,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (!last) return say(L.nothingToUndo);
         last(); say(L.undone); tools();
       }));
+      box.append(button(L.save, () => { saving = true; tools(); }));
       const go = button(L.play, play); go.className = 'play'; box.append(go);
     };
     // Rules chosen from lists: when, then; each made one by one, shown in plain Turkish.
@@ -764,7 +789,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       box.append(button(L.done, () => { ruling = false; say(L.editSay); tools(); }));
     };
     // Rules: as chosen; with none, the same as a told story would make (see describe::story).
-    const play = () => {
+    // The game as it stands in the editor, as the player takes it.
+    const current = () => {
       let rs = rules.slice();
       const items = things.filter(t => t.kind === 'item'), zones = things.filter(t => t.kind === 'zone');
       const locked = zones.some(z => z.needs);
@@ -800,7 +826,27 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       next.goal = goal;
       next.built = pieces.length ? flat() : null;
       if (player) next.player = [...player.slice(0, 4), start.at ? start.at[0] : player[4], start.at ? start.at[2] : player[5], ...player.slice(6)];
-      location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(next));
+      return next;
+    };
+    const play = () => { location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(current())); };
+    // Kept in this browser (the "anlat" page lists them), and as a file to keep anywhere.
+    const base = location.pathname.split('/').slice(-2, -1)[0] || '';
+    let savedAs = plan.saved || null, saving = false;
+    const keep = name => {
+      const games = saved(), when = Date.now();
+      const id = savedAs || 'g' + when.toString(36);
+      const game = { id, name, base, when, plan: { ...current(), saved: id } };
+      const at = games.findIndex(g => g.id === id);
+      if (at >= 0) games[at] = game; else games.unshift(game);
+      try { localStorage.setItem('rr-games', JSON.stringify(games)); savedAs = id; return true; } catch (e) { return false; }
+    };
+    const download = name => {
+      const game = { rustreal: 1, name, base, plan: current() };
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(game)], { type: 'application/json' }));
+      a.download = (name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.rustreal.json';
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     };
     // The view: dragged to move, pinched (or the wheel, or the buttons) to zoom; a tap that does
     // not move places. The player takes the camera from window.RR_EYE.
