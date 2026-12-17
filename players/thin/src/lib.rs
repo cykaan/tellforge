@@ -469,8 +469,22 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return g.lamp_colour.xyz * sum * 2.2;
 }
 
+// Water (its own colour, set in rr_play::built::WATER): little waves that move and catch the sun
+// and the sky. The clock rides in sun_colour.w.
+fn is_water(c: vec3<f32>) -> bool { return all(abs(c - vec3<f32>(0.16, 0.36, 0.55)) < vec3<f32>(0.004)); }
+fn waves(p: vec3<f32>) -> vec3<f32> {
+    let t = g.sun_colour.w;
+    let a = vec3<f32>(p.x * 0.35 + t * 0.6, t * 0.2, p.z * 0.35 - t * 0.4);
+    let b = vec3<f32>(p.x * 1.1 - t * 0.9, t * 0.3, p.z * 1.3 + t * 0.7);
+    let dx = (noise3(a) - noise3(a + vec3<f32>(0.5, 0.0, 0.0))) * 0.9 + (noise3(b) - noise3(b + vec3<f32>(0.3, 0.0, 0.0))) * 0.4;
+    let dz = (noise3(a) - noise3(a + vec3<f32>(0.0, 0.0, 0.5))) * 0.9 + (noise3(b) - noise3(b + vec3<f32>(0.0, 0.0, 0.3))) * 0.4;
+    return normalize(vec3<f32>(dx, 1.0, dz));
+}
+
 @fragment fn fs(i: VOut) -> @location(0) vec4<f32> {
-    let n = normalize(i.normal);
+    let water = is_water(i.color);
+    var n = normalize(i.normal);
+    if (water) { n = waves(i.world); }
     let d = max(dot(n, g.sun.xyz), 0.0);
     let lit = sunlit(i.light) * step(0.0001, d);
     let around = mix(g.ground.xyz, g.sky_top.xyz, n.y * 0.5 + 0.5) * 0.55;
@@ -487,6 +501,14 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
             c = i.color * (0.35 * (around + d * lit * g.sun_colour.xyz) + 0.12);
         }
     }
+    if (water) {
+        // The sky in it (more at a low look), and the sun's glint.
+        let to_eye = normalize(g.eye.xyz - i.world);
+        let fres = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
+        c = mix(c, g.sky_horizon.xyz * 0.9, 0.15 + 0.5 * fres);
+        let glint = pow(max(dot(reflect(-g.sun.xyz, n), to_eye), 0.0), 160.0);
+        c = c + g.sun_colour.xyz * glint * lit * 1.2;
+    }
     let dist = length(i.world - g.eye.xyz) * g.eye.w;
     c = mix(c, g.sky_horizon.xyz, 1.0 - exp(-dist * dist));
     return vec4<f32>(c, 1.0);
@@ -498,6 +520,10 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     return g.view_proj * vec4<f32>(v.pos, 1.0);
 }
 @fragment fn fs_lid() -> @builtin(frag_depth) f32 { return 1.0; }
+// The same in the sun's view, so the map's ground casts no shadow into a pit.
+@vertex fn vs_lid_shadow(v: VIn) -> @builtin(position) vec4<f32> {
+    return g.light_vp * vec4<f32>(v.pos, 1.0);
+}
 
 // The sun's view: depth only, for the shadow map.
 @vertex fn vs_shadow(v: VIn) -> @builtin(position) vec4<f32> {
@@ -637,7 +663,12 @@ struct App {
     /// walkers and for the character.
     hills: (Effect, u32),
     /// The pits' lids: their pipeline, mesh and how many corners.
-    lids: (wgpu::RenderPipeline, wgpu::Buffer, u32),
+    lids: (
+        wgpu::RenderPipeline,
+        wgpu::Buffer,
+        u32,
+        wgpu::RenderPipeline,
+    ),
     lifts: [rr_play::built::Lifts; 2],
     mark_cap: usize,
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
@@ -1222,6 +1253,30 @@ impl App {
             multiview_mask: None,
             cache: None,
         });
+        let lid_shadow = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("pit lids, sun"),
+            layout: Some(&shadow_pl),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_lid_shadow"),
+                compilation_options: Default::default(),
+                buffers: &buffers,
+            },
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some("fs_lid"),
+                compilation_options: Default::default(),
+                targets: &[],
+            }),
+            primitive: wgpu::PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: depth_state(true, wgpu::CompareFunction::Always, Default::default()),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        });
         let sky = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("sky"),
             layout: Some(&pl),
@@ -1507,7 +1562,7 @@ impl App {
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
-            lids: (lid_pipeline, lid_buf, 0),
+            lids: (lid_pipeline, lid_buf, 0, lid_shadow),
             lifts: Default::default(),
             mark_cap,
             script,
@@ -1545,11 +1600,15 @@ impl App {
             pass.draw(first..first + count, 0..1);
         }
         // Pits: the map's ground over them is marked far away, so they show through it.
-        if !shadow && self.lids.2 > 0 {
-            pass.set_pipeline(&self.lids.0);
+        if self.lids.2 > 0 {
+            pass.set_pipeline(if shadow { &self.lids.3 } else { &self.lids.0 });
             pass.set_vertex_buffer(0, self.lids.1.slice(..));
             pass.draw(0..self.lids.2, 0..1);
-            pass.set_pipeline(&self.pipeline);
+            pass.set_pipeline(if shadow {
+                &self.shadow_pipeline
+            } else {
+                &self.pipeline
+            });
         }
         // Walkers near the camera in full (they also cast shadows), the rest plainly.
         let (near, all) = (self.walkers.shaded() as u32, self.walkers.drawn() as u32);
@@ -1858,10 +1917,11 @@ impl App {
         }
         // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
         if let Some(g) = self.walkers.ground_mut() {
-            self.lifts[0].apply(g, &self.built);
+            self.lifts[0].apply(g, &self.built, false);
         }
+        // The character wades into water (down to its chest) where walkers may not go.
         if let Some((_, ground, _)) = &mut self.hero {
-            self.lifts[1].apply(ground, &self.built);
+            self.lifts[1].apply(ground, &self.built, true);
         }
         for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
@@ -1878,14 +1938,21 @@ impl App {
             }
         }
         if let Some((_, ground, _)) = &mut self.hero {
-            let rects: Vec<[f32; 4]> = self.built[self.built_blocked..]
+            let new = &self.built[self.built_blocked..];
+            let rects: Vec<[f32; 4]> = new
                 .iter()
+                .flat_map(|p| p.rects_among(&self.built))
+                .collect();
+            // Water is in the walkers' way, not the character's: it swims.
+            let dry: Vec<[f32; 4]> = new
+                .iter()
+                .filter(|p| !rr_play::built::is_water(p))
                 .flat_map(|p| p.rects_among(&self.built))
                 .collect();
             self.built_blocked = self.built.len();
             if !rects.is_empty() {
                 self.walkers.block(&rects);
-                let cells: usize = rects
+                let cells: usize = dry
                     .iter()
                     .map(|r| ground.block([r[0], r[1]], [r[2], r[3]]))
                     .sum();
@@ -2451,7 +2518,8 @@ impl App {
         g.extend(v4(look.top, 1.0 / light::SHADOW_SIZE as f32));
         g.extend(v4(look.horizon, if self.shadows { 1.0 } else { 0.0 }));
         g.extend(v4(look.ground, if self.detail { 1.0 } else { 0.0 }));
-        g.extend(v4(look.sun, 0.0));
+        // The clock (seconds) rides along, for water that moves.
+        g.extend(v4(look.sun, ((now() / 1000.0) % 3600.0) as f32));
         g.extend(v4(
             rr_play::lamps::LIGHT,
             if self.night { 1.0 } else { 0.0 },

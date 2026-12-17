@@ -481,10 +481,74 @@ pub struct Lifts {
     was: Vec<(usize, f32)>,
 }
 
+/// How deep the character wades into water (metres): down to its chest, so it swims.
+pub const SWIM_DEPTH: f32 = 1.0;
+
+impl Piece {
+    /// The square of ground it changes the height of (x0, z0, x1, z1), if it changes any:
+    /// hills and pits; water too when someone `swims` in it.
+    fn reach(&self, swims: bool) -> Option<[f32; 4]> {
+        let (ax, az, bx, bz) = (self.a.x, self.a.z, self.b[0], self.b[1]);
+        match self.kind {
+            Kind::Hill | Kind::Pit | Kind::Pond => {
+                if self.kind == Kind::Pond && !swims {
+                    return None;
+                }
+                let r = (bx - ax).hypot(bz - az).max(2.0);
+                Some([ax - r, az - r, ax + r, az + r])
+            }
+            Kind::River if swims => {
+                let w = RIVER_WIDTH / 2.0;
+                Some([
+                    ax.min(bx) - w,
+                    az.min(bz) - w,
+                    ax.max(bx) + w,
+                    az.max(bz) + w,
+                ])
+            }
+            _ => None,
+        }
+    }
+
+    /// How much it raises (or, below 0, lowers) the ground at (x, z), with the other pieces in
+    /// view (water stays shallow-free under a road across it: a bridge).
+    fn change_at(&self, x: f32, z: f32, all: &[Piece]) -> f32 {
+        let (ax, az, bx, bz) = (self.a.x, self.a.z, self.b[0], self.b[1]);
+        let bridged = || {
+            all.iter()
+                .any(|r| r.kind == Kind::Road && r.near_road(x, z))
+        };
+        match self.kind {
+            Kind::Hill | Kind::Pit => {
+                let Some((c, r, h)) = self.hill() else {
+                    return 0.0;
+                };
+                rise((x - c[0]).hypot(z - c[1]), r, h)
+            }
+            Kind::Pond if !bridged() => {
+                let r = (bx - ax).hypot(bz - az).max(2.0);
+                rise((x - ax).hypot(z - az), r, -SWIM_DEPTH)
+            }
+            Kind::River if !bridged() => {
+                let (vx, vz) = (bx - ax, bz - az);
+                let len2 = (vx * vx + vz * vz).max(1e-6);
+                let t = ((x - ax) * vx + (z - az) * vz) / len2;
+                if !(0.0..=1.0).contains(&t) {
+                    return 0.0;
+                }
+                let across = (x - ax - vx * t).hypot(z - az - vz * t);
+                rise(across, RIVER_WIDTH / 2.0, -SWIM_DEPTH)
+            }
+            _ => 0.0,
+        }
+    }
+}
+
 impl Lifts {
-    /// Puts back what was lifted, then lifts the ground under `pieces`' hills. Gives how many
-    /// cells are lifted now.
-    pub fn apply(&mut self, g: &mut rr_nav::NavGrid, pieces: &[Piece]) -> usize {
+    /// Puts back what was changed, then lifts the ground under `pieces`' hills and lowers it
+    /// under their pits; under water too, for someone who `swims` (the character wades in down
+    /// to its chest; walkers keep out of water). Gives how many cells are changed now.
+    pub fn apply(&mut self, g: &mut rr_nav::NavGrid, pieces: &[Piece], swims: bool) -> usize {
         for &(i, h) in self.was.iter().rev() {
             if !g.heights[i].is_nan() {
                 g.heights[i] = h;
@@ -492,23 +556,23 @@ impl Lifts {
         }
         self.was.clear();
         let mut add: std::collections::HashMap<usize, f32> = Default::default();
-        for (c, r, h) in pieces.iter().filter_map(Piece::hill) {
-            let (x0, z0, x1, z1) = {
-                let cell = |v: f32, o: f32| ((v - o) / g.cell).round() as i64;
-                (
-                    cell(c[0] - r, g.origin[0]).max(0),
-                    cell(c[1] - r, g.origin[1]).max(0),
-                    cell(c[0] + r, g.origin[0]).min(g.w as i64 - 1),
-                    cell(c[1] + r, g.origin[1]).min(g.h as i64 - 1),
-                )
+        for p in pieces {
+            let Some([lx, lz, hx, hz]) = p.reach(swims) else {
+                continue;
             };
+            let cell = |v: f32, o: f32| ((v - o) / g.cell).round() as i64;
+            let (x0, z0) = (cell(lx, g.origin[0]).max(0), cell(lz, g.origin[1]).max(0));
+            let (x1, z1) = (
+                cell(hx, g.origin[0]).min(g.w as i64 - 1),
+                cell(hz, g.origin[1]).min(g.h as i64 - 1),
+            );
             for z in z0..=z1 {
                 for x in x0..=x1 {
                     let i = z as usize * g.w + x as usize;
-                    let p = g.centre(i);
-                    let up = rise((p[0] - c[0]).hypot(p[1] - c[1]), r, h);
+                    let c = g.centre(i);
+                    let up = p.change_at(c[0], c[1], pieces);
                     if up != 0.0 && !g.heights[i].is_nan() {
-                        // The biggest change wins where hills and pits overlap.
+                        // The biggest change wins where pieces overlap.
                         let e = add.entry(i).or_insert(0.0);
                         if up.abs() > e.abs() {
                             *e = up;
@@ -523,6 +587,11 @@ impl Lifts {
         }
         self.was.len()
     }
+}
+
+/// Whether a piece is water (the character swims in it; walkers keep out).
+pub fn is_water(p: &Piece) -> bool {
+    matches!(p.kind, Kind::Pond | Kind::River)
 }
 
 #[cfg(test)]
@@ -578,7 +647,7 @@ mod tests {
         };
         g.heights[0] = f32::NAN;
         let mut lifts = Lifts::default();
-        assert!(lifts.apply(&mut g, &hills) > 500);
+        assert!(lifts.apply(&mut g, &hills, false) > 500);
         assert!((g.heights[10 * 40 + 10] - 5.0).abs() < 1e-4);
         assert!(g.heights[0].is_nan(), "a blocked cell stays blocked");
         // Gentle: no step between cells is too high to walk.
@@ -588,7 +657,7 @@ mod tests {
                 assert!(a.is_nan() || b.is_nan() || (a - b).abs() <= 0.4, "{a} {b}");
             }
         }
-        lifts.apply(&mut g, &[]);
+        lifts.apply(&mut g, &[], false);
         assert!(
             g.heights.iter().all(|h| h.is_nan() || *h == 0.0),
             "put back"
@@ -631,6 +700,34 @@ mod tests {
         );
         let m = shape_mesh(&w, SHAPE_FLOATS);
         assert!(m.chunks(9).all(|c| c[4] > 0.99), "water faces up");
+        // Someone who swims wades in, down to the chest in the middle, but not under the bridge;
+        // no step on the way in is too high.
+        let mut g3 = rr_nav::NavGrid {
+            origin: [0.0, -10.0],
+            cell: 1.0,
+            w: 70,
+            h: 21,
+            max_step: 0.4,
+            heights: vec![0.0; 70 * 21],
+        };
+        Lifts::default().apply(&mut g3, &w, true);
+        let at = |x: usize, z: i32| g3.heights[(z + 10) as usize * 70 + x];
+        assert!((at(30, 0) + SWIM_DEPTH).abs() < 1e-4, "{}", at(30, 0));
+        assert_eq!(at(40, 0), 0.0, "the bridge");
+        assert!((at(0, 0) + SWIM_DEPTH).abs() < 1e-4, "the pond");
+        for x in 20..60 {
+            for z in -9..9 {
+                assert!((at(x, z) - at(x, z + 1)).abs() <= 0.4);
+            }
+        }
+        let mut g4 = g3.clone();
+        g4.heights.iter_mut().for_each(|h| *h = 0.0);
+        Lifts::default().apply(&mut g4, &w, false);
+        assert_eq!(at(30, 0) + SWIM_DEPTH, 0.0);
+        assert!(
+            g4.heights.iter().all(|h| *h == 0.0),
+            "walkers' ground: no wading"
+        );
         // A pit: the ground lowered, its earth below the ground, a lid over it.
         let pit = parse(&[8.0, 10.0, 0.0, 10.0, 22.0, 10.0, 3.0]);
         let (_, r, h) = pit[0].hill().unwrap();
@@ -643,7 +740,7 @@ mod tests {
             max_step: 0.4,
             heights: vec![0.0; 900],
         };
-        Lifts::default().apply(&mut g2, &pit);
+        Lifts::default().apply(&mut g2, &pit, false);
         assert!((g2.heights[10 * 30 + 10] + 3.0).abs() < 1e-4);
         let m = shape_mesh(&pit, SHAPE_FLOATS);
         let low = m.chunks(9).map(|c| c[1]).fold(0.0f32, f32::min);
