@@ -34,6 +34,9 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 .play #acts{display:flex;flex-direction:column;gap:10px;position:fixed;right:max(18px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom))}
 #acts button{min-width:96px;min-height:52px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #acts button:active,#acts button.on{background:#ff6a1a;border-color:#ff6a1a}
+#acts .car{background:rgba(31,143,90,.85);border-color:#1f8f5a}
+#acts .car[hidden]{display:none}
+.driving #acts button:not(.car){display:none}
 #acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
 #snd{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #snd[hidden]{display:none}
@@ -209,6 +212,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
       if (!e.repeat) act(e.code === 'Space' ? 1 : +(e.code.match(/^(?:Digit|Numpad)([1-9])$/) || [])[1]);
+      if (e.code === 'KeyE' && !e.repeat && !window.RR_PAUSE) window.RR_CAR = 1;
       keys.add(e.code); set();
     });
     addEventListener('keyup', e => { keys.delete(e.code); set(); });
@@ -230,6 +234,24 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     cv.onpointerdown = e => { if (drag === null) { drag = [e.pointerId, e.clientX]; cv.setPointerCapture(e.pointerId); } };
     cv.onpointermove = e => { if (drag && drag[0] === e.pointerId) { I[4] -= (e.clientX - drag[1]) * 0.006; drag[1] = e.clientX; } };
     cv.onpointerup = cv.onpointercancel = e => { if (drag && drag[0] === e.pointerId) drag = null; };
+    // A car near enough: get in (E); in one: get out. Shown only then.
+    const car = document.createElement('button'), carKey = document.createElement('kbd'), carText = document.createElement('span');
+    carKey.textContent = 'E'; car.append(carKey, carText); car.className = 'car'; car.hidden = true;
+    car.onpointerdown = e => { e.preventDefault(); window.RR_CAR = 1; };
+    car.onkeydown = e => { if (e.code === 'Enter') window.RR_CAR = 1; };
+    $('acts').append(car);
+    let drive = -1;
+    const watchCar = () => {
+      const d = window.RR_DRIVE | 0;
+      if (d !== drive) {
+        if (d === 2) $('msg').textContent = 'Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in';
+        else if (drive === 2) $('msg').textContent = hint;
+        drive = d; car.hidden = d === 0; carText.textContent = d === 2 ? '🚪 İn' : '🚗 Bin';
+        document.body.classList.toggle('driving', d === 2);
+      }
+      requestAnimationFrame(watchCar);
+    };
+    watchCar();
     names.forEach((n, i) => {
       const b = document.createElement('button'), k = document.createElement('kbd');
       k.textContent = i + 1; b.append(k, n);
@@ -253,6 +275,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (turn) I[4] -= turn * 0.05;
         [0, 1, 2, 3].forEach(i => { if (down(i) && !held[i] && !window.RR_PAUSE) act(i + 1); held[i] = down(i); });
         if (down(9) && !held[9] && $('end').hidden) pause(!window.RR_PAUSE);
+        if (down(8) && !held[8] && !window.RR_PAUSE) window.RR_CAR = 1;
+        held[8] = down(8);
         held[9] = down(9);
         set();
       } else if (gpStick[0] || gpStick[1] || gpRun) {
@@ -271,7 +295,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     $('pause').querySelector('button').onclick = () => pause(false);
     addEventListener('keydown', e => { if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && $('end').hidden) pause(!window.RR_PAUSE); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && $('end').hidden) pause(true); });
-    addEventListener('gamepadconnected', () => { $('msg').textContent = 'Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler'; });
+    addEventListener('gamepadconnected', () => { $('msg').textContent = 'Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler, Select arabaya bin/in'; });
     poll();
     document.body.classList.add('play');
   };

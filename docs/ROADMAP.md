@@ -70,7 +70,9 @@ first three bring "make the game you want" closest):
    - done: choosing a model in the editor ("+ Eşya" and "+ Yer" open the list of 21 models)
    - done: chasers with a body of their own: zombi (arms out in front), polis (cap, badge), asker
      (helmet, pack), hayalet (a sheet), haydut (bandana); `[bodies]` in a recipe
-   - next: driving, weapons, animals, flying
+   - done: driving: get into any car (E or "🚗 Bin"), drive it anywhere walkable, run people
+     down, get out beside it
+   - next: weapons, animals, flying; a car of a game's own model
 4. **On-screen interface**: menus, an inventory, dialogue, a list of tasks.
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.
