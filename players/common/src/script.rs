@@ -43,6 +43,8 @@ pub struct Thing {
     pub name: String,
     pub kind: Kind,
     pub at: Vec3,
+    /// Not placed yet: how far from the start along the ground it goes (`place` puts it there).
+    pub far: Option<f32>,
     pub shown: bool,
     pub taken: bool,
 }
@@ -162,10 +164,21 @@ impl Script {
             match head {
                 "thing" => {
                     let p: Vec<&str> = rest.split_whitespace().collect();
-                    let [name, kind, x, y, z, show] = p[..] else {
-                        return Err(format!("thing: name kind x y z shown|hidden: {line:?}"));
-                    };
                     let n = |v: &str| v.parse::<f32>().map_err(|_| format!("thing: {line:?}"));
+                    // Not placed yet: "@metres" instead of x y z.
+                    let (name, kind, at, far, show) = match p[..] {
+                        [name, kind, x, y, z, show] => {
+                            (name, kind, Vec3::new(n(x)?, n(y)?, n(z)?), None, show)
+                        }
+                        [name, kind, m, show] if m.starts_with('@') => {
+                            (name, kind, Vec3::ZERO, Some(n(&m[1..])?), show)
+                        }
+                        _ => {
+                            return Err(format!(
+                                "thing: name kind (x y z | @metres) shown|hidden: {line:?}"
+                            ));
+                        }
+                    };
                     s.things.push(Thing {
                         name: name.to_string(),
                         kind: match kind {
@@ -173,7 +186,8 @@ impl Script {
                             "zone" => Kind::Zone,
                             _ => return Err(format!("thing: kind is item or zone: {line:?}")),
                         },
-                        at: Vec3::new(n(x)?, n(y)?, n(z)?),
+                        at,
+                        far,
                         shown: show == "shown",
                         taken: false,
                     });
@@ -202,6 +216,21 @@ impl Script {
         }
         s.check()?;
         Ok(s)
+    }
+
+    /// Puts the things not placed yet on the ground, each as far from `start` as it asks.
+    pub fn place(&mut self, g: &rr_nav::NavGrid, start: [f32; 2]) {
+        let want: Vec<(usize, f32)> = self
+            .things
+            .iter()
+            .enumerate()
+            .filter_map(|(i, t)| t.far.map(|f| (i, f)))
+            .collect();
+        let metres: Vec<f32> = want.iter().map(|w| w.1).collect();
+        for ((i, _), p) in want.iter().zip(places(g, start, &metres)) {
+            self.things[*i].at = Vec3::from_array(p);
+            self.things[*i].far = None;
+        }
     }
 
     /// Every thing a rule names is in the game.
@@ -459,6 +488,26 @@ mod tests {
         assert_eq!(out, [Do::Win]);
         // The arrow pointed at the door after the key.
         assert!(s.nearest(Vec3::ZERO, Vec3::Z).unwrap().0 > 19.0);
+    }
+
+    #[test]
+    fn things_told_without_a_place_are_placed_on_the_ground() {
+        let mut s = Script::parse(
+            "thing anahtar item @50 shown\nthing kapı zone @20 hidden\nrule ulaştı kapı => kazan",
+        )
+        .unwrap();
+        assert_eq!(s.things[0].far, Some(50.0));
+        let g = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 100,
+            h: 3,
+            max_step: 0.5,
+            heights: vec![0.0; 300],
+        };
+        s.place(&g, [0.5, 1.5]);
+        assert!((s.things[0].at.x - 50.5).abs() < 1.5 && s.things[0].far.is_none());
+        assert!((s.things[1].at.x - 20.5).abs() < 1.5);
     }
 
     #[test]

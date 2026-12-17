@@ -63,6 +63,29 @@ pub struct Plan {
     pub notes: Vec<String>,
     /// Words it did not understand, as written.
     pub unknown: Vec<String>,
+    /// Things of the game's own and its rules, when the description tells a story ("anahtarı
+    /// bulunca kapı açılsın").
+    pub things: Vec<Told>,
+    pub rules: Vec<ToldRule>,
+}
+
+/// A thing of the game's own, as told.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Told {
+    pub name: String,
+    /// A place to reach (not a thing to take).
+    pub zone: bool,
+    /// How far from the start along the ground, metres.
+    pub metres: f32,
+    /// Hidden until a rule shows it.
+    pub hidden: bool,
+}
+
+/// A rule as told, in the words the players' rules read (see `script`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToldRule {
+    pub when: String,
+    pub then: Vec<String>,
 }
 
 impl Default for Plan {
@@ -78,6 +101,8 @@ impl Default for Plan {
             goal: None,
             notes: Vec::new(),
             unknown: Vec::new(),
+            things: Vec::new(),
+            rules: Vec::new(),
         }
     }
 }
@@ -440,6 +465,259 @@ const PLAIN: &[&str] = &[
     "toplam",
 ];
 
+/// Things to take, by the stem a word starts with, and the name the game gives them.
+const TAKE: &[(&str, &str)] = &[
+    ("anahtar", "anahtar"),
+    ("sandık", "sandık"),
+    ("mektup", "mektup"),
+    ("kristal", "kristal"),
+    ("iksir", "iksir"),
+    ("kitap", "kitap"),
+    ("çanta", "çanta"),
+    ("bomba", "bomba"),
+    ("telsiz", "telsiz"),
+    ("ilaç", "ilaç"),
+    ("şifre", "şifre"),
+];
+/// Places to reach.
+const REACH: &[(&str, &str)] = &[
+    ("kapı", "kapı"),
+    ("çıkış", "çıkış"),
+    ("kule", "kule"),
+    ("köprü", "köprü"),
+    ("kale", "kale"),
+    ("sığınak", "sığınak"),
+    ("liman", "liman"),
+    ("istasyon", "istasyon"),
+    ("meydan", "meydan"),
+    ("tapınak", "tapınak"),
+];
+
+/// Which thing a word names, if any: its name and whether it is a place.
+fn thing_of(w: &Word) -> Option<(&'static str, bool)> {
+    TAKE.iter()
+        .map(|t| (t, false))
+        .chain(REACH.iter().map(|t| (t, true)))
+        .find(|((stem, _), _)| {
+            let f = fold(stem);
+            // Endings soften the last letter: sandık → sandığı, kitap → kitabı, ilaç → ilacı.
+            let soft = match f.chars().last() {
+                Some('k') => Some('g'),
+                Some('p') => Some('b'),
+                Some('c') => Some('c'),
+                Some('t') => Some('d'),
+                _ => None,
+            }
+            .map(|c| format!("{}{c}", &f[..f.len() - 1]));
+            w.text.starts_with(&f) || soft.is_some_and(|s| w.text.starts_with(&s))
+        })
+        .map(|((_, name), zone)| (*name, zone))
+}
+
+/// "When": a word ending as "bulunca", "varınca", "bulduğumda", "aldıktan" (sonra).
+fn is_when(w: &Word) -> bool {
+    let t = &w.text;
+    ["inca", "ince", "unca", "unce"]
+        .iter()
+        .any(|e| t.ends_with(e))
+        || ((t.ends_with("da") || t.ends_with("de"))
+            && ["dig", "dug", "tig", "tug"].iter().any(|m| t.contains(m)))
+        || [
+            "diktan", "duktan", "tiktan", "tuktan", "dikten", "dukten", "tikten", "tukten",
+        ]
+        .iter()
+        .any(|e| t.ends_with(e))
+}
+
+/// Reads the story in a description: things to take and places to reach, and what happens when
+/// one is taken or reached ("anahtarı bulunca kapı açılsın, kapıya varınca kazanayım"). The words
+/// it uses are marked used.
+fn story(w: &[Word], used: &mut [bool]) -> (Vec<Told>, Vec<ToldRule>) {
+    let mut things: Vec<Told> = Vec::new();
+    let mut rules: Vec<ToldRule> = Vec::new();
+    let add = |things: &mut Vec<Told>, name: &str, zone: bool| {
+        if !things.iter().any(|t| t.name == name) {
+            things.push(Told {
+                name: name.to_string(),
+                zone,
+                metres: 0.0,
+                hidden: false,
+            });
+        }
+    };
+    let parts = w.last().map_or(0, |l| l.part + 1);
+    // The rule the last part began, so "ve zombiler kovalasın" adds to it.
+    let mut last: Option<usize> = None;
+    for part in 0..parts {
+        let idx: Vec<usize> = (0..w.len()).filter(|&i| w[i].part == part).collect();
+        let named: Vec<(usize, &str, bool)> = idx
+            .iter()
+            .filter_map(|&i| thing_of(&w[i]).map(|(n, z)| (i, n, z)))
+            .collect();
+        for &(i, n, z) in &named {
+            used[i] = true;
+            add(&mut things, n, z);
+        }
+        // The "when" of this part: a thing, then a verb ending in "-ınca"...
+        let when = idx
+            .iter()
+            .copied()
+            .find(|&i| is_when(&w[i]) || eq(&w[i], &["sonra", "zaman"]));
+        let mut rule = None;
+        if let Some(k) = when {
+            let before = named.iter().rev().find(|t| t.0 < k);
+            if let Some(&(_, name, zone)) = before {
+                used[k] = true;
+                let verb = if eq(&w[k], &["sonra", "zaman"]) && k > 0 {
+                    used[k - 1] = true;
+                    &w[k - 1]
+                } else {
+                    &w[k]
+                };
+                let reach = zone || is(verb, &["var", "ulaş", "gir", "gel", "git", "gid"]);
+                let when = if reach && zone {
+                    format!("ulaştı {name}")
+                } else {
+                    format!("aldı {name}")
+                };
+                rules.push(ToldRule {
+                    when,
+                    then: Vec::new(),
+                });
+                rule = Some(rules.len() - 1);
+            }
+        } else if !named.is_empty() || idx.iter().any(|&i| is_effect(&w[i])) {
+            rule = last;
+        }
+        let Some(r) = rule else {
+            continue;
+        };
+        last = Some(r);
+        // What happens: everything after the "when" in this part (all of it in a part that adds
+        // to the last rule).
+        let from = when.map_or(0, |k| k + 1);
+        let cond = rules[r].when.split_once(' ').map(|c| c.1.to_string());
+        let mut then: Vec<String> = Vec::new();
+        let rest: Vec<usize> = idx.iter().copied().filter(|&i| i >= from).collect();
+        let shows = rest
+            .iter()
+            .any(|&i| is(&w[i], &["aç", "görün", "göster", "belir", "ortaya"]));
+        if shows {
+            for &(i, n, _) in &named {
+                if i >= from && Some(n.to_string()) != cond {
+                    then.push(format!("göster {n}"));
+                    if let Some(t) = things.iter_mut().find(|t| t.name == n) {
+                        t.hidden = true;
+                    }
+                }
+            }
+        }
+        let life = rest
+            .iter()
+            .any(|&i| eq(&w[i], &["can", "canım", "canı", "hak"]));
+        for &i in &rest {
+            let x = &w[i];
+            let did = if is(x, &["aç", "görün", "göster", "belir", "ortaya"]) {
+                shows
+            } else if is(x, &["kazan", "bitir"]) && !life {
+                then.push("kazan".into());
+                true
+            } else if is(x, &["kaybet", "öl"]) {
+                then.push("kaybet".into());
+                true
+            } else if is(
+                x,
+                &[
+                    "kovala", "peşim", "peşine", "saldır", "zombi", "polis", "düşman", "canavar",
+                ],
+            ) {
+                if !then.iter().any(|t| t.starts_with("kovalayan")) {
+                    then.push("kovalayan +8".into());
+                }
+                true
+            } else if eq(x, &["can", "canım", "canı", "hak"]) {
+                then.push("can +1".into());
+                true
+            } else if is(x, &["kazan"]) && life {
+                true
+            } else if is(x, &["süre", "zaman"]) {
+                then.push("süre +30".into());
+                true
+            } else {
+                false
+            };
+            if did {
+                used[i] = true;
+            }
+        }
+        rules[r].then.extend(then);
+    }
+    rules.retain(|r| !r.then.is_empty());
+    // Not said how it is won: reaching the last place told, or else taking everything.
+    if !things.is_empty() && !rules.iter().any(|r| r.then.iter().any(|t| t == "kazan")) {
+        let zone = things.iter().rev().find(|t| t.zone).map(|t| t.name.clone());
+        let item = things.iter().find(|t| !t.zone).map(|t| t.name.clone());
+        match (item, zone) {
+            // A thing and a place, nothing else said: the thing opens the place.
+            (Some(i), Some(z)) if rules.is_empty() => {
+                rules.push(ToldRule {
+                    when: format!("aldı {i}"),
+                    then: vec![
+                        format!("göster {z}"),
+                        format!("söyle {} açıldı!", title(&z)),
+                    ],
+                });
+                if let Some(t) = things.iter_mut().find(|t| t.name == z) {
+                    t.hidden = true;
+                }
+                rules.push(ToldRule {
+                    when: format!("ulaştı {z}"),
+                    then: vec!["kazan".into()],
+                });
+            }
+            (_, Some(z)) => rules.push(ToldRule {
+                when: format!("ulaştı {z}"),
+                then: vec!["kazan".into()],
+            }),
+            (Some(_), None) => rules.push(ToldRule {
+                when: "hepsi".into(),
+                then: vec!["kazan".into()],
+            }),
+            (None, None) => {}
+        }
+    }
+    // Places: the first things taken far away, places half-way.
+    let mut k = 0;
+    for t in &mut things {
+        t.metres = if t.zone {
+            80.0
+        } else {
+            k += 1;
+            [200.0, 130.0, 160.0, 100.0][(k - 1) % 4]
+        };
+    }
+    (things, rules)
+}
+
+/// A word that says what a rule does (for a part that only adds to the last rule).
+fn is_effect(w: &Word) -> bool {
+    is(
+        w,
+        &[
+            "aç", "görün", "göster", "kazan", "kaybet", "kovala", "peşim", "saldır",
+        ],
+    )
+}
+
+/// A word with its first letter in capitals.
+fn title(s: &str) -> String {
+    let mut c = s.chars();
+    match c.next() {
+        Some(f) => f.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
 /// Understands a description of a game.
 pub fn describe(text: &str) -> Plan {
     let w = words(text);
@@ -453,6 +731,10 @@ pub fn describe(text: &str) -> Plan {
             used[i] = true;
         }
     }
+    let (things, rules) = story(&w, &mut used);
+    let ruled = !things.is_empty();
+    p.things = things;
+    p.rules = rules;
     let mut notes: Vec<String> = Vec::new();
     let mut base: Option<Base> = None;
     let (mut heavy, mut light, mut foggy) = (false, false, false);
@@ -663,7 +945,6 @@ pub fn describe(text: &str) -> Plan {
                 "jeton",
                 "erzak",
                 "yemek",
-                "anahtar",
                 "yıldız",
                 "coin",
                 "meyve",
@@ -789,6 +1070,19 @@ pub fn describe(text: &str) -> Plan {
     if !goal_off && !gems_said && (survive || chased) && !reach && !race {
         p.goal.get_or_insert(new_goal(0)).collect = 0;
     }
+    // A story: its own rules are the game (gems told too are still to take).
+    if ruled && !player_off {
+        let g = p.goal.get_or_insert(new_goal(0));
+        if !gems_said {
+            g.collect = 0;
+        }
+        if p.rules
+            .iter()
+            .any(|r| r.then.iter().any(|t| t.starts_with("kovalayan")))
+        {
+            g.lives.get_or_insert(3);
+        }
+    }
     if survive && p.chasers == 0 {
         p.chasers = 8;
     }
@@ -806,7 +1100,7 @@ pub fn describe(text: &str) -> Plan {
         g.ordered = true;
     }
     if let Some(g) = &mut p.goal {
-        if g.collect == 0 && !g.reach {
+        if g.collect == 0 && !g.reach && !ruled {
             g.seconds.get_or_insert(120.0);
         }
         if g.seconds.is_none() && (short || long) {
@@ -865,6 +1159,30 @@ pub fn describe(text: &str) -> Plan {
     p
 }
 
+/// A rule's "when" in plain Turkish.
+fn told_when(w: &str) -> String {
+    match w.split_once(' ') {
+        Some(("aldı", n)) => format!("{n} alınınca"),
+        Some(("ulaştı", n)) => format!("{n} yerine varınca"),
+        _ if w == "hepsi" => "hepsi alınınca".into(),
+        _ => w.into(),
+    }
+}
+
+/// What a rule does, in plain Turkish.
+fn told_do(d: &str) -> String {
+    match d.split_once(' ') {
+        Some(("göster", n)) => format!("{n} ortaya çıkar"),
+        Some(("kovalayan", n)) => format!("{} robot kovalamaya başlar", n.trim_start_matches('+')),
+        Some(("can", _)) => "bir can kazanırsın".into(),
+        Some(("süre", n)) => format!("{} saniye eklenir", n.trim_start_matches('+')),
+        Some(("söyle", t)) => format!("ekranda: “{t}”"),
+        _ if d == "kazan" => "kazanırsın".into(),
+        _ if d == "kaybet" => "kaybedersin".into(),
+        _ => d.into(),
+    }
+}
+
 impl Plan {
     /// What was understood, line by line, in plain Turkish.
     pub fn summary(&self) -> Vec<String> {
@@ -903,9 +1221,33 @@ impl Plan {
         } else {
             out.push("Sen izliyorsun (oynanan karakter yok)".to_string());
         }
+        // The story: its things and rules, in plain Turkish.
+        for t in &self.things {
+            out.push(format!(
+                "{}: {} ({} m ötede){}",
+                if t.zone { "Yer" } else { "Eşya" },
+                t.name,
+                t.metres as u32,
+                if t.hidden { ", başta gizli" } else { "" }
+            ));
+        }
+        for r in &self.rules {
+            out.push(format!(
+                "Kural: {} → {}",
+                told_when(&r.when),
+                r.then
+                    .iter()
+                    .map(|d| told_do(d))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
         if let Some(g) = self.goal {
-            let hold = g.collect == 0 && !g.reach;
-            let mut s = if g.ordered {
+            let ruled = !self.rules.is_empty();
+            let hold = g.collect == 0 && !g.reach && !ruled;
+            let mut s = if ruled && g.collect == 0 {
+                "Görev: kuralların dediği".to_string()
+            } else if g.ordered {
                 format!(
                     "Görev: {} kontrol noktasından sırayla geç (en iyi süren saklanır)",
                     g.collect
@@ -948,6 +1290,7 @@ impl Plan {
         parts.push(match (self.goal, self.base) {
             (Some(g), _) if g.ordered => "yarış",
             (Some(g), _) if g.reach => "kaçış",
+            (Some(g), _) if g.collect == 0 && !self.rules.is_empty() => "macera",
             (Some(g), _) if g.collect == 0 => "hayatta kal",
             (Some(_), _) => "taş avı",
             (None, Base::Tepe) => "tepe",
@@ -992,6 +1335,25 @@ impl Plan {
                 );
             }
             None => s += ",\"goal\":null",
+        }
+        // The story, as the players' rules read it (things placed on the map when it opens).
+        if !self.rules.is_empty() {
+            let mut text = String::new();
+            for t in &self.things {
+                text += &format!(
+                    "thing {} {} @{} {}\\n",
+                    t.name,
+                    if t.zone { "zone" } else { "item" },
+                    t.metres,
+                    if t.hidden { "hidden" } else { "shown" }
+                );
+            }
+            for r in &self.rules {
+                text += &format!("rule {} => {}\\n", r.when, r.then.join("; "));
+            }
+            s += &format!(",\"script\":\"{text}\"");
+        } else {
+            s += ",\"script\":null";
         }
         s + "}"
     }
@@ -1242,6 +1604,87 @@ mod tests {
         // Only watching: chasers walk about, no goal.
         let p = describe("zombiler, karakter olmasın");
         assert!(!p.player && p.goal.is_none());
+    }
+
+    #[test]
+    fn a_story_becomes_things_and_rules() {
+        let p = describe(
+            "Gece, anahtarı bulunca kapı açılsın ve zombiler kovalasın, kapıya varınca kazanayım",
+        );
+        let names: Vec<(&str, bool, bool)> = p
+            .things
+            .iter()
+            .map(|t| (t.name.as_str(), t.zone, t.hidden))
+            .collect();
+        assert_eq!(names, [("anahtar", false, false), ("kapı", true, true)]);
+        assert_eq!(
+            p.rules,
+            [
+                ToldRule {
+                    when: "aldı anahtar".into(),
+                    then: vec!["göster kapı".into(), "kovalayan +8".into()],
+                },
+                ToldRule {
+                    when: "ulaştı kapı".into(),
+                    then: vec!["kazan".into()],
+                },
+            ]
+        );
+        assert!(p.night && p.player && p.chasers == 0);
+        assert_eq!(
+            p.goal.map(|g| (g.collect, g.seconds, g.lives)),
+            Some((0, None, Some(3)))
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        assert_eq!(p.name(), "Gece macera");
+        assert!(p.summary().contains(
+            &"Kural: anahtar alınınca → kapı ortaya çıkar, 8 robot kovalamaya başlar".into()
+        ));
+        // The players' rules read what it writes.
+        let set = p.settings();
+        let text = set
+            .split("\"script\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        let script = crate::script::Script::parse(&text.replace("\\n", "\n")).unwrap();
+        assert_eq!((script.things.len(), script.rules.len()), (2, 2));
+        assert_eq!(script.things[0].far, Some(200.0));
+    }
+
+    #[test]
+    fn a_short_story_fills_in_the_rest() {
+        // A thing and a place, nothing else said: the thing opens the place, the place wins.
+        let p = describe("sandığı bul, sonra kuleye git, 3 dakika");
+        assert_eq!(p.things.len(), 2);
+        assert_eq!(p.rules.len(), 2);
+        assert_eq!(p.rules[0].then[0], "göster kule");
+        assert_eq!(p.rules[1].then, ["kazan"]);
+        assert_eq!(p.goal.map(|g| g.seconds), Some(Some(180.0)));
+        // Things only: take them all.
+        let p = describe("kristal, iksir ve kitap topla");
+        assert_eq!(p.things.len(), 3);
+        assert_eq!(
+            p.rules,
+            [ToldRule {
+                when: "hepsi".into(),
+                then: vec!["kazan".into()]
+            }]
+        );
+        // A life for a thing.
+        let p = describe("iksiri alınca can kazanayım, çıkışa ulaşınca bitsin");
+        assert_eq!(p.rules[0].then, ["can +1"]);
+        assert_eq!(
+            p.rules[1],
+            ToldRule {
+                when: "ulaştı çıkış".into(),
+                then: vec!["kazan".into()]
+            }
+        );
+        // No story: as before.
+        assert!(describe("gece 10 taş topla").rules.is_empty());
     }
 
     #[test]

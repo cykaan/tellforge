@@ -1163,7 +1163,11 @@ impl App {
         // Rules of the game's own: only with someone to play and a game going.
         let script = match (&cfg.script, &hero, &game) {
             (Some(text), Some(_), Some(_)) => match rr_play::script::Script::parse(text) {
-                Ok(sc) => {
+                Ok(mut sc) => {
+                    // Things told on the "anlat" page are placed here, on this map.
+                    if let (Some(g), [_, _, _, _, x, z, ..]) = (walkers.ground(), &cfg.player[..]) {
+                        sc.place(g, [*x, *z]);
+                    }
                     let count = |k| sc.things.iter().filter(|t| t.kind == k).count();
                     let (items, zones) = (
                         count(rr_play::script::Kind::Item),
