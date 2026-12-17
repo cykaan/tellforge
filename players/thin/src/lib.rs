@@ -74,8 +74,17 @@ struct Config {
     lamps: Vec<f32>,
     /// Edges smoothed (on unless the recipe or the page says otherwise).
     smooth: bool,
+    /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
+    detail: bool,
     /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
     goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
+}
+
+/// Whether the page's address has `word` in it (for trying things without a new build).
+fn hash_has(word: &str) -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .is_some_and(|h| h.contains(word))
 }
 
 /// Smooth edges: the recipe's, unless the page's address says `rough`.
@@ -161,6 +170,8 @@ fn game_config() -> Config {
             }),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
+            detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
+                && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -214,6 +225,7 @@ fn game_config() -> Config {
         weather: weather_asked(None),
         night: night_asked(false),
         smooth: smooth_asked(true),
+        detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
     }
@@ -244,6 +256,7 @@ struct VIn {
 struct VOut {
     @builtin(position) clip: vec4<f32>, @location(0) normal: vec3<f32>, @location(1) color: vec3<f32>,
     @location(2) world: vec3<f32>, @location(3) light: vec4<f32>,
+    @location(4) map: f32, // 1 for the map itself (drawn unmoved), 0 for what moves
 };
 
 @vertex fn vs(v: VIn) -> VOut {
@@ -255,6 +268,7 @@ struct VOut {
     o.light = g.light_vp * w;
     o.normal = normalize((m * vec4<f32>(v.normal, 0.0)).xyz);
     o.color = v.color;
+    o.map = select(0.0, 1.0, all(v.m0 == vec4<f32>(1.0, 0.0, 0.0, 0.0)) && all(v.m3 == vec4<f32>(0.0, 0.0, 0.0, 1.0)));
     return o;
 }
 
@@ -269,6 +283,29 @@ fn sunlit(lp: vec4<f32>) -> f32 {
     }
     let outside = p.z > 1.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0;
     return select(s * 0.25, 1.0, outside || g.sky_horizon.w < 0.5);
+}
+
+
+fn hash3(q: vec3<f32>) -> f32 {
+    let p = fract(q * 0.3183099 + 0.1) * 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+fn noise3(x: vec3<f32>) -> f32 {
+    let i = floor(x);
+    var f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash3(i), hash3(i + vec3<f32>(1.0, 0.0, 0.0)), f.x),
+                   mix(hash3(i + vec3<f32>(0.0, 1.0, 0.0)), hash3(i + vec3<f32>(1.0, 1.0, 0.0)), f.x), f.y),
+               mix(mix(hash3(i + vec3<f32>(0.0, 0.0, 1.0)), hash3(i + vec3<f32>(1.0, 0.0, 1.0)), f.x),
+                   mix(hash3(i + vec3<f32>(0.0, 1.0, 1.0)), hash3(i + vec3<f32>(1.0, 1.0, 1.0)), f.x), f.y), f.z);
+}
+// Surface detail without textures (see the WebGL player's shader for the same).
+fn surface(p: vec3<f32>, n: vec3<f32>, far: f32, col: vec3<f32>) -> f32 {
+    let soil = clamp((col.g - col.b) * 8.0, 0.0, 1.0) * clamp(1.0 - (col.r - col.g) * 4.0, 0.0, 1.0);
+    let broad = (noise3(p * vec3<f32>(0.12, 0.5, 0.12)) - 0.5) * 0.35 * soil * abs(n.y);
+    let near = clamp(1.0 - far / 60.0, 0.0, 1.0);
+    let fine = (noise3(p * 1.7) * 0.6 + noise3(p * 5.3) * 0.4 - 0.5) * 0.24 * near;
+    return 1.0 + broad + fine;
 }
 
 // Light from the nearest street lamps (none by day: their strengths are 0).
@@ -290,7 +327,11 @@ fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     let d = max(dot(n, g.sun.xyz), 0.0);
     let lit = sunlit(i.light) * step(0.0001, d);
     let around = mix(g.ground.xyz, g.sky_top.xyz, n.y * 0.5 + 0.5) * 0.55;
-    var c = i.color * (around + d * lit * g.sun_colour.xyz + lamplight(n, i.world));
+    var base = i.color;
+    if (i.map > 0.5 && g.ground.w > 0.5) {
+        base = base * surface(i.world, n, length(i.world - g.eye.xyz), i.color);
+    }
+    var c = base * (around + d * lit * g.sun_colour.xyz + lamplight(n, i.world));
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(i.color.r, max(i.color.g, i.color.b)) > 1.0) {
         if (g.lamp_colour.w > 0.5) {
@@ -398,6 +439,7 @@ struct App {
     rain: f32,
     /// Night, and the street lamps with their mesh (corners, where each one stands).
     night: bool,
+    detail: bool,
     lamps: Option<(rr_play::lamps::Lamps, Effect, u32)>,
     /// The game's rules and the gems' mesh, and what happened in the last step.
     /// The camera that follows a walker, and where it has open sky.
@@ -1004,6 +1046,7 @@ impl App {
             dust,
             rain,
             night: cfg.night,
+            detail: cfg.detail,
             lamps,
             game,
             hero_was: None,
@@ -1272,7 +1315,7 @@ impl App {
         let v4 = |c: [f32; 3], w: f32| [c[0], c[1], c[2], w];
         g.extend(v4(look.top, 1.0 / light::SHADOW_SIZE as f32));
         g.extend(v4(look.horizon, if self.shadows { 1.0 } else { 0.0 }));
-        g.extend(v4(look.ground, 0.0));
+        g.extend(v4(look.ground, if self.detail { 1.0 } else { 0.0 }));
         g.extend(v4(look.sun, 0.0));
         g.extend(v4(
             rr_play::lamps::LIGHT,

@@ -53,8 +53,17 @@ struct Config {
     lamps: Vec<f32>,
     /// Edges smoothed (on unless the recipe or the page says otherwise).
     smooth: bool,
+    /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
+    detail: bool,
     /// The game's rules, when it has some: gems (x, y, z each), seconds, lives.
     goal: Option<(Vec<f32>, Option<f32>, Option<u32>)>,
+}
+
+/// Whether the page's address has `word` in it (for trying things without a new build).
+fn hash_has(word: &str) -> bool {
+    web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .is_some_and(|h| h.contains(word))
 }
 
 /// Smooth edges: the recipe's, unless the page's address says `rough`.
@@ -140,6 +149,8 @@ fn game_config() -> Config {
             }),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
+            detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
+                && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -193,6 +204,7 @@ fn game_config() -> Config {
         weather: weather_asked(None),
         night: night_asked(false),
         smooth: smooth_asked(true),
+        detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
     }
@@ -203,7 +215,9 @@ layout(location=0) in vec3 pos; layout(location=1) in vec3 normal; layout(locati
 layout(location=3) in mat4 model;
 uniform mat4 view_proj, light_vp;
 out vec3 v_normal; out vec3 v_color; out vec3 v_world; out vec4 v_light;
+out float v_map; // 1 for the map itself (drawn unmoved), 0 for what moves
 void main() {
+    v_map = (model[0] == vec4(1.0, 0.0, 0.0, 0.0) && model[3] == vec4(0.0, 0.0, 0.0, 1.0)) ? 1.0 : 0.0;
     vec4 w = model * vec4(pos, 1.0);
     gl_Position = view_proj * w;
     v_world = w.xyz;
@@ -220,6 +234,32 @@ uniform float fog, texel, shadows;
 uniform sampler2DShadow shadow_map;
 in vec3 v_normal; in vec3 v_color; in vec3 v_world; in vec4 v_light;
 out vec4 o;
+
+uniform float detail;
+in float v_map;
+// Surface detail without textures: value noise from where the point is in the world.
+float hash3(vec3 p) {
+    p = fract(p * 0.3183099 + 0.1) * 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float noise3(vec3 x) {
+    vec3 i = floor(x), f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x),
+                   mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+               mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x),
+                   mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
+// How much lighter or darker the map is here: broad patches on grass and earth, and a fine grain
+// everywhere near the camera (fading out with distance, where it would only shimmer).
+float surface(vec3 p, vec3 n, float far, vec3 col) {
+    // Patches only on grass and earth (greener than blue, not red like a roof).
+    float soil = clamp((col.g - col.b) * 8.0, 0.0, 1.0) * clamp(1.0 - (col.r - col.g) * 4.0, 0.0, 1.0);
+    float broad = (noise3(p * vec3(0.12, 0.5, 0.12)) - 0.5) * 0.35 * soil * abs(n.y);
+    float near = clamp(1.0 - far / 60.0, 0.0, 1.0);
+    float fine = (noise3(p * 1.7) * 0.6 + noise3(p * 5.3) * 0.4 - 0.5) * 0.24 * near;
+    return 1.0 + broad + fine;
+}
 uniform vec4 lamps[12];
 uniform vec3 lamp_colour;
 uniform float night;
@@ -253,7 +293,9 @@ void main() {
     float d = max(dot(n, sun), 0.0);
     float lit = d > 0.0 ? sunlit() : 0.0;
     vec3 around = mix(ground, sky_top, n.y * 0.5 + 0.5) * 0.55;
-    vec3 c = v_color * (around + 1.0 * d * lit * sun_colour + lamplight(n));
+    vec3 base = v_color;
+    if (v_map > 0.5 && detail > 0.5) base *= surface(v_world, n, length(v_world - eye), v_color);
+    vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n));
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(v_color.r, max(v_color.g, v_color.b)) > 1.0)
         c = night > 0.5 ? v_color * 0.5 : v_color * (0.35 * (around + d * lit * sun_colour) + 0.12);
@@ -681,6 +723,10 @@ impl App {
         gl.uniform1f(
             Some(&place(&prog, "night")?),
             if cfg.night { 1.0 } else { 0.0 },
+        );
+        gl.uniform1f(
+            Some(&place(&prog, "detail")?),
+            if cfg.detail { 1.0 } else { 0.0 },
         );
         gl.uniform1f(
             Some(&place(&prog, "shadows")?),
