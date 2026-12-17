@@ -28,6 +28,10 @@ small{color:#8796ad}
 #ai{font:600 15px system-ui,sans-serif;min-height:46px;border-radius:12px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
 #ai[hidden],#aiSaid[hidden],#cant[hidden]{display:none}
 #aiSaid{color:#ffcfa8;font-size:14px}
+#notes{color:#ffd9b8;font-size:14px;padding-left:20px}
+#notes li::marker{content:'↪ '}
+#unk{color:#9aa8bd;font-size:14px}
+#notes[hidden],#unk[hidden]{display:none}
 #cant{color:#ffb38a;font-size:14px}
 </style></head>
 <body><main>
@@ -40,13 +44,15 @@ small{color:#8796ad}
   <h2>Anladığım oyun</h2>
   <div id="name">…</div>
   <ul id="sum"></ul>
+  <ul id="notes" hidden></ul>
+  <div id="unk" hidden></div>
   <div id="aiSaid" hidden></div>
   <div id="cant" hidden></div>
 </section>
 <button id="ai" hidden>Yapay zekâ anlasın (serbest anlatım)</button>
 <button id="go" disabled>Onayla ve oyna</button>
 <div id="msg"></div>
-<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar (hafif, yoğun), robot ve araba sayısı, taş toplama, süre (dakika, saniye), can. Anlamadığım kısımlar varsayılan kalır. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
+<small>Anlayabildiğim şeyler: harita (mahalle, tepe/yokuş, harabe), gece/gündüz, yağmur/kar/sis/fırtına, robot ve araba sayısı ("çok", "az" da olur), taş toplama, süre, can, kolay/zor. "Olmasın", "-sız" gibi olumsuzları ve Türkçe harfsiz yazımı da anlarım. Motorda olmayan bir şey istersen en yakınını koyar ve söylerim; anlamadığım kelimeleri gösteririm. Serbest anlatımlar için "Yapay zekâ anlasın" düğmesi anlatımı bu kelimelere çevirir; oyunu yine aynı çevirici kurar.</small>
 </main>
 <script type="module">
 import init, { describe } from './describe.js';
@@ -56,6 +62,7 @@ const examples = [
   'Karlı bir harabede kalabalığı izlemek istiyorum',
   'Tepede gündüz 2 dakikada on iki altın topla, trafik olsun',
   'Sakin bir sabah, 30 robot, karakterle gezeyim',
+  'Kıyamet sonrası gece, zombiler kovalasın, 10 erzak topla, yağmur olmasın',
 ];
 let plan = null;
 // What the AI made of a free description: the short form the translator reads, and what this
@@ -66,10 +73,15 @@ const show = () => {
   render($('text').value.trim());
 };
 const render = t => {
-  if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('go').disabled = true; return; }
+  if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('notes').hidden = true; $('unk').hidden = true; $('go').disabled = true; return; }
   plan = JSON.parse(describe(t));
   $('name').textContent = plan.name;
-  $('sum').replaceChildren(...plan.summary.map(l => { const li = document.createElement('li'); li.textContent = l; return li; }));
+  const items = list => list.map(l => { const li = document.createElement('li'); li.textContent = l; return li; });
+  $('sum').replaceChildren(...items(plan.summary));
+  // What the engine does instead of what it cannot do yet, and the words it did not understand.
+  $('notes').replaceChildren(...items(plan.notes)); $('notes').hidden = !plan.notes.length;
+  $('unk').textContent = plan.unknown.length ? 'Anlamadığım kelimeler: ' + plan.unknown.join(', ') : '';
+  $('unk').hidden = !plan.unknown.length;
   $('go').disabled = false;
 };
 init().then(() => {

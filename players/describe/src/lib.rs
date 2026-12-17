@@ -1,5 +1,6 @@
 //! The "tell a game" page's translator: plain Turkish in, what was understood out, as JSON:
-//! `{"base": map, "name": name, "summary": [lines], "settings": {...}}`.
+//! `{"base": map, "name": name, "summary": [lines], "notes": [what is done instead],
+//! "unknown": [words not understood], "settings": {...}}`.
 
 use wasm_bindgen::prelude::*;
 
@@ -21,12 +22,14 @@ fn quoted(s: &str) -> String {
 #[wasm_bindgen]
 pub fn describe(text: &str) -> String {
     let plan = rr_play::describe::describe(text);
-    let lines: Vec<String> = plan.summary().iter().map(|l| quoted(l)).collect();
+    let list = |l: &[String]| l.iter().map(|l| quoted(l)).collect::<Vec<_>>().join(",");
     format!(
-        "{{\"base\":{},\"name\":{},\"summary\":[{}],\"settings\":{}}}",
+        "{{\"base\":{},\"name\":{},\"summary\":[{}],\"notes\":[{}],\"unknown\":[{}],\"settings\":{}}}",
         quoted(plan.base.name()),
         quoted(&plan.name()),
-        lines.join(","),
+        list(&plan.summary()),
+        list(&plan.notes),
+        list(&plan.unknown),
         plan.settings()
     )
 }
@@ -38,6 +41,8 @@ mod tests {
         let j = super::describe("gece karlı harabede 5 taş topla");
         assert!(j.starts_with("{\"base\":\"harabe\",\"name\":\"Karlı gece taş avı\""));
         assert!(j.contains("\"Görev: 5 taş topla\""));
+        let j = super::describe("zombiler ve uzaylılar");
+        assert!(j.contains("\"notes\":[\"Kovalayan") && j.contains("\"unknown\":[\"uzaylılar\"]"));
         assert_eq!(super::quoted("a\"b\n"), "\"a\\\"b\\u000a\"");
     }
 }
