@@ -11,15 +11,61 @@
 //! The `.rra` format (below [`Model`]) holds a small moving model: its node tree, its meshes,
 //! its clips and the order to play them in, so the player needs no `.glb` reader at all.
 //!
-//! Layout (little-endian): `RRM1`, u32 vertices, u32 indices, u32 groups, f32×3 low corner,
-//! f32×3 high corner, groups (u32 first vertex, u32 vertex count, f32×3 colour), u16 x[], u16 y[],
-//! u16 z[], i32 index deltas[].
+//! Layout (little-endian): `RRM2`, u32 vertices, u32 indices, u32 groups, f32×3 low corner,
+//! f32×3 high corner, groups (u32 first vertex, u32 vertex count, f32×3 colour, and from `RRM2` a u32
+//! material, see [`material`]), u16 x[], u16 y[], u16 z[], i32 index deltas[]. `RRM1` files (no
+//! material) are still read.
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Group {
     pub first: u32,
     pub count: u32,
     pub color: [f32; 3],
+    /// What it is made of, for how it is drawn (see [`material`]).
+    pub material: u8,
+}
+
+/// What a part of the map is made of: the players draw a pattern of its own on each (bricks,
+/// tiles, asphalt...) without any picture files.
+pub mod material {
+    pub const PLAIN: u8 = 0;
+    pub const GROUND: u8 = 1;
+    pub const ROAD: u8 = 2;
+    /// A building's plastered walls.
+    pub const WALL: u8 = 3;
+    pub const ROOF: u8 = 4;
+    /// Stone slabs on a front.
+    pub const STONE: u8 = 5;
+    pub const LEAVES: u8 = 6;
+    pub const BARK: u8 = 7;
+    pub const GLASS: u8 = 8;
+
+    /// The material of a part of a map by its name in the `.glb` (as Fl0wers names them:
+    /// "ground", "roads", "walls_…", "roofs_…", "facade_slabs", "facade_glass", "trees_…",
+    /// "tree_trunks…").
+    pub fn of_name(name: &str) -> u8 {
+        let n = name.to_ascii_lowercase();
+        if n.starts_with("ground") || n.starts_with("grass") || n.starts_with("terrain") {
+            GROUND
+        } else if n.starts_with("road") || n.starts_with("street") || n.starts_with("path") {
+            ROAD
+        } else if n.starts_with("wall") {
+            WALL
+        } else if n.starts_with("roof") {
+            ROOF
+        } else if n.starts_with("facade_slab") || n.starts_with("stone") {
+            STONE
+        } else if n.starts_with("facade_glass") || n.starts_with("glass") || n.starts_with("window")
+        {
+            GLASS
+        } else if n.starts_with("tree_trunk") || n.starts_with("trunk") {
+            BARK
+        } else if n.starts_with("tree") || n.starts_with("leaves") || n.starts_with("bush") {
+            LEAVES
+        } else {
+            PLAIN
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -29,7 +75,8 @@ pub struct MapMesh {
     pub groups: Vec<Group>,
 }
 
-const MAGIC: &[u8; 4] = b"RRM1";
+const MAGIC: &[u8; 4] = b"RRM2";
+const MAGIC_1: &[u8; 4] = b"RRM1";
 
 pub fn encode(m: &MapMesh) -> Vec<u8> {
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
@@ -56,6 +103,7 @@ pub fn encode(m: &MapMesh) -> Vec<u8> {
         for c in g.color {
             o.extend_from_slice(&c.to_le_bytes());
         }
+        o.extend_from_slice(&u32::from(g.material).to_le_bytes());
     }
     for a in 0..3 {
         let span = hi[a] - lo[a];
@@ -86,7 +134,9 @@ pub fn decode(b: &[u8]) -> Result<MapMesh, String> {
         at += n;
         Ok(s)
     };
-    if take(4)? != MAGIC {
+    let magic = take(4)?;
+    let with_material = magic == MAGIC;
+    if !with_material && magic != MAGIC_1 {
         return Err("not a Rustreal map (.rrm) file".into());
     }
     let mut u32s = |n: usize| -> Result<Vec<u32>, String> {
@@ -103,11 +153,12 @@ pub fn decode(b: &[u8]) -> Result<MapMesh, String> {
     let corners: Vec<f32> = u32s(6)?.into_iter().map(f).collect();
     let mut groups = Vec::with_capacity(ng);
     for _ in 0..ng.min(b.len()) {
-        let g = u32s(5)?;
+        let g = u32s(if with_material { 6 } else { 5 })?;
         groups.push(Group {
             first: g[0],
             count: g[1],
             color: [f(g[2]), f(g[3]), f(g[4])],
+            material: g.get(5).map_or(0, |&m| m.min(255) as u8),
         });
     }
     let q = take(nv.checked_mul(6).ok_or("map file is broken")?)?;
@@ -431,13 +482,53 @@ mod tests {
                     first: 0,
                     count: 3,
                     color: [1.0, 0.5, 0.25],
+                    material: material::ROOF,
                 },
                 Group {
                     first: 3,
                     count: 1,
                     color: [0.0, 0.0, 1.0],
+                    material: material::PLAIN,
                 },
             ],
+        }
+    }
+
+    #[test]
+    fn old_maps_without_materials_are_still_read() {
+        let m = sample();
+        // An `RRM1` file: the same, without the material after each group's colour.
+        let new = encode(&m);
+        let mut old = b"RRM1".to_vec();
+        let head = 4 + 12 + 24;
+        old.extend_from_slice(&new[4..head]);
+        let mut at = head;
+        for _ in &m.groups {
+            old.extend_from_slice(&new[at..at + 20]);
+            at += 24;
+        }
+        old.extend_from_slice(&new[at..]);
+        let d = decode(&old).unwrap();
+        assert_eq!(d.indices, m.indices);
+        assert!(d.groups.iter().all(|g| g.material == material::PLAIN));
+        assert_eq!(d.groups[0].color, m.groups[0].color);
+    }
+
+    #[test]
+    fn materials_by_name() {
+        use material::*;
+        for (name, want) in [
+            ("ground", GROUND),
+            ("roads", ROAD),
+            ("walls_e9e2d0", WALL),
+            ("roofs_7a261f", ROOF),
+            ("facade_slabs", STONE),
+            ("facade_glass", GLASS),
+            ("facade_doors", PLAIN),
+            ("trees_broadleaf_0", LEAVES),
+            ("tree_trunks_birch", BARK),
+        ] {
+            assert_eq!(of_name(name), want, "{name}");
         }
     }
 
