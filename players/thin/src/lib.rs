@@ -32,6 +32,10 @@ const BUILT_MOST: usize = 400;
 const LIDS_MOST: usize = 64 * 40 * 27;
 
 /// A mesh (`vertices`) with room for `most` copies.
+/// How far the character's body may go down, or a leg bend up, to put its feet on sloping
+/// ground, metres.
+const HERO_FEET_MOST: f32 = 0.45;
+
 /// Running into a wall built in the editor faster than this (metres per second), the car breaks
 /// through it.
 const WALL_BREAKS: f32 = 6.0;
@@ -650,6 +654,9 @@ struct App {
     /// The character's action under way, until it lands on the walkers in front of it.
     swing: Option<rr_play::strike::Swing>,
     hero_draw: Mat4,
+    /// The character's legs (to put its feet on sloping ground), how many nodes it has, and its
+    /// node matrices as drawn this frame.
+    hero_legs: (rr_play::feet::Legs, usize, Vec<Mat4>),
     /// The names of the character's actions (for their sounds), and whether there is music.
     actions: Vec<String>,
     music: bool,
@@ -959,6 +966,13 @@ impl App {
             _ => None,
         };
         let hero_feet = hero.as_ref().map(|(_, _, m)| rr_play::sound::Feet::of(m));
+        let hero_legs = hero.as_ref().map_or_else(
+            || (rr_play::feet::Legs::default(), 0, Vec::new()),
+            |(_, _, m)| {
+                let legs = rr_play::feet::Legs::of(m, &mut rr_play::Rig::new(m));
+                (legs, m.nodes.len(), Vec::new())
+            },
+        );
         // The map's extent, for the camera.
         let (mut map_lo, mut map_hi) = (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN));
         for p in &map.positions {
@@ -1604,6 +1618,7 @@ impl App {
             prof: Default::default(),
             tally: Default::default(),
             hero_draw: Mat4::IDENTITY,
+            hero_legs,
             actions: cfg.actions.clone(),
             music: cfg.music,
             follow: Default::default(),
@@ -2561,11 +2576,28 @@ impl App {
         self.block_solids();
         self.read_built();
         self.prof.lap(Stage::Rules, now());
-        if let Some((hero, _, parts)) = &self.hero {
+        if let Some((hero, ground, parts)) = &self.hero {
+            // On foot (not down, not swimming) its feet go onto sloping ground.
+            let on_foot = !self.stumble.down()
+                && rr_play::built::water_depth(&self.built, hero.pos[0], hero.pos[1]) < 0.3;
+            let ahead = Vec3::new(hero.yaw.sin(), 0.0, hero.yaw.cos());
+            let (legs, nodes, drawn) = &mut self.hero_legs;
+            rr_play::feet::character(
+                legs,
+                *nodes,
+                |n| hero.node(n),
+                self.hero_draw,
+                on_foot.then_some((hero.y, ahead, ground)),
+                HERO_FEET_MOST,
+                drawn,
+            );
             for (part, buf) in parts {
                 // In a car it is not seen.
                 let m = match (self.driving, self.flying) {
-                    (None, false) => self.hero_draw * hero.node(part.node),
+                    (None, false) => drawn
+                        .get(part.node)
+                        .copied()
+                        .unwrap_or_else(|| self.hero_draw * hero.node(part.node)),
                     _ => Mat4::from_scale(Vec3::ZERO),
                 }
                 .to_cols_array();

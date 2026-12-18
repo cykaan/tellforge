@@ -176,6 +176,26 @@ impl Legs {
     }
 }
 
+/// The player's character's node matrices to draw, into `out`: each of its `nodes` from
+/// `node`, placed by `draw`; when `fit`, its feet put on `ground` as `Legs::fit` does (it stands
+/// at height `base`, facing `ahead`).
+#[allow(clippy::too_many_arguments)]
+pub fn character(
+    legs: &Legs,
+    nodes: usize,
+    node: impl Fn(usize) -> Mat4,
+    draw: Mat4,
+    fit: Option<(f32, Vec3, &rr_nav::NavGrid)>,
+    most: f32,
+    out: &mut Vec<Mat4>,
+) {
+    out.clear();
+    out.extend((0..nodes).map(|n| draw * node(n)));
+    if let Some((base, ahead, ground)) = fit {
+        legs.fit(out, base, ahead, ground, most);
+    }
+}
+
 /// Bends a leg so its foot comes `up` metres higher: the hip stays, the knee goes forward
 /// (`ahead`, for a leg straight now).
 fn bend(l: &Leg, mats: &mut [Mat4], up: f32, ahead: Vec3) {
