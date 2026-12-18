@@ -231,7 +231,10 @@ Then, as before (the first three bring "make the game you want" closest):
      little more and bluer sky light in the shade, a soft sheen of the sun on everything, and wet
      streets in the rain (darker ground and roads, puddles with the sky and the sun in them). See
      measurement 80.
-   - next: road markings, sharper shadows near the camera, snow lying on the ground.
+   - done (2026-12-18): white dashed lines down the middle of roads wide enough for two lanes,
+     found from the road cells alone; snow lying on what faces up when it snows (thinner on
+     roads). See measurement 81.
+   - later: sharper shadows near the camera, lane edges and crossings.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
 
