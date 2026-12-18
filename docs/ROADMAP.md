@@ -101,8 +101,9 @@ L2. **All of kımıltı's motion in the engine** (asked for on 2026-12-19, after
      - step 1 (done 2026-12-19): a look with clips is kept with them (`look-N.rra`) and played
        on its own corners each frame, in both players; the mill's sails turn. People of the
        game keep still. See measurement 93.
-     - next: what moves also moves what is solid (a door that opens lets one through), and code
-       that starts and stops a look's motion (`oynat("kapı")`).
+     - step 2 (done 2026-12-19): what plays once waits for the code (`oynat("geçit")`,
+       `durdur(…)`), and where it is solid follows it: an opened gate lets one through. A new
+       place, "geçit" (a wooden gate). See measurement 94.
    - **The character reacts by itself:** `sarsıl` when hit, `öl` when the game is lost, and moves
      that do something in the game (`çömel` hides, `savun` takes less).
    - **Horses and wolves:** kımıltı's beasts (`yürü`, `tırıs`, `koş`, `saldır`, `şahlan`, …) in the

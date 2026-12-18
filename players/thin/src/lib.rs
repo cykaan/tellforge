@@ -860,7 +860,9 @@ struct App {
     /// Models of things by name, and which thing each draws this frame.
     looks: Vec<(String, (Effect, u32))>,
     /// Looks that move: which look, its model and clips, how far in (seconds), its corners now.
-    moving: Vec<(usize, rr_play::Moving, f32, Vec<f32>)>,
+    /// Looks that move, and whether each is playing (a mill from the start; a door when the
+    /// code opens it).
+    moving: Vec<(usize, rr_play::Moving, f32, Vec<f32>, bool)>,
     look_draw: Vec<(usize, usize)>,
     /// Where each model is solid (as made: lowest x z, highest x z), and which things already
     /// took their ground.
@@ -1766,7 +1768,9 @@ impl App {
                 continue;
             };
             if let Ok(m) = rr_format::decode_model(&b) {
-                moving.push((at, rr_play::Moving::new(m), 0.0f32, Vec::new()));
+                let m = rr_play::Moving::new(m);
+                let on = m.looped();
+                moving.push((at, m, 0.0f32, Vec::new(), on));
             }
         }
         // Rules of the game's own: only with someone to play and a game going.
@@ -2182,6 +2186,7 @@ impl App {
         // Rules of the game's own: what the character took or reached, what the rules then do.
         let mut said = Vec::new();
         let mut jump = None;
+        let mut animate: Vec<(String, bool)> = Vec::new();
         if let Some((sc, items, zones, counts)) = &mut self.script {
             use rr_play::script::Kind;
             if game.state == rr_play::rules::State::Playing {
@@ -2232,6 +2237,11 @@ impl App {
                         i.set(3, ((k + 1) as f64).into());
                     }
                 }
+                // The code starts or stops a look's motion: done after the rules, below.
+                animate.extend(todo.iter().filter_map(|d| match d {
+                    rr_play::script::Do::Animate(n, on) => Some((n.clone(), *on)),
+                    _ => None,
+                }));
                 // The code put the character somewhere: done after the rules, below.
                 jump = todo.iter().rev().find_map(|d| match d {
                     rr_play::script::Do::Teleport(p) => Some(*p),
@@ -2326,6 +2336,25 @@ impl App {
                 &"RR_HUNT".into(),
                 &(self.walkers.hunting() as f64).into(),
             );
+        }
+        // Looks the code started or stopped: one that plays once starts from its beginning (and
+        // is solid as it is there again).
+        for (n, on) in animate {
+            let mut again = Vec::new();
+            for (k, m, t, buf, playing) in &mut self.moving {
+                if self.looks.get(*k).is_none_or(|l| l.0 != n) {
+                    continue;
+                }
+                if on && !m.looped() {
+                    *t = 0.0;
+                    m.at(0.0, buf);
+                    again.push(*k);
+                }
+                *playing = on;
+            }
+            for k in again {
+                self.resolid(k);
+            }
         }
         // Put where the code said, on the ground there if there is ground.
         if let (Some(p), Some((hero, ground, _))) = (jump, &mut self.hero) {
@@ -2571,6 +2600,17 @@ impl App {
         if rects.is_empty() {
             return;
         }
+        // What could be walked on before anything stood there, to open again where something
+        // moves away (a door opening) or is broken through.
+        if self.built_open.1.is_empty() {
+            if let Some((_, ground, _)) = &self.hero {
+                self.built_open.1 = ground.open_cells();
+            }
+            self.built_open.0 = self
+                .walkers
+                .ground()
+                .map_or(Vec::new(), rr_nav::NavGrid::open_cells);
+        }
         self.walkers.block(&rects);
         if let Some((_, ground, _)) = &mut self.hero {
             let cells: usize = rects
@@ -2758,14 +2798,89 @@ impl App {
 
     /// Looks that move, each frame: their clips go on, and their corners are sent again.
     fn move_looks(&mut self, dt: f32) {
-        for (k, m, t, buf) in &mut self.moving {
-            *t += dt;
+        let mut ended = Vec::new();
+        for (k, m, t, buf, on) in &mut self.moving {
+            // Not playing (a door not opened yet, or stopped): it stays as it is.
+            if !*on && !buf.is_empty() {
+                continue;
+            }
+            let before = *t;
+            if *on {
+                *t += dt;
+            }
             m.at(*t, buf);
             if let Some((_, (e, _))) = self.looks.get(*k) {
                 self.queue
                     .write_buffer(&e.vbuf, 0, bytemuck::cast_slice(&buf[..]));
             }
+            // Played once to its end (a door now open): where it is solid has changed.
+            if *on && !m.looped() && before < m.length() && *t >= m.length() {
+                ended.push(*k);
+            }
         }
+        for k in ended {
+            self.resolid(k);
+        }
+    }
+
+    /// A look that moved (a door opened or shut): where it is solid now, for every thing it is
+    /// drawn as; the ground it no longer stands on opens again (unless something built stands
+    /// there), and the ground it stands on now is taken.
+    fn resolid(&mut self, k: usize) {
+        let Some(buf) = self.moving.iter().find(|m| m.0 == k).map(|m| &m.3) else {
+            return;
+        };
+        let new = rr_play::solid_of(buf);
+        let Some(old) = self
+            .solid
+            .get_mut(k)
+            .map(|s| std::mem::replace(s, new.clone()))
+        else {
+            return;
+        };
+        let Some((sc, ..)) = &self.script else {
+            return;
+        };
+        let name = &self.looks[k].0;
+        let at = |rs: &[[f32; 4]], p: Vec3| -> Vec<[f32; 4]> {
+            rs.iter()
+                .map(|r| [r[0] + p.x, r[1] + p.z, r[2] + p.x, r[3] + p.z])
+                .collect()
+        };
+        let (mut was, mut now) = (Vec::new(), Vec::new());
+        for t in &sc.things {
+            if &t.name == name && t.looked && t.shown {
+                was.extend(at(&old, t.at));
+                now.extend(at(&new, t.at));
+            }
+        }
+        let built = |water: bool| -> Vec<[f32; 4]> {
+            self.built
+                .iter()
+                .filter(|p| water || !rr_play::built::is_water(p))
+                .flat_map(|p| p.rects_among(&self.built))
+                .chain(now.iter().copied())
+                .collect()
+        };
+        let (still_w, still_h) = (built(true), built(false));
+        let mut opened = 0;
+        for r in &was {
+            if let Some(g) = self.walkers.ground_mut() {
+                opened += g.reopen([r[0], r[1]], [r[2], r[3]], &self.built_open.0, &still_w);
+            }
+            if let Some((_, ground, _)) = &mut self.hero {
+                opened += ground.reopen([r[0], r[1]], [r[2], r[3]], &self.built_open.1, &still_h);
+            }
+        }
+        if !now.is_empty() {
+            self.walkers.block(&now);
+            if let Some((_, ground, _)) = &mut self.hero {
+                for r in &now {
+                    ground.block([r[0], r[1]], [r[2], r[3]]);
+                }
+            }
+        }
+        log(&format!("rr-resolid {name} opened={opened}"));
     }
 
     fn frame(&mut self) {

@@ -184,6 +184,9 @@ pub enum Do {
     Stop(usize),
     /// The character does one of its moves (from kımıltı), by name (the code's `hareket`).
     Act(String),
+    /// A thing's look starts (`true`, the code's `oynat`) or stops (`durdur`) its own motion
+    /// made in kımıltı; the player does it.
+    Animate(String, bool),
 }
 
 /// The code's own writing (`yaz`) kept for the debug panel: at most this many lines.
@@ -1362,6 +1365,8 @@ pub const GAME_CALLS: &[&[&str]] = &[
     &["stop", "dur", "стоп"],
     &["act", "hareket", "дія"],
     &["acts", "hareketler", "дії"],
+    &["animate", "oynat", "анімувати"],
+    &["pause", "durdur", "призупинити"],
 ];
 
 struct Engine<'a> {
@@ -1559,6 +1564,13 @@ impl crate::code::Host for Engine<'_> {
                 }
                 named(Ok(Do::Act(n)))
             }
+            "animate" | "pause" => {
+                let n = text(0);
+                if thing(&n).is_none() {
+                    return Some(Err(format!("{name}: {n} diye bir şey yok")));
+                }
+                named(Ok(Do::Animate(n, what == "animate")))
+            }
             "acts" => {
                 return Some(Ok(Value::List(
                     self.actions
@@ -1701,7 +1713,8 @@ pub fn apply(
             | Do::Make(..)
             | Do::Teleport(_)
             | Do::Stop(_)
-            | Do::Act(_) => {}
+            | Do::Act(_)
+            | Do::Animate(..) => {}
             Do::Send(i, to) => {
                 walkers.send(*i, *to);
             }
@@ -1979,6 +1992,25 @@ mod tests {
         s.step(0.1, Vec3::ZERO, &key("j"), &mut out);
         assert!(
             matches!(&out[..], [Do::Say(e)] if e.contains("savur, selam")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn code_starts_and_stops_a_things_motion() {
+        let mut s = Script::parse("thing kapı zone 0 0 9 shown\nkod\nolay tuş o { oynat(\"kapı\") }\nolay tuş p { durdur(\"kapı\") }\nolay tuş q { oynat(\"pencere\") }").unwrap();
+        let key = |k: &str| Seen {
+            keys: vec![k.to_string()],
+            ..Seen::default()
+        };
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::ZERO, &key("o"), &mut out);
+        assert_eq!(out, [Do::Animate("kapı".into(), true)]);
+        s.step(0.1, Vec3::ZERO, &key("p"), &mut out);
+        assert_eq!(out, [Do::Animate("kapı".into(), false)]);
+        s.step(0.1, Vec3::ZERO, &key("q"), &mut out);
+        assert!(
+            matches!(&out[..], [Do::Say(e)] if e.contains("pencere diye")),
             "{out:?}"
         );
     }

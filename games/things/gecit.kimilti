@@ -1,0 +1,12 @@
+# Geçit: iki taş direk arasında ahşap bir kapı; kanadı menteşesinin çevresinde açılır (oynat ile).
+sol = box(0.3, 0.3, 2.6) | move(-1.45, 0, 1.3) | mat("tas", color=(0.55, 0.52, 0.48))
+sag = box(0.3, 0.3, 2.6) | move(1.45, 0, 1.3) | mat("tas", color=(0.55, 0.52, 0.48))
+kanat = box(2.5, 0.12, 2.0) | move(0, 0, 1.05) | mat("tahta", color=(0.45, 0.28, 0.13))
+kol = box(0.1, 0.2, 0.1) | move(1.0, -0.12, 1.1) | mat("demir", color=(0.15, 0.15, 0.16))
+
+--- hareket ---
+# Kapanık başlar; açılınca açık kalır.
+bağla kol -> kanat
+klip aç
+süre 1.5
+kanat: döndür z 0 100, 0..1.5, yumuşak, menteşe=(-1.25,0,0)
