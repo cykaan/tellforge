@@ -2310,26 +2310,62 @@ impl App {
     }
 
     /// Once a second: where the time went, in the log (`rr-prof`) and for the page's panel
-    /// (`window.RR_PROF`: fps, then milliseconds a frame for crowd, physics, rules and effects,
-    /// sound, upload, draw, then draws and triangles a frame, walkers drawn, near, posed).
+    /// (`window.RR_PROF`: fps; milliseconds a frame for each stage of `prof::STAGES`; draws and
+    /// triangles a frame; walkers drawn, near, posed; the slowest frame and its stages;
+    /// stutters; walkers, chasers, cars, broken bits, puffs, built pieces. `window.RR_PROF_HIST`:
+    /// the times between the last frames).
     fn report(&mut self, fps: f64) {
-        let (ms, draws, tris) = self.prof.take();
+        let r = self.prof.take();
+        let names = [
+            "walkers", "hero", "effects", "cars", "physics", "rules", "sound", "upload", "draw",
+        ];
+        let stages = |ms: &[f64]| {
+            names
+                .iter()
+                .zip(ms)
+                .map(|(n, m)| format!("{n}={m:.2}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let (most, most_ms) = rr_play::prof::biggest(&r.worst_ms);
         log(&format!(
-            "rr-prof crowd={:.2} physics={:.2} rules={:.2} sound={:.2} upload={:.2} draw={:.2} draws={:.0} triangles={:.0}",
-            ms[0], ms[1], ms[2], ms[3], ms[4], ms[5], draws, tris
+            "rr-prof {} draws={:.0} triangles={:.0} worst={:.1} worst_by={most:?}:{most_ms:.1} stutters={}",
+            stages(&r.ms),
+            r.draws,
+            r.triangles,
+            r.worst,
+            r.stutters
         ));
-        let mut r = vec![fps];
-        r.extend(ms);
-        r.extend([
-            draws,
-            tris,
+        let (bits, puffs) = self.debris.0.sizes();
+        let cars = self.traffic.as_ref().map_or(0, |t| t.0.cars.len());
+        let mut out = vec![fps];
+        out.extend(r.ms);
+        out.extend([
+            r.draws,
+            r.triangles,
             self.walkers.drawn() as f64,
             self.walkers.shaded() as f64,
             self.walkers.posed() as f64,
+            r.worst,
+        ]);
+        out.extend(r.worst_ms);
+        out.extend([
+            f64::from(r.stutters),
+            self.walkers.count() as f64,
+            self.walkers.chaser_count() as f64,
+            cars as f64,
+            bits as f64,
+            puffs as f64,
+            self.built.len() as f64,
         ]);
         if let Some(w) = web_sys::window() {
             let _ =
-                js_sys::Reflect::set(&w, &"RR_PROF".into(), &js_sys::Float64Array::from(&r[..]));
+                js_sys::Reflect::set(&w, &"RR_PROF".into(), &js_sys::Float64Array::from(&out[..]));
+            let _ = js_sys::Reflect::set(
+                &w,
+                &"RR_PROF_HIST".into(),
+                &js_sys::Float32Array::from(&self.prof.history()[..]),
+            );
         }
     }
 
@@ -2347,6 +2383,7 @@ impl App {
         self.prof.start(now_ms);
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
+        self.prof.lap(Stage::Walkers, now());
         let mut hero_guest = None;
         // A built wall the car broke: which, where, how fast the car went.
         let mut broke = None;
@@ -2743,6 +2780,7 @@ impl App {
                 }
             }
         }
+        self.prof.lap(Stage::Hero, now());
         // Hurt cars smoke, burn and blow up: an explosion throws people near it, knocks the
         // character down, and is heard far.
         let blew = match &mut self.traffic {
@@ -2771,6 +2809,7 @@ impl App {
         if let Some((l, _)) = &mut self.lamps {
             l.step(dt);
         }
+        self.prof.lap(Stage::Effects, now());
         // The cars drive, stopping for the people (and the character) in their way; the walkers
         // make way for the character and the cars.
         if let Some((t, _)) = &mut self.traffic {
@@ -2790,7 +2829,7 @@ impl App {
             .is_none_or(|g| g.0.state == rr_play::rules::State::Playing);
         self.walkers.prey(hero_guest.map(|g| g.0).filter(|_| on));
         self.walkers.guests(hero_guest.into_iter().chain(cars));
-        self.prof.lap(Stage::Crowd, now());
+        self.prof.lap(Stage::Cars, now());
         self.play_rules(dt);
         self.block_solids();
         self.read_built();

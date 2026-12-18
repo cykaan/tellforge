@@ -655,6 +655,14 @@ impl Walkers {
         }
     }
 
+    /// How many of the walkers are chasers.
+    pub fn chaser_count(&self) -> usize {
+        match &self.mode {
+            Mode::Fixed(_) => 0,
+            Mode::OwnWay(o) => o.crowd.chasers,
+        }
+    }
+
     pub fn count(&self) -> usize {
         match &self.mode {
             Mode::Fixed(p) => p.len(),

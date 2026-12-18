@@ -152,6 +152,13 @@ H. **Ready-made content**: many more models and bodies to choose from (now 21 th
      measurement 74.
    - later: vehicles to place, animals to ride, furniture told in words ("pazar yeri olsun").
 I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.
+   - done (2026-12-18): the "Ölçüm" panel splits a frame into nine stages (walkers, character,
+     effects, cars, physics, rules, sound, upload, draw calls), catches the slowest frame of each
+     second and what made it slow, counts stutters, counts what is in the game, draws the last
+     240 frames as a graph and copies a report to send. See measurement 75.
+   - next: a debugger — pause and step one frame at a time, and see what the game sees: the
+     ground that can be walked, where chasers are going and what they can see, what blocks
+     the way.
 
 Then, as before (the first three bring "make the game you want" closest):
 

@@ -299,6 +299,11 @@ impl Debris {
             + self.puffs.iter().filter(|p| p.kind == kind).count()
     }
 
+    /// How many bits and puffs there are.
+    pub fn sizes(&self) -> (usize, usize) {
+        (self.bits.len(), self.puffs.len())
+    }
+
     /// How many bits there are in all, and how many are still moving.
     pub fn moving(&self) -> (usize, usize) {
         (
