@@ -175,6 +175,18 @@ fn weather_asked(
 /// one place far away to get to, and whether it is a race (checkpoints in order).
 type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize, bool, bool);
 
+/// How many pictures of models of one's own the page hands over in `textures.bin`
+/// (`RR_CONFIG.textures`; see `rr_play::pictures`).
+fn pictures_asked() -> u32 {
+    web_sys::window()
+        .and_then(|w| js_sys::Reflect::get(&w, &"RR_CONFIG".into()).ok())
+        .and_then(|c| js_sys::Reflect::get(&c, &"textures".into()).ok())
+        .and_then(|v| v.as_f64())
+        .map_or(0, |n| {
+            n.clamp(0.0, f64::from(rr_play::pictures::MOST)) as u32
+        })
+}
+
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
     let get = |o: &JsValue, k: &str| {
@@ -382,6 +394,8 @@ struct Globals {
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_cmp: sampler_comparison;
+@group(0) @binding(3) var textures: texture_2d_array<f32>;
+@group(0) @binding(4) var textures_s: sampler;
 
 struct VIn {
     @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
@@ -393,6 +407,9 @@ struct VOut {
     @location(4) map: f32, // 1 for the map itself (drawn unmoved), 0 for what moves
     // What the map is made of (`rr_format::material`), riding in its normals' length.
     @location(5) @interpolate(flat) mat: f32,
+    // A picture of a model's own (`textures`): where on it, and which one (-1: none). A vertex
+    // coloured (u, v, -1 - which) is drawn from that picture.
+    @location(6) uv: vec2<f32>, @location(7) @interpolate(flat) tex: f32,
 };
 
 // A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
@@ -425,7 +442,10 @@ fn placed(v: VIn) -> mat4x4<f32> {
     o.world = w.xyz;
     o.light = g.light_vp * w;
     o.normal = normalize((m * vec4<f32>(v.normal, 0.0)).xyz);
-    o.color = recolour(v.color, vec2<f32>(v.m0.w, v.m1.w));
+    o.tex = -1.0;
+    var own = v.color;
+    if (v.color.b < -0.5) { o.uv = v.color.rg; o.tex = -v.color.b - 1.0; own = vec3<f32>(1.0); }
+    o.color = recolour(own, vec2<f32>(v.m0.w, v.m1.w));
     o.map = select(0.0, 1.0, all(m[0] == vec4<f32>(1.0, 0.0, 0.0, 0.0)) && all(v.m3 == vec4<f32>(0.0, 0.0, 0.0, 1.0)));
     o.mat = select(0.0, max(floor(length(v.normal) - 0.5), 0.0), o.map > 0.5);
     return o;
@@ -550,7 +570,10 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
     // How many metres a pixel covers here (worked out before anything branches).
     let fw = fwidth(i.world);
     let px = max(fw.x, max(fw.y, fw.z));
-    let water = is_water(i.color);
+    // The colour here: the vertex's own, or from the model's picture (sampled before any branch).
+    let pic = textureSample(textures, textures_s, i.uv, i32(max(i.tex, 0.0))).rgb;
+    let col = select(i.color, pic, i.tex >= 0.0);
+    let water = is_water(col);
     var n = normalize(i.normal);
     if (water) { n = waves(i.world); }
     let d = max(dot(n, g.sun.xyz), 0.0);
@@ -559,14 +582,14 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
     // ground reaches what faces sideways or down.
     let around = mix(g.ground.xyz, g.sky_top.xyz, n.y * 0.5 + 0.5) * 0.55 * mix(1.18, 1.0, d * lit)
         + g.ground.xyz * g.sun_colour.xyz * max(g.sun.y, 0.0) * 0.32 * clamp(0.5 - n.y * 0.5, 0.0, 1.0);
-    var base = i.color;
+    var base = col;
     if (i.map > 0.5 && g.ground.w > 0.5) {
-        base = base * surface(i.world, n, length(i.world - g.eye.xyz), i.color);
+        base = base * surface(i.world, n, length(i.world - g.eye.xyz), col);
     }
     if (g.ground.w > 0.5) { base = materials(base, i.world, n, i.mat, px); }
     // Snow lying on what faces up (see the WebGL player's shader).
     if (g.extra.y > 0.0 && !water && n.y > 0.45) {
-        let on_road = i.mat == 2.0 || near_colour(i.color, vec3<f32>(0.2, 0.2, 0.22));
+        let on_road = i.mat == 2.0 || near_colour(col, vec3<f32>(0.2, 0.2, 0.22));
         let cover = g.extra.y * smoothstep(0.45, 0.85, n.y) * (0.7 + 0.3 * noise3(i.world * 0.7));
         base = mix(base, vec3<f32>(0.9, 0.92, 0.96), clamp(cover * select(0.95, 0.5, on_road), 0.0, 1.0));
     }
@@ -575,7 +598,7 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
     c = c + g.sun_colour.xyz * pow(max(dot(reflect(-g.sun.xyz, n), to_eye0), 0.0), 20.0) * 0.05 * lit;
     // Wet streets in the rain (see the WebGL player's shader).
     let wet = g.extra.x;
-    let floor_like = n.y > 0.8 && (i.mat == 1.0 || i.mat == 2.0 || near_colour(i.color, vec3<f32>(0.2, 0.2, 0.22)));
+    let floor_like = n.y > 0.8 && (i.mat == 1.0 || i.mat == 2.0 || near_colour(col, vec3<f32>(0.2, 0.2, 0.22)));
     if (wet > 0.0 && floor_like && !water) {
         let puddle = smoothstep(0.56, 0.62, noise3(i.world * vec3<f32>(0.22, 0.0, 0.22)));
         let fres = pow(1.0 - max(dot(n, to_eye0), 0.0), 4.0);
@@ -592,11 +615,11 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
         c = c + g.sun_colour.xyz * pow(max(dot(reflect(-g.sun.xyz, n), to_eye), 0.0), 90.0) * lit * 1.5;
     }
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
-    if (max(i.color.r, max(i.color.g, i.color.b)) > 1.0) {
+    if (max(col.r, max(col.g, col.b)) > 1.0) {
         if (g.lamp_colour.w > 0.5) {
-            c = i.color * 0.5;
+            c = col * 0.5;
         } else {
-            c = i.color * (0.35 * (around + d * lit * g.sun_colour.xyz) + 0.12);
+            c = col * (0.35 * (around + d * lit * g.sun_colour.xyz) + 0.12);
         }
     }
     if (water) {
@@ -980,7 +1003,7 @@ impl App {
         let n = cfg.walkers;
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
-            Some(speed) if !cfg.spots.is_empty() => {
+            Some(speed) if !cfg.spots.is_empty() && n > 0 => {
                 let ground =
                     rr_nav::decode(&fetch("ground.rrn").await?, &map.positions, &map.indices)
                         .map_err(|e| JsValue::from_str(&e))?;
@@ -1230,6 +1253,75 @@ impl App {
             compare: Some(wgpu::CompareFunction::LessEqual),
             ..Default::default()
         });
+        // Pictures of models of one's own (`rr_play::pictures`), one layer each, with their
+        // smaller copies; one empty pixel when there are none.
+        let asked = pictures_asked();
+        let pics = if asked > 0 {
+            fetch("textures.bin").await.ok()
+        } else {
+            None
+        };
+        let layers = pics.as_deref().map_or(0, rr_play::pictures::count);
+        let side = if layers > 0 {
+            rr_play::pictures::SIZE
+        } else {
+            1
+        };
+        let mips = if layers > 0 { side.ilog2() + 1 } else { 1 };
+        let pictures = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("pictures"),
+            size: wgpu::Extent3d {
+                width: side,
+                height: side,
+                // Two at least: with one, the GL backend makes it a plain picture, not a list of
+                // them, and the shader then reads black.
+                depth_or_array_layers: layers.max(2),
+            },
+            mip_level_count: mips,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        if let Some(bytes) = &pics {
+            for k in 0..layers {
+                for (level, px) in rr_play::pictures::levels(bytes, k).iter().enumerate() {
+                    let w = side >> level;
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &pictures,
+                            mip_level: level as u32,
+                            origin: wgpu::Origin3d { x: 0, y: 0, z: k },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        px,
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(4 * w),
+                            rows_per_image: Some(w),
+                        },
+                        wgpu::Extent3d {
+                            width: w,
+                            height: w,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+            }
+        }
+        let pictures = pictures.create_view(&wgpu::TextureViewDescriptor {
+            dimension: Some(wgpu::TextureViewDimension::D2Array),
+            ..Default::default()
+        });
+        let pictures_s = device.create_sampler(&wgpu::SamplerDescriptor {
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
         let uniform = |binding, visibility| wgpu::BindGroupLayoutEntry {
             binding,
             visibility,
@@ -1260,6 +1352,22 @@ impl App {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
             ],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1281,6 +1389,14 @@ impl App {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: wgpu::BindingResource::Sampler(&cmp),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(&pictures),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::Sampler(&pictures_s),
                 },
             ],
         });
@@ -3294,6 +3410,8 @@ type FrameLoop = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 #[wasm_bindgen(start)]
 pub fn start() {
+    // A crash says where and why in the console (rr-panic), not just "unreachable".
+    std::panic::set_hook(Box::new(|p| log(&format!("rr-panic {p}"))));
     wasm_bindgen_futures::spawn_local(async {
         let app = match App::new().await {
             Ok(a) => Rc::new(RefCell::new(a)),

@@ -124,6 +124,18 @@ fn weather_asked(
 /// one place far away to get to, and whether it is a race (checkpoints in order).
 type Goal = (Vec<f32>, Option<f32>, Option<u32>, usize, bool, bool);
 
+/// How many pictures of models of one's own the page hands over in `textures.bin`
+/// (`RR_CONFIG.textures`; see `rr_play::pictures`).
+fn pictures_asked() -> u32 {
+    web_sys::window()
+        .and_then(|w| js_sys::Reflect::get(&w, &"RR_CONFIG".into()).ok())
+        .and_then(|c| js_sys::Reflect::get(&c, &"textures".into()).ok())
+        .and_then(|v| v.as_f64())
+        .map_or(0, |n| {
+            n.clamp(0.0, f64::from(rr_play::pictures::MOST)) as u32
+        })
+}
+
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
     let get = |o: &JsValue, k: &str| {
@@ -321,6 +333,9 @@ out vec3 v_normal; out vec3 v_color; out vec3 v_world; out vec4 v_light;
 out float v_map; // 1 for the map itself (drawn unmoved), 0 for what moves
 // What the map is made of (`rr_format::material`), riding in its normals' length (1 + material).
 flat out float v_mat;
+// A picture of a model's own (`textures`): where on it (u v) and which one (-1: none). A vertex
+// coloured (u, v, -1 - which) is drawn from that picture.
+out vec2 v_uv; flat out float v_tex;
 // A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
 // the colour wheel, y: how much lighter dark ones are); 0 0 for anything else.
 vec3 recolour(vec3 c, vec2 look) {
@@ -345,7 +360,10 @@ void main() {
     v_light = light_vp * w;
     v_normal = normalize((m * vec4(normal, 0.0)).xyz);
     v_mat = v_map > 0.5 ? max(floor(length(normal) - 0.5), 0.0) : 0.0;
-    v_color = recolour(color, look);
+    v_tex = -1.0; v_uv = vec2(0.0);
+    vec3 own = color;
+    if (color.b < -0.5) { v_uv = color.rg; v_tex = -color.b - 1.0; own = vec3(1.0); }
+    v_color = recolour(own, look);
 }"#;
 
 const FS: &str = r#"#version 300 es
@@ -354,7 +372,9 @@ precision highp sampler2DShadow;
 uniform vec3 sun, sun_colour, eye, sky_top, sky_horizon, ground;
 uniform float fog, texel, shadows;
 uniform sampler2DShadow shadow_map;
+uniform highp sampler2DArray textures;
 in vec3 v_normal; in vec3 v_color; in vec3 v_world; in vec4 v_light;
+in vec2 v_uv; flat in float v_tex;
 out vec4 o;
 
 uniform float detail;
@@ -493,8 +513,11 @@ void main() {
     // How many metres a pixel covers here (worked out before anything branches).
     vec3 fw = fwidth(v_world);
     float px = max(fw.x, max(fw.y, fw.z));
+    // The colour here: the vertex's own, or from the model's picture (sampled before any branch).
+    vec3 pic = texture(textures, vec3(v_uv, max(v_tex, 0.0))).rgb;
+    vec3 col = v_tex >= 0.0 ? pic : v_color;
     vec3 n = normalize(v_normal);
-    bool water = is_water(v_color);
+    bool water = is_water(col);
     if (water) n = waves(v_world);
     float d = max(dot(n, sun), 0.0);
     float lit = d > 0.0 ? sunlit() : 0.0;
@@ -503,12 +526,12 @@ void main() {
     // ground reaches what faces sideways or down.
     around *= mix(1.18, 1.0, d * lit);
     around += ground * sun_colour * max(sun.y, 0.0) * 0.32 * clamp(0.5 - n.y * 0.5, 0.0, 1.0);
-    vec3 base = v_color;
-    if (v_map > 0.5 && detail > 0.5) base *= surface(v_world, n, length(v_world - eye), v_color);
+    vec3 base = col;
+    if (v_map > 0.5 && detail > 0.5) base *= surface(v_world, n, length(v_world - eye), col);
     if (detail > 0.5) base = materials(base, v_world, n, v_mat, px);
     // Snow lying on what faces up, by how hard it snows: patchy, and thinner on roads (cars).
     if (snowy > 0.0 && !water && n.y > 0.45) {
-        bool on_road = v_mat == 2.0 || near_colour(v_color, vec3(0.2, 0.2, 0.22));
+        bool on_road = v_mat == 2.0 || near_colour(col, vec3(0.2, 0.2, 0.22));
         float cover = snowy * smoothstep(0.45, 0.85, n.y) * (0.7 + 0.3 * noise3(v_world * 0.7));
         base = mix(base, vec3(0.9, 0.92, 0.96), clamp(cover * (on_road ? 0.5 : 0.95), 0.0, 1.0));
     }
@@ -519,7 +542,7 @@ void main() {
     c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 20.0) * 0.05 * lit;
     // Wet streets in the rain: the ground and roads darker, with the sky and the sun in them, and
     // puddles that are almost mirrors.
-    bool floor_like = n.y > 0.8 && (v_mat == 1.0 || v_mat == 2.0 || near_colour(v_color, vec3(0.2, 0.2, 0.22)));
+    bool floor_like = n.y > 0.8 && (v_mat == 1.0 || v_mat == 2.0 || near_colour(col, vec3(0.2, 0.2, 0.22)));
     if (wet > 0.0 && floor_like && !water) {
         float puddle = smoothstep(0.56, 0.62, noise3(v_world * vec3(0.22, 0.0, 0.22)));
         float fres = pow(1.0 - max(dot(n, to_eye), 0.0), 4.0);
@@ -536,8 +559,8 @@ void main() {
         c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 90.0) * lit * 1.5;
     }
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
-    if (max(v_color.r, max(v_color.g, v_color.b)) > 1.0)
-        c = night > 0.5 ? v_color * 0.5 : v_color * (0.35 * (around + d * lit * sun_colour) + 0.12);
+    if (max(col.r, max(col.g, col.b)) > 1.0)
+        c = night > 0.5 ? col * 0.5 : col * (0.35 * (around + d * lit * sun_colour) + 0.12);
     if (water) {
         // The sky in it (more at a low look), and the sun's glint.
         vec3 to_eye = normalize(eye - v_world);
@@ -948,7 +971,7 @@ impl App {
         let n = cfg.walkers;
         let walkers = match cfg.speed {
             // The game has a ground file: walkers find their own way over it.
-            Some(speed) if !cfg.spots.is_empty() => {
+            Some(speed) if !cfg.spots.is_empty() && n > 0 => {
                 let ground =
                     rr_nav::decode(&fetch("ground.rrn").await?, &map.positions, &map.indices)
                         .map_err(|e| JsValue::from_str(&e))?;
@@ -1228,6 +1251,7 @@ impl App {
             1.0 / light::SHADOW_SIZE as f32,
         );
         gl.uniform1i(Some(&place(&prog, "shadow_map")?), 0);
+        gl.uniform1i(Some(&place(&prog, "textures")?), 1);
         let lc = rr_play::lamps::LIGHT;
         gl.uniform3f(Some(&place(&prog, "lamp_colour")?), lc[0], lc[1], lc[2]);
         gl.uniform1f(
@@ -1442,6 +1466,81 @@ impl App {
             _ => None,
         };
         gl.enable(GL::DEPTH_TEST);
+        // Pictures of models of one's own (`rr_play::pictures`), kept on texture unit 1 with their
+        // smaller copies; one empty pixel when there are none.
+        let asked = pictures_asked();
+        let pics = if asked > 0 {
+            fetch("textures.bin").await.ok()
+        } else {
+            None
+        };
+        let layers = pics.as_deref().map_or(0, rr_play::pictures::count);
+        let pictures = gl.create_texture().ok_or("no texture")?;
+        gl.active_texture(GL::TEXTURE1);
+        gl.bind_texture(GL::TEXTURE_2D_ARRAY, Some(&pictures));
+        match &pics {
+            Some(bytes) if layers > 0 => {
+                let side = rr_play::pictures::SIZE as i32;
+                gl.tex_storage_3d(
+                    GL::TEXTURE_2D_ARRAY,
+                    side.ilog2() as i32 + 1,
+                    GL::SRGB8_ALPHA8,
+                    side,
+                    side,
+                    layers as i32,
+                );
+                for k in 0..layers {
+                    for (level, px) in rr_play::pictures::levels(bytes, k).iter().enumerate() {
+                        let w = side >> level;
+                        gl.tex_sub_image_3d_with_opt_u8_array(
+                            GL::TEXTURE_2D_ARRAY,
+                            level as i32,
+                            0,
+                            0,
+                            k as i32,
+                            w,
+                            w,
+                            1,
+                            GL::RGBA,
+                            GL::UNSIGNED_BYTE,
+                            Some(px),
+                        )?;
+                    }
+                }
+                gl.tex_parameteri(
+                    GL::TEXTURE_2D_ARRAY,
+                    GL::TEXTURE_MIN_FILTER,
+                    GL::LINEAR_MIPMAP_LINEAR as i32,
+                );
+            }
+            _ => {
+                gl.tex_image_3d_with_opt_u8_array(
+                    GL::TEXTURE_2D_ARRAY,
+                    0,
+                    GL::RGBA8 as i32,
+                    1,
+                    1,
+                    1,
+                    0,
+                    GL::RGBA,
+                    GL::UNSIGNED_BYTE,
+                    Some(&[255, 255, 255, 255]),
+                )?;
+                gl.tex_parameteri(
+                    GL::TEXTURE_2D_ARRAY,
+                    GL::TEXTURE_MIN_FILTER,
+                    GL::LINEAR as i32,
+                );
+            }
+        }
+        gl.tex_parameteri(
+            GL::TEXTURE_2D_ARRAY,
+            GL::TEXTURE_MAG_FILTER,
+            GL::LINEAR as i32,
+        );
+        gl.tex_parameteri(GL::TEXTURE_2D_ARRAY, GL::TEXTURE_WRAP_S, GL::REPEAT as i32);
+        gl.tex_parameteri(GL::TEXTURE_2D_ARRAY, GL::TEXTURE_WRAP_T, GL::REPEAT as i32);
+        gl.active_texture(GL::TEXTURE0);
         // Models of things, by name: loaded whole, drawn where the thing is.
         let mut looks = Vec::new();
         let mut reaches = Vec::new();
@@ -3234,6 +3333,8 @@ type FrameLoop = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 #[wasm_bindgen(start)]
 pub fn start() {
+    // A crash says where and why in the console (rr-panic), not just "unreachable".
+    std::panic::set_hook(Box::new(|p| log(&format!("rr-panic {p}"))));
     wasm_bindgen_futures::spawn_local(async {
         let app = match App::new().await {
             Ok(a) => Rc::new(RefCell::new(a)),

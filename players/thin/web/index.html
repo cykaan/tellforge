@@ -948,7 +948,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         const bmp = await createImageBitmap(new Blob([bytes], { type: im.mimeType || 'image/png' }));
         const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
         const g2 = cv.getContext('2d'); g2.drawImage(bmp, 0, 0);
-        pics[k] = { w: bmp.width, h: bmp.height, px: g2.getImageData(0, 0, bmp.width, bmp.height).data };
+        pics[k] = { w: bmp.width, h: bmp.height, px: g2.getImageData(0, 0, bmp.width, bmp.height).data, bmp };
       } catch (e) { pics[k] = null; }
     }
     const lin = c => Math.pow(c / 255, 2.2);
@@ -965,6 +965,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, tx, ty, tz, 1];
     };
     const out = [];
+    // Pictures drawn as real textures (sharp up close): each one 512 × 512 (rr_play::pictures),
+    // at most four a model. A corner drawn from one is coloured (u, v, -1 - which).
+    const drawn = [], layerOf = new Map();
+    const layer = k => {
+      if (layerOf.has(k)) return layerOf.get(k);
+      if (drawn.length >= 4 || !pics[k]) return -1;
+      const cv = document.createElement('canvas'); cv.width = cv.height = 512;
+      const g2 = cv.getContext('2d'); g2.drawImage(pics[k].bmp, 0, 0, 512, 512);
+      drawn.push(new Uint8Array(g2.getImageData(0, 0, 512, 512).data.buffer));
+      layerOf.set(k, drawn.length - 1); return drawn.length - 1;
+    };
     const prim = (p, m) => {
       if ((p.mode ?? 4) !== 4 || p.attributes.POSITION === undefined) return;
       const pos = read(p.attributes.POSITION).v;
@@ -975,13 +986,15 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const base = pbr.baseColorFactor || [1, 1, 1, 1];
       const tex = pbr.baseColorTexture && (json.textures || [])[pbr.baseColorTexture.index];
       const pic = tex && pics[tex.source];
+      const white = base.slice(0, 3).every(v => Math.abs(v - 1) < 0.02);
+      const own = pic && uv && !col && white ? layer(tex.source) : -1;
       const idx = p.indices !== undefined ? read(p.indices).v : Float32Array.from({ length: pos.length / 3 }, (_, i) => i);
       const tp = i => { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; return [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]; };
       const tn = i => { const x = nor[i * 3], y = nor[i * 3 + 1], z = nor[i * 3 + 2]; const v = [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z]; const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
       // With a picture, each triangle is cut into L × L small ones, each coloured from the
       // picture at its own middle, so the picture shows even on a model with few corners.
       const tris = Math.floor(idx.length / 3);
-      const L = pic && uv ? Math.max(1, Math.min(8, Math.floor(Math.sqrt(60000 / Math.max(tris, 1))))) : 1;
+      const L = pic && uv && own < 0 ? Math.max(1, Math.min(8, Math.floor(Math.sqrt(60000 / Math.max(tris, 1))))) : 1;
       for (let t = 0; t + 2 < idx.length; t += 3) {
         const ids = [idx[t], idx[t + 1], idx[t + 2]], ps = ids.map(tp);
         let fn = null;
@@ -999,7 +1012,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (L === 1) {
           ids.forEach((i, k) => {
             let c = cs[k];
-            if (pic && uv) { const s2 = sample(pic, uv[i * 2], uv[i * 2 + 1]); c = c.map((v, j) => v * s2[j]); }
+            if (own >= 0) c = [uv[i * 2], uv[i * 2 + 1], -1 - own];
+            else if (pic && uv) { const s2 = sample(pic, uv[i * 2], uv[i * 2 + 1]); c = c.map((v, j) => v * s2[j]); }
             out.push(...ps[k], ...ns[k], ...c);
           });
         } else {
@@ -1039,7 +1053,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const sc = big > 60 || big < 0.05 ? 1.5 / (big || 1) : 1;
     const mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
     for (let i = 0; i < out.length; i += 9) for (let k = 0; k < 3; k++) out[i + k] = (out[i + k] - mid[k]) * sc;
-    return new Float32Array(out);
+    const tris = new Float32Array(out);
+    tris.pics = drawn;
+    return tris;
   };
   const idb = () => new Promise((ok, no) => {
     const r = indexedDB.open('rustreal', 2);
@@ -1282,7 +1298,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             let name = file.name.replace(/\.glb$/i, '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'model';
             for (let k = 2; taken.has(name); k++) name = name.replace(/_\d+$/, '') + '_' + k;
             const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-            await modelPut(id, tris.buffer);
+            await modelPut(id, tris.pics.length ? { tris: tris.buffer, pics: tris.pics.map(p => p.buffer) } : tris.buffer);
             // Opened again with the model among the game's looks, to be placed.
             const next = { ...current(), edit: true, models: [...(plan.models || []), { name, id }] };
             location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(next));
@@ -1736,9 +1752,28 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const files = {};
     return Promise.all([...Object.entries(g.files).map(async ([k, v]) => {
       files[k.replace(/\.gz$/, '')] = k.endsWith('.gz') ? await unzip(bytes(v)) : bytes(v);
-    }), ...brought.map(async ({ k, id }) => {
-      try { const d = await modelGet(id); if (d) files[`look-${k}.bin`] = new Uint8Array(d); } catch (e) {}
+    }), ...brought.map(async b => {
+      try { b.d = await modelGet(b.id); } catch (e) {}
     })]).then(() => {
+    // Models brought in, with their pictures one after another in textures.bin (at most 8 in
+    // all; a model's pictures past that are drawn grey).
+    const layers = [];
+    for (const { k, d } of brought) {
+      if (!d) continue;
+      const tris = new Float32Array(d.tris || d), pics = d.pics || [], first = layers.length;
+      const fits = first + pics.length <= 8;
+      if (fits) layers.push(...pics);
+      for (let i = 8; i < tris.length; i += 9) if (tris[i] < -0.5) {
+        if (fits) tris[i] = -1 - (first + Math.round(-tris[i] - 1));
+        else { tris[i - 2] = tris[i - 1] = tris[i] = 0.6; }
+      }
+      files[`look-${k}.bin`] = new Uint8Array(tris.buffer);
+    }
+    if (layers.length) {
+      const all = new Uint8Array(layers.length * 512 * 512 * 4);
+      layers.forEach((p, i) => all.set(new Uint8Array(p), i * 512 * 512 * 4));
+      files['textures.bin'] = all; c.textures = layers.length;
+    }
     const realFetch = window.fetch.bind(window);
     window.fetch = (u, o) => { const k = String(u).split('/').pop(); return files[k] ? Promise.resolve(new Response(files[k])) : realFetch(u, o); };
     return import('./rr.js');
