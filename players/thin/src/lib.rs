@@ -1792,6 +1792,57 @@ impl App {
     }
 
     /// The game's rules: gems taken, the clock, lives; their sounds; what the page shows.
+    /// The page asked to save the game (`window.RR_SAVE_ASK`): the saved game goes to
+    /// `window.RR_SAVED`. Or it gave a saved game to go on with (`window.RR_LOAD`): it is taken up
+    /// and `window.RR_LOADED` says "ok" or why not (see `rr_play::save`).
+    fn save_and_load(&mut self) {
+        let Some(w) = web_sys::window() else { return };
+        let take = |key: &str| -> Option<JsValue> {
+            let v = js_sys::Reflect::get(&w, &key.into()).ok()?;
+            if v.is_undefined() || v.is_null() || v.is_falsy() {
+                return None;
+            }
+            let _ = js_sys::Reflect::set(&w, &key.into(), &JsValue::NULL);
+            Some(v)
+        };
+        if take("RR_SAVE_ASK").is_some()
+            && let Some((hero, ..)) = &self.hero
+        {
+            let text = rr_play::save::save(
+                rr_play::save::Place {
+                    pos: hero.pos,
+                    yaw: hero.yaw,
+                },
+                self.game.as_ref().map(|g| &g.0),
+                self.script.as_ref().map(|s| &s.0),
+                self.walkers.chaser_count(),
+            );
+            log("rr-save");
+            let _ = js_sys::Reflect::set(&w, &"RR_SAVED".into(), &text.as_str().into());
+        }
+        if let Some(text) = take("RR_LOAD").and_then(|v| v.as_string()) {
+            let said = match rr_play::save::load(
+                &text,
+                self.game.as_mut().map(|g| &mut g.0),
+                self.script.as_mut().map(|s| &mut s.0),
+            ) {
+                Ok(got) => {
+                    if let Some((hero, ground, _)) = &mut self.hero {
+                        hero.pos = got.place.pos;
+                        hero.yaw = got.place.yaw;
+                        hero.y = ground.height_at(got.place.pos).unwrap_or(hero.y);
+                    }
+                    let now = self.walkers.chaser_count() as i32;
+                    self.walkers.add_chasers(got.chasers as i32 - now);
+                    "ok".to_string()
+                }
+                Err(e) => e,
+            };
+            log(&format!("rr-load {said}"));
+            let _ = js_sys::Reflect::set(&w, &"RR_LOADED".into(), &said.as_str().into());
+        }
+    }
+
     fn play_rules(&mut self, dt: f32) {
         let (Some((game, mesh)), Some((hero, ..))) = (&mut self.game, &self.hero) else {
             return;
@@ -2825,6 +2876,7 @@ impl App {
         self.walkers.prey(hero_guest.map(|g| g.0).filter(|_| on));
         self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Cars, now());
+        self.save_and_load();
         self.play_rules(dt);
         self.block_solids();
         self.read_built();
