@@ -38,11 +38,11 @@ What was missing was in the newer parts.
 
 ## Measured
 
-Unit tests, 172 in all, all passing. The new ones:
+Unit tests, 171 in all, all passing. New and extended:
 
 - `rr-audio`: the engine is louder and higher with gas, its pitch drops at a gear change and
   climbs on, it is louder fast than slow, and silent off.
-- `rr-nav`: one sees up to a house's side, and all the way where nothing is in between.
+- `rr-nav` (an existing test, extended): one sees up to a house's side, and all the way where nothing is in between.
 
 In the browser (Chromium, WebGL2 player, "mahalle"), an analyser on the game's master output
 (`RR_MASTER`), averaged over 1.5 s:
