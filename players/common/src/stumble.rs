@@ -104,7 +104,19 @@ impl Stumble {
         ));
     }
 
-    /// Whether it is in the air just now (its arms and legs flail).
+    /// How limp its limbs are just now, 0 to 1: thrown, all the while it flies and lies, less and
+    /// less as it gets up; a plain fall, not at all.
+    pub fn limp(&self) -> f32 {
+        match (self.since, self.thrown) {
+            (Some(t), Some((up, _))) => {
+                let up_at = flight(up) + LIE_THROWN;
+                1.0 - ((t - up_at) / UP_THROWN).clamp(0.0, 1.0)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Whether it is in the air just now.
     pub fn flying(&self) -> bool {
         match (self.since, self.thrown) {
             (Some(t), Some((up, _))) => t < flight(up),
