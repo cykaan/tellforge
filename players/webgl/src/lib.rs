@@ -2157,9 +2157,27 @@ impl App {
                     gems: game.total(),
                     gems_taken: game.total() > 0 && game.taken() == game.total(),
                     keys: keys_down(),
+                    walkers: {
+                        let mut w = Vec::new();
+                        self.walkers.places3(&mut w);
+                        w
+                    },
                 };
                 let mut todo = Vec::new();
                 sc.step(dt, me, &seen, &mut todo);
+                // The code stopped the game at a line (`dur()`): paused, the page shows where.
+                let stop = todo.iter().find_map(|d| match d {
+                    rr_play::script::Do::Stop(line) => Some(*line),
+                    _ => None,
+                });
+                if let (Some(line), Some(w)) = (stop, web_sys::window()) {
+                    let _ = js_sys::Reflect::set(&w, &"RR_PAUSE".into(), &true.into());
+                    let _ = js_sys::Reflect::set(&w, &"RR_STOP".into(), &(line as f64).into());
+                }
+                // What the debug panel shows of the code, when it changed.
+                if let (Some(view), Some(w)) = (sc.code_view(), web_sys::window()) {
+                    let _ = js_sys::Reflect::set(&w, &"RR_CODE".into(), &view.as_str().into());
+                }
                 // The code put the character somewhere: done after the rules, below.
                 jump = todo.iter().rev().find_map(|d| match d {
                     rr_play::script::Do::Teleport(p) => Some(*p),

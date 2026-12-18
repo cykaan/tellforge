@@ -120,7 +120,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #prof[hidden]{display:none}
 #debug{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 118px);max-width:330px;padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.8);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;z-index:2}
 #debug[hidden]{display:none}
-#debug pre{margin:0;font:inherit;white-space:pre-wrap}
+#debug pre{margin:0;font:inherit;white-space:pre-wrap;max-height:55vh;overflow:auto}
 #debug button{margin:6px 6px 0 0;font:inherit;color:#e8eef7;background:#24324a;border:1px solid #3b4d6b;border-radius:6px;padding:3px 8px;cursor:pointer}
 #prof pre{margin:0;font:inherit;white-space:pre}
 #prof canvas{position:static;display:block;margin-top:6px;width:240px;height:60px}
@@ -448,8 +448,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     progPh: pick3('altın = 0\nolay aldı anahtar {\n    altın += 10\n    söyle("Altın: " + altın)\n    eğer altın >= 20 { göster("kapı") }\n}',
       'gold = 0\nwhen took anahtar {\n    gold += 10\n    say("Gold: " + gold)\n    if gold >= 20 { show("kapı") }\n}',
       'золото = 0\nподія взято anahtar {\n    золото += 10\n    скажи("Золото: " + золото)\n    якщо золото >= 20 { показати("kapı") }\n}'),
-    progHelp: pick3('Kendi kodun. Değer ver: x = 5, x += 1. Yazı: "merhaba". Liste: [1, 2, 3] (ilki l[1]). Koşul: eğer … { } değilse { }. Döngü: iken … { }, her x içinde aralık(1, 10) { }. Fonksiyon: fonk ad(a, b) { dön a + b }. Olay: olay aldı X { }, olay ulaştı X { }, olay her 5 { }, olay puan >= 10 { }. Sonra: sonra 2 { … } (2 saniye sonra). Tuş: olay tuş e { }, eğer tuş("boşluk") { }. Ekranda: ekran("Altın", altın). Yer: konum("X"), konumum(), taşı("X", x, y, z). Oyun: söyle(…), göster("X"), gizle("X"), kazan(), kaybet(), can(1), süre(30), kovalayan(3), patlat("X"), çal("ses"), uzaklık("X"), çantada("X"), zaman(). Ayrıca: uzunluk, ekle, çıkar, içerir, rastgele(1, 6), yuvarla, en_az, en_çok, yazı, sayı. Kuralların sayıları (puan) kodda da aynıdır. # ile not düşülür.',
-      'Your own code. Values: x = 5, x += 1. Text: "hello". Lists: [1, 2, 3] (the first is l[1]). If: if … { } else { }. Loops: while … { }, for x in range(1, 10) { }. Functions: fn name(a, b) { return a + b }. Events: when took X { }, when reached X { }, when every 5 { }, when score >= 10 { }. Later: after 2 { … }. Keys: when key e { }, if key("space") { }. On screen: screen("Gold", gold). Places: position("X"), me(), move("X", x, y, z). The game: say(…), show("X"), hide("X"), win(), lose(), lives(1), time(30), chasers(3), explode("X"), play("sound"), distance("X"), has("X"), clock(). Also: len, push, remove, contains, random(1, 6), round, min, max, text, number. The rules\' numbers (score) are the same in the code. # starts a note.',
+    progHelp: pick3('Kendi kodun. Değer ver: x = 5, x += 1. Yazı: "merhaba". Liste: [1, 2, 3] (ilki l[1]). Koşul: eğer … { } değilse { }. Döngü: iken … { }, her x içinde aralık(1, 10) { }. Fonksiyon: fonk ad(a, b) { dön a + b }. Olay: olay aldı X { }, olay ulaştı X { }, olay her 5 { }, olay puan >= 10 { }. Sonra: sonra 2 { … } (2 saniye sonra). Tuş: olay tuş e { }, eğer tuş("boşluk") { }. Ekranda: ekran("Altın", altın). Yer: konum("X"), konumum(), taşı("X", x, y, z). Yaratma: yarat("altın1", "eşya", x, y, z), ışınla(x, y, z), eşyalar(), yerler(). Yayalar: yayalar(), yaya(1), en_yakın_yaya(), yürüt(1, x, z). Hata ayıklama: yaz(…) günlüğe yazar, dur() oyunu o satırda durdurur (🐞 panelde değerler görünür). Oyun: söyle(…), göster("X"), gizle("X"), kazan(), kaybet(), can(1), süre(30), kovalayan(3), patlat("X"), çal("ses"), uzaklık("X"), çantada("X"), zaman(). Ayrıca: uzunluk, ekle, çıkar, içerir, rastgele(1, 6), yuvarla, en_az, en_çok, yazı, sayı. Kuralların sayıları (puan) kodda da aynıdır. # ile not düşülür.',
+      'Your own code. Values: x = 5, x += 1. Text: "hello". Lists: [1, 2, 3] (the first is l[1]). If: if … { } else { }. Loops: while … { }, for x in range(1, 10) { }. Functions: fn name(a, b) { return a + b }. Events: when took X { }, when reached X { }, when every 5 { }, when score >= 10 { }. Later: after 2 { … }. Keys: when key e { }, if key("space") { }. On screen: screen("Gold", gold). Places: position("X"), me(), move("X", x, y, z). Making: make("gold1", "item", x, y, z), teleport(x, y, z), items(), places(). Walkers: walkers(), walker(1), nearest_walker(), send(1, x, z). Debugging: print(…) writes to the log, stop() stops the game at that line (the 🐞 panel shows the values). The game: say(…), show("X"), hide("X"), win(), lose(), lives(1), time(30), chasers(3), explode("X"), play("sound"), distance("X"), has("X"), clock(). Also: len, push, remove, contains, random(1, 6), round, min, max, text, number. The rules\' numbers (score) are the same in the code. # starts a note.',
       'Твій власний код. Значення: x = 5, x += 1. Текст: "привіт". Списки: [1, 2, 3] (перший — l[1]). Умова: якщо … { } інакше { }. Цикли: поки … { }, для x в діапазон(1, 10) { }. Функції: функ назва(a, b) { повернути a + b }. Події: подія взято X { }, подія досягнуто X { }, подія кожні 5 { }. Потім: потім 2 { … }. Клавіші: подія клавіша e { }, клавіша("space"). На екрані: екран("Золото", золото). Місце: місце("X"), я(), перемістити("X", x, y, z). Гра: скажи(…), показати("X"), сховати("X"), перемога(), поразка(), життя(1), час(30), відстань("X"). # — примітка.'),
     progUse: pick3('✔ Kodu dene ve kullan', '✔ Check and use the code', '✔ Перевірити й застосувати'),
     progOk: n => pick3(`Kod hazır (${n} satır). Oyna'ya basınca çalışır.`, `The code is ready (${n} lines). It runs when you play.`, `Код готовий (${n} рядків). Запрацює в грі.`),
@@ -615,11 +615,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       '\nred: blocked · yellow: its way · cyan: sees you · purple: where it last knew you were · blue: lying in wait',
       '\nчервоне: прохід закрито · жовте: його шлях · блакитне: бачить тебе · фіолетове: де востаннє знав, що ти є · синє: чатує');
   };
+  // The game's own code stopped it at a line (dur()): the panel opens there, with its names.
+  let stopLine = 0;
   const debugShow = () => {
+    if (window.RR_STOP) { stopLine = window.RR_STOP; window.RR_STOP = 0; debugOn = true; }
+    if (!window.RR_PAUSE) stopLine = 0;
     window.RR_DEBUG_ON = debugOn;
     $('debug').hidden = !debugOn;
     if (!debugOn) return;
-    $('debug-text').textContent = debugText();
+    $('debug-text').textContent = debugText() + (window.RR_CODE !== undefined
+      ? '\n— ' + pick3('kod', 'code', 'код') + ' —\n' + (stopLine ? pick3(`⏸ kod satır ${stopLine}'de durdu`, `⏸ stopped at code line ${stopLine}`, `⏸ зупинено на рядку ${stopLine}`) + '\n' : '') + window.RR_CODE : '');
     $('debug-run').textContent = window.RR_PAUSE ? pick3('▶ Sürdür', '▶ Go on', '▶ Далі') : pick3('⏸ Durdur', '⏸ Stop', '⏸ Стоп');
     $('debug-step').textContent = pick3('⏭ Bir kare (.)', '⏭ One frame (.)', '⏭ Один кадр (.)');
     $('debug-step').disabled = !window.RR_PAUSE;
