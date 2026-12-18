@@ -638,6 +638,8 @@ struct App {
     built_open: (Vec<bool>, Vec<bool>),
     /// Where the character was last frame, and seconds till its feet or engine are heard again.
     noise_at: (Option<[f32; 2]>, f32),
+    /// How alert each chaser was last frame (to call out when that rises).
+    alerted: Vec<u8>,
     /// The game's rules and the gems' mesh, and what happened in the last step.
     /// Cars on the roads, and their meshes (one for each paint).
     traffic: Option<(rr_play::traffic::Traffic, Vec<(Effect, u32)>)>,
@@ -1591,6 +1593,7 @@ impl App {
             debris: (rr_play::debris::Debris::default(), debris_parts),
             built_open: (Vec::new(), Vec::new()),
             noise_at: (None, 0.0),
+            alerted: Vec::new(),
             game,
             marks,
             mark_count: 0,
@@ -2374,18 +2377,29 @@ impl App {
                     log(&format!("rr-smash {knocked} {}", u8::from(crashed)));
                     self.walkers.noise(t.cars[i].pos, rr_play::CRASH_HEARD);
                     if let Some(a) = &mut self.audio {
-                        a.smash(if crashed { 1.0 } else { 0.6 });
+                        let c = &t.cars[i];
+                        a.smash(
+                            [c.pos[0], c.y + 0.7, c.pos[1]],
+                            if crashed { 1.0 } else { 0.6 },
+                            false,
+                        );
                     }
                 }
                 let c = &t.cars[i];
                 // Tyres squeal in a slide; rolling over and landing on the roof are heard (and
                 // told, for tests).
                 let r = c.ride;
+                if let Some(a) = &mut self.audio {
+                    a.engine(!r.wrecked, c.speed, gas.max(0.0));
+                }
                 self.squeal -= dt;
                 if self.squeal <= 0.0 && !r.air && !r.wrecked && (r.slide > 2.5 || r.rolling()) {
                     self.squeal = 0.18;
                     if let Some(a) = &mut self.audio {
-                        a.screech((r.slide / 8.0).clamp(0.3, 1.0));
+                        a.screech(
+                            [c.pos[0], c.y + 0.3, c.pos[1]],
+                            (r.slide / 8.0).clamp(0.3, 1.0),
+                        );
                     }
                 }
                 if r.rolling() != self.rolled.0 {
@@ -2463,7 +2477,10 @@ impl App {
                         .iter()
                         .enumerate()
                         .map(|(i, p)| {
-                            if self.walkers.is_animal(i) {
+                            // Nor are those behind a house or a wall from a shot.
+                            if self.walkers.is_animal(i)
+                                || (blow.shot && !ground.sees(hero.pos, *p))
+                            {
                                 [f32::MAX; 2]
                             } else {
                                 *p
@@ -2480,8 +2497,13 @@ impl App {
                                 Vec3::new(w[0], hero.y + 1.2, w[1])
                             }
                             None => {
-                                from + Vec3::new(hero.yaw.sin(), 0.0, hero.yaw.cos())
-                                    * rr_play::strike::SHOT_REACH
+                                // As far as it goes: to the first wall in the way.
+                                let far = [
+                                    hero.pos[0] + hero.yaw.sin() * rr_play::strike::SHOT_REACH,
+                                    hero.pos[1] + hero.yaw.cos() * rr_play::strike::SHOT_REACH,
+                                ];
+                                let end = ground.sight_to(hero.pos, far);
+                                Vec3::new(end[0], from.y, end[1])
                             }
                         };
                         self.streak = Some((from, to, 0.18));
@@ -2548,12 +2570,33 @@ impl App {
             }
         }
         if let Some((k, at, vel)) = broke {
+            let y = self.built.get(k).map_or(0.0, |p| p.a.y + 1.0);
             self.break_wall(k, at, vel);
             self.walkers.noise(at, rr_play::CRASH_HEARD);
             if let Some(a) = &mut self.audio {
-                a.smash(1.0);
+                a.smash([at[0], y, at[1]], 1.0, false);
             }
         }
+        // Out of a car its engine dies away.
+        if self.driving.is_none()
+            && let Some(a) = &mut self.audio
+        {
+            a.engine(false, 0.0, 0.0);
+        }
+        // Chasers call out when they see the character ("hey!") or come to look ("hm?"), from
+        // where they are, muffled through a wall.
+        let alerts = self.walkers.alerts();
+        if let (Some(a), Some((hero, ground, _))) = (&mut self.audio, &self.hero) {
+            for (i, &(now, at)) in alerts.iter().enumerate() {
+                let was = self.alerted.get(i).copied().unwrap_or(0);
+                if now > was {
+                    let muffled = !ground.sees(hero.pos, [at[0], at[2]]);
+                    a.cry(at, now == 2, muffled);
+                    log(&format!("rr-cry {now} {}", u8::from(muffled)));
+                }
+            }
+        }
+        self.alerted = alerts.iter().map(|a| a.0).collect();
         // Running feet and a car's engine are heard by chasers near (now and then).
         if let Some((hero, ..)) = &self.hero {
             let (last, wait) = &mut self.noise_at;

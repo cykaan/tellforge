@@ -20,7 +20,21 @@ pub struct Audio {
     ends: Vec<f64>,
     seed: u32,
     music: Option<Playing>,
+    /// The driven car's engine, while there is one: two low saw tones through a filter.
+    engine: Option<Engine>,
 }
+
+struct Engine {
+    low: web_sys::OscillatorNode,
+    high: web_sys::OscillatorNode,
+    filter: web_sys::BiquadFilterNode,
+    level: GainNode,
+}
+
+/// Through a wall (or a house) a sound comes this muffled: only what is below this (Hz), at this
+/// share of its loudness.
+const MUFFLE_HZ: f32 = 650.0;
+const MUFFLE_LOUD: f32 = 0.45;
 
 pub mod music;
 pub use music::Mood;
@@ -87,6 +101,7 @@ impl Audio {
             ends: Vec::new(),
             seed,
             music: None,
+            engine: None,
         };
         a.place(ambient);
         Some(a)
@@ -116,6 +131,23 @@ impl Audio {
         }
         self.ends.push(now + length);
         Some(now)
+    }
+
+    /// A node that places a sound at `p` and sends it out; `muffled`, it comes as through a wall.
+    fn at_through(&self, p: [f32; 3], near: f32, muffled: bool) -> Option<AudioNode> {
+        let to = self.at(p, near)?;
+        if !muffled {
+            return Some(to);
+        }
+        let low = self.ctx.create_biquad_filter().ok()?;
+        low.set_type(BiquadFilterType::Lowpass);
+        low.frequency().set_value(MUFFLE_HZ);
+        low.q().set_value(0.5);
+        let level = self.ctx.create_gain().ok()?;
+        level.gain().set_value(MUFFLE_LOUD);
+        low.connect_with_audio_node(&level).ok()?;
+        level.connect_with_audio_node(&to).ok()?;
+        Some(low.into())
     }
 
     /// A node that places a sound at `p` and sends it out.
@@ -456,10 +488,13 @@ impl Audio {
         );
     }
 
-    /// Something breaking: a crunch, then glass tinkling down, as hard as `hard` (0 to 1).
-    pub fn smash(&mut self, hard: f32) {
+    /// Something breaking at `p`: a crunch, then glass tinkling down, as hard as `hard` (0 to 1);
+    /// `muffled` through a wall.
+    pub fn smash(&mut self, p: [f32; 3], hard: f32, muffled: bool) {
         let t = self.ctx.current_time();
-        let out: AudioNode = self.out.clone().into();
+        let Some(out) = self.at_through(p, 6.0, muffled) else {
+            return;
+        };
         let _ = self.burst(
             t,
             BiquadFilterType::Lowpass,
@@ -484,10 +519,12 @@ impl Audio {
         }
     }
 
-    /// Tyres squealing in a slide, as hard as `hard` (0 to 1): a short whine over hiss.
-    pub fn screech(&mut self, hard: f32) {
+    /// Tyres squealing in a slide at `p`, as hard as `hard` (0 to 1): a short whine over hiss.
+    pub fn screech(&mut self, p: [f32; 3], hard: f32) {
         let t = self.ctx.current_time();
-        let out: AudioNode = self.out.clone().into();
+        let Some(out) = self.at(p, 6.0) else {
+            return;
+        };
         let _ = self.burst(
             t,
             BiquadFilterType::Bandpass,
@@ -498,6 +535,100 @@ impl Audio {
             &out,
         );
         let _ = self.knock(t, 1500.0, 1380.0, 0.05 * hard, 0.2, &out);
+    }
+
+    /// A chaser at `p` calls out: a sharp rising "hey!" when it sees the character (`sees`), a low
+    /// questioning "hm?" when it comes to look; `muffled` through a wall.
+    pub fn cry(&mut self, p: [f32; 3], sees: bool, muffled: bool) {
+        let Some(t) = self.voice(0.5) else { return };
+        let Some(to) = self.at_through(p, 4.0, muffled) else {
+            return;
+        };
+        let lift = 0.9 + self.rand() * 0.25;
+        if sees {
+            let _ = self.voiced(t, 260.0 * lift, 420.0 * lift, 0.22, 0.32, &to);
+            let _ = self.burst(t, BiquadFilterType::Bandpass, 1400.0, 3.0, 0.08, 0.15, &to);
+        } else {
+            let _ = self.voiced(t, 180.0 * lift, 150.0 * lift, 0.1, 0.22, &to);
+            let _ = self.voiced(t + 0.25, 150.0 * lift, 210.0 * lift, 0.1, 0.25, &to);
+        }
+    }
+
+    /// A voice-like tone (a saw through a soft filter) gliding from `from` to `to_hz`.
+    fn voiced(
+        &self,
+        t: f64,
+        from: f32,
+        to_hz: f32,
+        loud: f32,
+        fall: f64,
+        to: &AudioNode,
+    ) -> Option<()> {
+        let osc = self.ctx.create_oscillator().ok()?;
+        osc.set_type(web_sys::OscillatorType::Sawtooth);
+        let f = osc.frequency();
+        f.set_value_at_time(from, t).ok()?;
+        f.linear_ramp_to_value_at_time(to_hz, t + fall * 0.8).ok()?;
+        let filter = self.ctx.create_biquad_filter().ok()?;
+        filter.set_type(BiquadFilterType::Lowpass);
+        filter.frequency().set_value(1100.0);
+        let env = self.ctx.create_gain().ok()?;
+        let g = env.gain();
+        g.set_value_at_time(0.0, t).ok()?;
+        g.linear_ramp_to_value_at_time(loud, t + 0.03).ok()?;
+        g.exponential_ramp_to_value_at_time(0.0005, t + fall).ok()?;
+        osc.connect_with_audio_node(&filter).ok()?;
+        filter.connect_with_audio_node(&env).ok()?;
+        env.connect_with_audio_node(to).ok()?;
+        let s: &web_sys::AudioScheduledSourceNode = osc.as_ref();
+        s.start_with_when(t).ok()?;
+        s.stop_with_when(t + fall + 0.02).ok()
+    }
+
+    /// The engine's sound, made and started (silent till `engine` raises it).
+    fn new_engine(&self) -> Option<Engine> {
+        let low = self.ctx.create_oscillator().ok()?;
+        low.set_type(web_sys::OscillatorType::Sawtooth);
+        let high = self.ctx.create_oscillator().ok()?;
+        high.set_type(web_sys::OscillatorType::Square);
+        let filter = self.ctx.create_biquad_filter().ok()?;
+        filter.set_type(BiquadFilterType::Lowpass);
+        filter.q().set_value(2.0);
+        let level = self.ctx.create_gain().ok()?;
+        level.gain().set_value(0.0);
+        low.connect_with_audio_node(&filter).ok()?;
+        high.connect_with_audio_node(&filter).ok()?;
+        filter.connect_with_audio_node(&level).ok()?;
+        level.connect_with_audio_node(&self.out).ok()?;
+        low.start().ok()?;
+        high.start().ok()?;
+        Some(Engine {
+            low,
+            high,
+            filter,
+            level,
+        })
+    }
+
+    /// The driven car's engine: `speed` metres per second and `gas` (0 to 1) set its pitch and
+    /// how hard it works; `on` false lets it die away (out of the car).
+    pub fn engine(&mut self, on: bool, speed: f32, gas: f32) {
+        if self.engine.is_none() {
+            if !on {
+                return;
+            }
+            self.engine = self.new_engine();
+        }
+        let Some(e) = &self.engine else { return };
+        let t = self.ctx.current_time();
+        let (hz, loud) = engine_tone(on, speed, gas);
+        let _ = e.low.frequency().set_target_at_time(hz, t, 0.08);
+        let _ = e.high.frequency().set_target_at_time(hz * 2.01, t, 0.08);
+        let _ = e
+            .filter
+            .frequency()
+            .set_target_at_time(300.0 + hz * 6.0 + gas * 500.0, t, 0.1);
+        let _ = e.level.gain().set_target_at_time(loud, t, 0.15);
     }
 
     /// A shot `after` seconds from now: a sharp crack and a low boom under it.
@@ -555,6 +686,21 @@ impl Audio {
     }
 }
 
+/// The engine's pitch (Hz) and loudness at `speed` metres per second with `gas` (0 to 1): idling
+/// low and quiet, higher and louder as it goes and as it is pushed; silent when not `on`.
+pub fn engine_tone(on: bool, speed: f32, gas: f32) -> (f32, f32) {
+    if !on {
+        return (40.0, 0.0);
+    }
+    let gas = gas.clamp(0.0, 1.0);
+    // Gears: the pitch climbs within each 8 m/s and drops back at the change.
+    let s = speed.abs();
+    let gear = (s / 8.0).floor();
+    let within = s - gear * 8.0;
+    let hz = 38.0 + within * 7.0 + gear * 9.0 + gas * 12.0;
+    (hz, 0.035 + 0.03 * gas + (s / 25.0).min(1.0) * 0.03)
+}
+
 /// Of `points`, the `n` nearest to `ear`, nearest first, within `reach` metres.
 pub fn nearest(points: &[[f32; 3]], ear: [f32; 3], reach: f32, n: usize) -> Vec<([f32; 3], f32)> {
     let mut near: Vec<([f32; 3], f32)> = points
@@ -594,5 +740,19 @@ mod tests {
         assert_eq!(Ambient::named("rüzgâr"), Ambient::Wind);
         assert_eq!(Ambient::named("yok"), Ambient::None);
         assert_eq!(Ambient::named("city"), Ambient::City);
+    }
+
+    #[test]
+    fn the_engine_climbs_through_its_gears_and_is_silent_off() {
+        let (idle, quiet) = engine_tone(true, 0.0, 0.0);
+        let (pushed, loud) = engine_tone(true, 0.0, 1.0);
+        assert!(pushed > idle && loud > quiet && quiet > 0.0);
+        // Within a gear it climbs; at the change it drops back, then climbs on.
+        let (a, _) = engine_tone(true, 7.5, 1.0);
+        let (b, _) = engine_tone(true, 8.5, 1.0);
+        let (c, _) = engine_tone(true, 15.5, 1.0);
+        assert!(b < a && c > a, "{a} {b} {c}");
+        assert!(engine_tone(true, 22.0, 1.0).1 > engine_tone(true, 5.0, 1.0).1);
+        assert_eq!(engine_tone(false, 10.0, 1.0).1, 0.0);
     }
 }

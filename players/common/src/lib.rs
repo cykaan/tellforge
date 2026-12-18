@@ -873,6 +873,21 @@ impl Walkers {
         }
     }
 
+    /// Each chaser's alertness (see `rr_nav::Crowd::alert`: 2 sees the character, 1 comes to
+    /// look, 0 neither) and where its head is.
+    pub fn alerts(&self) -> Vec<(u8, [f32; 3])> {
+        let Mode::OwnWay(o) = &self.mode else {
+            return Vec::new();
+        };
+        let c = &o.crowd;
+        c.walkers
+            .iter()
+            .enumerate()
+            .take(c.chasers)
+            .map(|(i, w)| (c.alert(i), [w.pos[0], w.y + 1.6, w.pos[1]]))
+            .collect()
+    }
+
     /// A noise at `at` (x, z) heard `reach` metres off: the chasers within reach come to look.
     pub fn noise(&mut self, at: [f32; 2], reach: f32) {
         if let Mode::OwnWay(o) = &mut self.mode {
