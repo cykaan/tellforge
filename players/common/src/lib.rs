@@ -196,6 +196,48 @@ pub fn baked(model: &rr_format::Model) -> Vec<f32> {
     let mut mats = Vec::new();
     rig.pose(0.0, &mut mats);
     let mut out = Vec::new();
+    bake_posed(model, &mats, &mut out);
+    out
+}
+
+/// A thing's model that moves (kımıltı's `döndür`, `git`, `yol` …): baked again for each moment,
+/// the same corners in the same order as [`baked`] bakes it standing.
+pub struct Moving {
+    model: rr_format::Model,
+    rig: Rig,
+    mats: Vec<Mat4>,
+}
+
+impl Moving {
+    pub fn new(model: rr_format::Model) -> Moving {
+        let rig = Rig::new(&model);
+        Moving {
+            model,
+            rig,
+            mats: Vec::new(),
+        }
+    }
+
+    /// The model `t` seconds in, baked into `out` (cleared first): its show, or else its first
+    /// clip (round and round if it loops, else it stays at its end: a door opened stays open).
+    pub fn at(&mut self, t: f32, out: &mut Vec<f32>) {
+        if self.model.show.steps.is_empty() && !self.model.clips.is_empty() {
+            let (len, looped) = self.rig.clip(0);
+            let t = match (len > 0.0, looped) {
+                (false, _) => 0.0,
+                (true, true) => t.rem_euclid(len),
+                (true, false) => t.min(len),
+            };
+            self.rig.play(0, t, 1.0, &mut self.mats);
+        } else {
+            self.rig.pose(t, &mut self.mats);
+        }
+        out.clear();
+        bake_posed(&self.model, &self.mats, out);
+    }
+}
+
+fn bake_posed(model: &rr_format::Model, mats: &[Mat4], out: &mut Vec<f32>) {
     for part in &model.parts {
         let m = mats
             .get(part.node as usize)
@@ -209,7 +251,6 @@ pub fn baked(model: &rr_format::Model) -> Vec<f32> {
             out.extend([p.x, p.y, p.z, n.x, n.y, n.z, v[6], v[7], v[8]]);
         }
     }
-    out
 }
 
 /// How far a baked model (`baked`) reaches out from its middle along the ground, metres.
@@ -1313,6 +1354,72 @@ impl Walkers {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A blade turning about y: round and round, or once and then still.
+    fn blade(looped: bool) -> rr_format::Model {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        rr_format::Model {
+            nodes: vec![rr_format::Node {
+                parent: None,
+                translation: [0.0; 3],
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+            }],
+            parts: vec![rr_format::Part {
+                node: 0,
+                vertices: vec![
+                    [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
+                    [2.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
+                    [2.0, 1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0],
+                ],
+            }],
+            clips: vec![rr_format::Clip {
+                name: "don".into(),
+                looped,
+                seconds: 2.0,
+                channels: vec![rr_format::Channel {
+                    node: 0,
+                    path: rr_format::Path::Rotation,
+                    times: vec![0.0, 1.0, 2.0],
+                    values: vec![0.0, 0.0, 0.0, 1.0, 0.0, h, 0.0, h, 0.0, 1.0, 0.0, 0.0],
+                }],
+            }],
+            show: rr_format::Show::default(),
+        }
+    }
+
+    #[test]
+    fn a_look_that_moves_is_baked_again_for_each_moment() {
+        let still = baked(&blade(true));
+        let mut m = Moving::new(blade(true));
+        let mut out = Vec::new();
+        m.at(0.0, &mut out);
+        assert_eq!(
+            out.len(),
+            still.len(),
+            "the same corners, in the same order"
+        );
+        assert!((out[3] - still[3]).abs() < 1e-5);
+        // A quarter turn about y: the blade's tip from +x to -z.
+        m.at(1.0, &mut out);
+        assert!(
+            out[9].abs() < 1e-4 && (out[11] + 2.0).abs() < 1e-4,
+            "{:?}",
+            &out[9..12]
+        );
+        // Round and round: 2 s on is the same.
+        let mut again = Vec::new();
+        m.at(3.0, &mut again);
+        let mut one = Vec::new();
+        m.at(1.0, &mut one);
+        assert!(again.iter().zip(&one).all(|(a, b)| (a - b).abs() < 1e-4));
+        // Not round and round: it stays at its end.
+        let mut once = Moving::new(blade(false));
+        let (mut end, mut later) = (Vec::new(), Vec::new());
+        once.at(2.0, &mut end);
+        once.at(9.0, &mut later);
+        assert_eq!(end, later);
+    }
     use rr_format::{Channel, Clip, Model, Node, Part, Path, Show, Step};
 
     /// A body walking +x for 2 m over 1 s (facing +x), with a leg below it.

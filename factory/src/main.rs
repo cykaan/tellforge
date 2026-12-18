@@ -2481,6 +2481,8 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         }
     }
     let mut look_names = Vec::new();
+    // Looks that move (kımıltı's döndür, git, yol …): kept whole, with their clips, too.
+    let mut moving = Vec::new();
     for (k, (name, file)) in looks.iter().enumerate() {
         let m = match file.extension().and_then(|e| e.to_str()) {
             Some("kimilti") => model(&format!("look {name}"), file)?,
@@ -2501,10 +2503,20 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         let bytes: Vec<u8> = v.iter().flat_map(|f| f.to_le_bytes()).collect();
         // Names may have Turkish letters; files go by number.
         files.push((leak(format!("look-{k}.bin.gz")), gzip(&bytes)));
+        if !m.clips.is_empty() {
+            files.push((
+                leak(format!("look-{k}.rra.gz")),
+                gzip(&rr_format::encode_model(&m)),
+            ));
+            moving.push(k.to_string());
+        }
         look_names.push(json_str(name));
     }
     if !look_names.is_empty() {
         hero += &format!(",\"looks\":[{}]", look_names.join(","));
+    }
+    if !moving.is_empty() {
+        hero += &format!(",\"moving\":[{}]", moving.join(","));
     }
 
     // 5. The player program, and game.js with the settings and the models.
