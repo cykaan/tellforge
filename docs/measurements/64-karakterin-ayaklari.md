@@ -26,7 +26,8 @@ there too.
 - `64-karakterin-ayaklari.png`:
   - left: built with the fit turned off;
   - right: with it. Its knees bend and its feet stand on the hillside.
-- The difference is small: the hill there rises about 0.3 m over the width of its stance.
+- The difference is small: the hill there is about 0.4 m up per metre, so about 0.1 m across
+  its stance.
 - Driving through a crowd in the town still runs with no errors.
 
 ## Not yet
