@@ -358,6 +358,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     gemSay: pick3('Taş: her dokunuşta bir taş. Hepsini toplayınca kazanılır.', 'Gem: one at each tap. Collect them all to win.', 'Камінець: один на кожен дотик. Збери всі — перемога.'),
     chaserSay: pick3('Kovalayan: her dokunuşta biri, seni yakına gelince kovalar.', 'Chaser: one at each tap; it chases you once you come near.', 'Переслідувач: один на кожен дотик; жене за тобою, коли ти поруч.'),
     addPlace: pick3('+ Yer', '+ Place', '+ Місце'), addThing: pick3('+ Eşya', '+ Thing', '+ Річ'),
+    addModel: pick3('📦 Model ekle (.glb)', '📦 Bring a model (.glb)', '📦 Додати модель (.glb)'),
+    modelReading: n => pick3(`${n} okunuyor…`, `Reading ${n}…`, `Читаю ${n}…`),
+    modelBad: pick3('Bu dosya okunamadı: .glb biçiminde bir 3B model seç.', 'That file could not be read: choose a 3D model in .glb form.', 'Цей файл не прочитано: обери 3D-модель у форматі .glb.'),
+    modelBig: pick3('Bu model çok büyük (100 binden çok üçgen).', 'That model is too big (over 100,000 triangles).', 'Ця модель завелика (понад 100 000 трикутників).'),
     whichPlace: pick3('Hangi yer? Seç.', 'Which place? Pick one.', 'Яке місце? Вибери.'), whichThing: pick3('Hangi eşya? Seç.', 'Which thing? Pick one.', 'Яка річ? Вибери.'),
     character: pick3('Karakter: ', 'Character: ', 'Персонаж: '),
     playAs: n => pick3(`Oynayacağın karakter: ${n}. Değiştirmek için yine dokun.`, `You will play as: ${n}. Tap again to change.`, `Ти гратимеш за: ${n}. Торкнись ще раз, щоб змінити.`),
@@ -901,6 +905,142 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     poll();
     document.body.classList.add('play');
   };
+  // Models brought in by the person (`.glb` files): read here in the page, into the players'
+  // own form (triangles of position, normal and colour, as `rr_play::baked` makes them), and kept
+  // in this browser (IndexedDB "rustreal"/"models") under an id; a game names them in its plan
+  // (`models: [{ name, id }]`). Colours come from the material, the vertices' colours, and the
+  // picture texture if there is one (taken at each corner).
+  const glbTriangles = async buf => {
+    const dv = new DataView(buf);
+    if (dv.getUint32(0, true) !== 0x46546c67) throw new Error('glb');
+    let json = null, bin = null;
+    for (let at = 12; at + 8 <= buf.byteLength;) {
+      const len = dv.getUint32(at, true), type = dv.getUint32(at + 4, true);
+      if (type === 0x4e4f534a) json = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, at + 8, len)));
+      else if (type === 0x004e4942) bin = new Uint8Array(buf, at + 8, len);
+      at += 8 + len;
+    }
+    if (!json) throw new Error('glb');
+    const view = i => { const v = json.bufferViews[i]; return { bytes: new Uint8Array(bin.buffer, bin.byteOffset + (v.byteOffset || 0), v.byteLength), stride: v.byteStride || 0 }; };
+    const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+    const read = i => {
+      const a = json.accessors[i], n = SIZE[a.type], { bytes, stride } = view(a.bufferView);
+      const each = { 5126: 4, 5125: 4, 5123: 2, 5122: 2, 5121: 1, 5120: 1 }[a.componentType];
+      const d = new DataView(bytes.buffer, bytes.byteOffset + (a.byteOffset || 0));
+      const step = stride || each * n, out = new Float32Array(a.count * n);
+      const get = { 5126: o => d.getFloat32(o, true), 5125: o => d.getUint32(o, true), 5123: o => d.getUint16(o, true), 5122: o => d.getInt16(o, true), 5121: o => d.getUint8(o), 5120: o => d.getInt8(o) }[a.componentType];
+      const norm = a.normalized ? { 5123: 65535, 5122: 32767, 5121: 255, 5120: 127 }[a.componentType] || 1 : 1;
+      for (let k = 0; k < a.count; k++) for (let c = 0; c < n; c++) out[k * n + c] = get(k * step + c * each) / norm;
+      return { v: out, n };
+    };
+    // Pictures, as pixels, for taking colours from.
+    const pics = [];
+    for (const [k, im] of (json.images || []).entries()) {
+      try {
+        const { bytes } = view(im.bufferView);
+        const bmp = await createImageBitmap(new Blob([bytes], { type: im.mimeType || 'image/png' }));
+        const cv = document.createElement('canvas'); cv.width = bmp.width; cv.height = bmp.height;
+        const g2 = cv.getContext('2d'); g2.drawImage(bmp, 0, 0);
+        pics[k] = { w: bmp.width, h: bmp.height, px: g2.getImageData(0, 0, bmp.width, bmp.height).data };
+      } catch (e) { pics[k] = null; }
+    }
+    const lin = c => Math.pow(c / 255, 2.2);
+    const sample = (pic, u, v) => {
+      const x = Math.min(pic.w - 1, Math.floor(((u % 1) + 1) % 1 * pic.w)), y = Math.min(pic.h - 1, Math.floor(((v % 1) + 1) % 1 * pic.h));
+      const i = (y * pic.w + x) * 4; return [lin(pic.px[i]), lin(pic.px[i + 1]), lin(pic.px[i + 2])];
+    };
+    const mul = (a, b) => { const o = new Array(16).fill(0); for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
+    const local = nd => {
+      if (nd.matrix) return nd.matrix;
+      const [x, y, z, w] = nd.rotation || [0, 0, 0, 1], [sx, sy, sz] = nd.scale || [1, 1, 1], [tx, ty, tz] = nd.translation || [0, 0, 0];
+      return [(1 - 2 * (y * y + z * z)) * sx, 2 * (x * y + z * w) * sx, 2 * (x * z - y * w) * sx, 0,
+        2 * (x * y - z * w) * sy, (1 - 2 * (x * x + z * z)) * sy, 2 * (y * z + x * w) * sy, 0,
+        2 * (x * z + y * w) * sz, 2 * (y * z - x * w) * sz, (1 - 2 * (x * x + y * y)) * sz, 0, tx, ty, tz, 1];
+    };
+    const out = [];
+    const prim = (p, m) => {
+      if ((p.mode ?? 4) !== 4 || p.attributes.POSITION === undefined) return;
+      const pos = read(p.attributes.POSITION).v;
+      const nor = p.attributes.NORMAL !== undefined ? read(p.attributes.NORMAL).v : null;
+      const col = p.attributes.COLOR_0 !== undefined ? read(p.attributes.COLOR_0) : null;
+      const uv = p.attributes.TEXCOORD_0 !== undefined ? read(p.attributes.TEXCOORD_0).v : null;
+      const mat = (json.materials || [])[p.material] || {}, pbr = mat.pbrMetallicRoughness || {};
+      const base = pbr.baseColorFactor || [1, 1, 1, 1];
+      const tex = pbr.baseColorTexture && (json.textures || [])[pbr.baseColorTexture.index];
+      const pic = tex && pics[tex.source];
+      const idx = p.indices !== undefined ? read(p.indices).v : Float32Array.from({ length: pos.length / 3 }, (_, i) => i);
+      const tp = i => { const x = pos[i * 3], y = pos[i * 3 + 1], z = pos[i * 3 + 2]; return [m[0] * x + m[4] * y + m[8] * z + m[12], m[1] * x + m[5] * y + m[9] * z + m[13], m[2] * x + m[6] * y + m[10] * z + m[14]]; };
+      const tn = i => { const x = nor[i * 3], y = nor[i * 3 + 1], z = nor[i * 3 + 2]; const v = [m[0] * x + m[4] * y + m[8] * z, m[1] * x + m[5] * y + m[9] * z, m[2] * x + m[6] * y + m[10] * z]; const l = Math.hypot(...v) || 1; return v.map(a => a / l); };
+      // With a picture, each triangle is cut into L × L small ones, each coloured from the
+      // picture at its own middle, so the picture shows even on a model with few corners.
+      const tris = Math.floor(idx.length / 3);
+      const L = pic && uv ? Math.max(1, Math.min(8, Math.floor(Math.sqrt(60000 / Math.max(tris, 1))))) : 1;
+      for (let t = 0; t + 2 < idx.length; t += 3) {
+        const ids = [idx[t], idx[t + 1], idx[t + 2]], ps = ids.map(tp);
+        let fn = null;
+        if (!nor) {
+          const a = ps[1].map((v, k) => v - ps[0][k]), b = ps[2].map((v, k) => v - ps[0][k]);
+          const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], l = Math.hypot(...c) || 1;
+          fn = c.map(v => v / l);
+        }
+        const ns = ids.map(i => fn || tn(i));
+        const cs = ids.map(i => {
+          let c = [base[0], base[1], base[2]];
+          if (col) c = c.map((v, j) => v * col.v[i * col.n + j]);
+          return c;
+        });
+        if (L === 1) {
+          ids.forEach((i, k) => {
+            let c = cs[k];
+            if (pic && uv) { const s2 = sample(pic, uv[i * 2], uv[i * 2 + 1]); c = c.map((v, j) => v * s2[j]); }
+            out.push(...ps[k], ...ns[k], ...c);
+          });
+        } else {
+          // A point inside the triangle by its weights (a, b, c), with its normal, colour and uv.
+          const at = (a, b) => {
+            const w = [a, b, 1 - a - b], mix = arr => arr[0].map((_, j) => w[0] * arr[0][j] + w[1] * arr[1][j] + w[2] * arr[2][j]);
+            return { p: mix(ps), n: mix(ns), c: mix(cs), uv: mix(ids.map(i => [uv[i * 2], uv[i * 2 + 1]])) };
+          };
+          const tri = (A, B, C) => {
+            const mid = at((A[0] + B[0] + C[0]) / 3, (A[1] + B[1] + C[1]) / 3);
+            const s2 = sample(pic, mid.uv[0], mid.uv[1]);
+            for (const [a, b] of [A, B, C]) { const q = at(a, b); out.push(...q.p, ...q.n, ...q.c.map((v, j) => v * s2[j])); }
+          };
+          for (let i = 0; i < L; i++) for (let j = 0; j < L - i; j++) {
+            const A = [i / L, j / L], B = [(i + 1) / L, j / L], C = [i / L, (j + 1) / L];
+            tri(A, B, C);
+            if (j < L - i - 1) tri(B, [(i + 1) / L, (j + 1) / L], C);
+          }
+        }
+        if (out.length > 9 * 300000) throw new Error('big');
+      }
+    };
+    const walk = (k, parent) => {
+      const nd = json.nodes[k], m = mul(parent, local(nd));
+      if (nd.mesh !== undefined) for (const p of json.meshes[nd.mesh].primitives) prim(p, m);
+      for (const c of nd.children || []) walk(c, m);
+    };
+    const scene = (json.scenes || [])[json.scene || 0];
+    const roots = scene ? scene.nodes : (json.nodes || []).map((_, k) => k);
+    const I = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    for (const k of roots) walk(k, I);
+    if (!out.length) throw new Error('empty');
+    // On the ground, in the middle; a model far too big or too small is brought to 1.5 m.
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let i = 0; i < out.length; i += 9) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], out[i + k]); hi[k] = Math.max(hi[k], out[i + k]); }
+    const big = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]);
+    const sc = big > 60 || big < 0.05 ? 1.5 / (big || 1) : 1;
+    const mid = [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2];
+    for (let i = 0; i < out.length; i += 9) for (let k = 0; k < 3; k++) out[i + k] = (out[i + k] - mid[k]) * sc;
+    return new Float32Array(out);
+  };
+  const idb = () => new Promise((ok, no) => {
+    const r = indexedDB.open('rustreal', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('models');
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+  const modelPut = async (id, data) => { const db = await idb(); return new Promise((ok, no) => { const t = db.transaction('models', 'readwrite'); t.objectStore('models').put(data, id); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); };
+  const modelGet = async id => { const db = await idb(); return new Promise((ok, no) => { const r = db.transaction('models').objectStore('models').get(id); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
   // The editor. `plan` is the told game; `player` the character's numbers (its start at 4 and 5).
   const editor = (plan, player, looks, who = []) => {
     document.body.classList.add('editing');
@@ -1004,10 +1144,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       }
       if (choosing) {
         // Which model: every one not on the map yet.
-        const names = (choosing === 'zone' ? ZONES : choosing === 'person' ? PEOPLE : ITEMS).filter(n => !things.some(t => t.name === n));
+        const mine = choosing === 'person' ? [] : (plan.models || []).map(m => m.name);
+        const names = [...mine, ...(choosing === 'zone' ? ZONES : choosing === 'person' ? PEOPLE : ITEMS)].filter(n => !things.some(t => t.name === n));
         const ordered = [...names.filter(n => drawn.has(n)), ...names.filter(n => !drawn.has(n))];
         for (const name of ordered) {
-          const b = button((ICON[name] || '') + ' ' + N(name), () => {
+          const b = button((ICON[name] || (mine.includes(name) ? '📦' : '')) + ' ' + N(name), () => {
             const t = { name, kind: choosing, at: null, far: choosing === 'person' ? '@40' : '@80', hidden: false, needs: null, says: '' };
             things.push(t); pick = t; choosing = null;
             say(L.added(N(name))); tools();
@@ -1075,6 +1216,30 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         choosing = kind; say(kind === 'zone' ? L.whichPlace : L.whichThing); tools();
       }));
       add('item'); add('zone');
+      // A model of one's own (.glb): read, kept in this browser, then placed like a thing.
+      box.append(button(L.addModel, () => {
+        const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.glb,model/gltf-binary'; inp.id = 'model-file';
+        inp.style.display = 'none'; document.body.append(inp);
+        inp.onchange = async () => {
+          const file = inp.files && inp.files[0]; inp.remove();
+          if (!file) return;
+          say(L.modelReading(file.name));
+          try {
+            const tris = await glbTriangles(await file.arrayBuffer());
+            const taken = new Set([...ITEMS, ...ZONES, ...PEOPLE, ...things.map(t => t.name), ...(plan.models || []).map(m => m.name)]);
+            let name = file.name.replace(/\.glb$/i, '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'model';
+            for (let k = 2; taken.has(name); k++) name = name.replace(/_\d+$/, '') + '_' + k;
+            const id = 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            await modelPut(id, tris.buffer);
+            // Opened again with the model among the game's looks, to be placed.
+            const next = { ...current(), edit: true, models: [...(plan.models || []), { name, id }] };
+            location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(next));
+          } catch (e) {
+            say(e.message === 'big' ? L.modelBig : L.modelBad);
+          }
+        };
+        inp.click();
+      }));
       box.append(button(L.addPerson, () => { choosing = 'person'; say(L.whichPerson); tools(); }));
       // Who to play as: a person, or one of the game's other characters (a rabbit, a dog).
       if (who.length) {
@@ -1440,6 +1605,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       try { plan = JSON.parse(told); for (const k in plan) { if (plan[k] === null) delete c[k]; else c[k] = plan[k]; } }
       catch (e) { $('msg').textContent = L.badTold; }
     }
+    // Models brought in (see `glbTriangles`): each one a look of its own, taken from this
+    // browser's store before the player starts.
+    const brought = [];
+    for (const md of Array.isArray(c.models) ? c.models : []) {
+      if (!md || !md.name || !md.id) continue;
+      c.looks = [...(c.looks || []).filter(n => n !== md.name), md.name];
+      brought.push({ k: c.looks.length - 1, id: md.id });
+    }
     // Playing as someone else (a rabbit, a dog): their model, moves and speeds.
     const as = c.play_as && (c.characters || []).find(x => x.name === c.play_as);
     if (as) { c.player = as.player; c.actions = as.actions; c.hero_file = as.file; }
@@ -1505,9 +1678,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // Files ending in .gz are unpacked here by the browser itself.
     const unzip = async b => new Uint8Array(await new Response(new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
     const files = {};
-    return Promise.all(Object.entries(g.files).map(async ([k, v]) => {
+    return Promise.all([...Object.entries(g.files).map(async ([k, v]) => {
       files[k.replace(/\.gz$/, '')] = k.endsWith('.gz') ? await unzip(bytes(v)) : bytes(v);
-    })).then(() => {
+    }), ...brought.map(async ({ k, id }) => {
+      try { const d = await modelGet(id); if (d) files[`look-${k}.bin`] = new Uint8Array(d); } catch (e) {}
+    })]).then(() => {
     const realFetch = window.fetch.bind(window);
     window.fetch = (u, o) => { const k = String(u).split('/').pop(); return files[k] ? Promise.resolve(new Response(files[k])) : realFetch(u, o); };
     return import('./rr.js');
