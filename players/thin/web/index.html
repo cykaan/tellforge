@@ -59,6 +59,9 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #say[hidden]{display:none}
 /* A line said by someone ("Polis: Dur!"): their name above it; a tap reads the next line. */
 #say{pointer-events:auto;cursor:pointer}
+#say .answers{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;margin-top:10px}
+#say .answers button{font:700 16px system-ui,sans-serif;min-height:44px;padding:0 18px;border-radius:12px;border:2px solid #ff6a1a;background:#1c2738;color:#fff;cursor:pointer}
+#say .answers button:focus-visible{outline:3px solid #fff}
 #say small{display:block;color:#ffb37a;font-size:14px;text-transform:uppercase;letter-spacing:.04em}
 /* The bag and the task list, at the left; a tap opens or closes the list. */
 #board{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 64px);max-width:min(46vw,280px);padding:8px 12px;border-radius:12px;background:rgba(10,16,28,.6);color:#fff;font:600 15px system-ui,sans-serif;z-index:4;cursor:pointer;-webkit-user-select:none;user-select:none}
@@ -416,6 +419,27 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const q = window.RR_SAYS;
       if (!q || !q.length) { sayBox.hidden = true; return; }
       let line = String(q.shift());
+      // A question with answers to pick ("\u0002ask question\u001fanswer\u001fanswer"): it
+      // stays until one is picked.
+      if (line.startsWith('\u0002ask ')) {
+        const [question, ...answers] = line.slice(5).split('\u001f');
+        const who = /^([^:\d]{1,24}):\s+(.+)$/.exec(question);
+        sayBox.innerHTML = '';
+        if (who) {
+          const tr = who[1].replace(/^İ/, 'i').replace(/^I/, 'ı').toLowerCase();
+          const el = document.createElement('small'); el.textContent = NAMES[tr] ? N(tr) : who[1]; sayBox.append(el);
+        }
+        const text = document.createElement('div'); text.textContent = who ? who[2] : question; sayBox.append(text);
+        const row = document.createElement('div'); row.className = 'answers';
+        answers.forEach((a, k) => {
+          const b = document.createElement('button'); b.textContent = a;
+          b.onclick = e => { e.stopPropagation(); window.RR_ANSWER = k + 1; asking = false; next(); };
+          row.append(b);
+        });
+        sayBox.append(row); sayBox.hidden = false; asking = true;
+        row.querySelector('button').focus();
+        return;
+      }
       // Said by the engine for the page to word: "\u0001locked kapı anahtar".
       const lock = /^\u0001locked (\S+) (\S+)$/.exec(line);
       if (lock) line = L.locked(N(lock[1]), N(lock[2]));
@@ -430,8 +454,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       sayBox.hidden = false;
       said = setTimeout(next, Math.min(7000, 2200 + 55 * line.length));
     };
-    const talk = () => { if (said === null && window.RR_SAYS && window.RR_SAYS.length) next(); };
-    sayBox.onclick = next;
+    let asking = false;
+    const talk = () => { if (said === null && !asking && window.RR_SAYS && window.RR_SAYS.length) next(); };
+    sayBox.onclick = () => { if (!asking) next(); };
     // The bag and the task list, from window.RR_BOARD (lines "b NAME", "t take|reach|all 0|1 NAME").
     const pane = $('board');
     let shown = null, asked = new Set();
