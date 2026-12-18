@@ -54,7 +54,7 @@ till it rolled onto its roof (`rr-roll`, `rr-wreck`), then the character got out
 `70-ates-duman-patlama.png`:
 
 1. and 2. flames over the engine with smoke rising;
-3. the explosion 12 s after the fire began (`rr-boom`): smoke, metal bits, the character thrown to
+3. the explosion 12 s after it began to smoke (`rr-boom`): smoke, metal bits, the character thrown to
    the ground;
 4. the car black and smouldering, the character up again.
 
