@@ -59,7 +59,19 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #resume[hidden]{display:none}
 #resume button{font:inherit;color:#fff;background:#24324a;border:1px solid #3b4d6b;border-radius:8px;padding:6px 12px;cursor:pointer}
 #resume #resume-go{background:#ff6a1a;border-color:#ff6a1a}
-#pause[hidden],#hold[hidden]{display:none}
+#pause[hidden],#hold[hidden],#gear[hidden],#start[hidden],#settings[hidden]{display:none}
+/* The start screen and the settings, over the game. */
+#start,#settings{position:fixed;inset:0;display:grid;place-content:center;justify-items:center;gap:12px;padding:24px;background:rgba(6,10,18,.72);color:#fff;font:600 17px system-ui,sans-serif;text-align:center;z-index:5}
+#start h1{margin:0;font-size:clamp(26px,6vw,44px);line-height:1.1;text-shadow:0 2px 8px #000}
+#start p{margin:0;max-width:min(88vw,520px);font-weight:500;opacity:.9}
+#start button,#settings button{min-width:200px;min-height:44px;font:inherit;color:#fff;background:#24324a;border:1px solid #3b4d6b;border-radius:10px;padding:8px 16px;cursor:pointer}
+#start #start-go{background:#ff6a1a;border-color:#ff6a1a;font-size:20px}
+#settings{background:rgba(6,10,18,.95)}
+#settings #btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:min(92vw,560px)}
+#settings #btns button{min-width:0;min-height:40px;font-size:15px}
+#settings #btns button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
+#settings #set-done{background:#ff6a1a;border-color:#ff6a1a}
+#gear{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 180px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);max-width:min(90vw,520px);padding:10px 16px;border-radius:12px;background:rgba(10,16,28,.78);color:#fff;font:600 18px system-ui,sans-serif;text-align:center;pointer-events:none;z-index:2}
 #say[hidden]{display:none}
@@ -139,9 +151,12 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="say" hidden role="status" aria-live="polite"></div>
 <div id="board" hidden role="button" tabindex="0" aria-expanded="false"><b></b><ul></ul><div class="bag"></div></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button><button id="next-level" type="button" hidden></button></div>
-<div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button><button id="save-game" type="button"></button><span id="save-said" aria-live="polite"></span></div>
+<div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button><button id="save-game" type="button"></button><button id="pause-set" type="button"></button><span id="save-said" aria-live="polite"></span></div>
 <div id="resume" hidden role="dialog"><span id="resume-text"></span><button id="resume-go" type="button"></button><button id="resume-new" type="button"></button></div>
 <button id="hold" hidden aria-label="Duraklat">Dur</button>
+<button id="gear" hidden type="button">⚙</button>
+<div id="start" hidden role="dialog" aria-modal="true"><h1 id="start-name"></h1><p id="start-what"></p><button id="start-go" type="button"></button><button id="start-new" type="button" hidden></button><button id="start-set" type="button"></button></div>
+<div id="settings" hidden role="dialog" aria-modal="true"><b id="set-title"></b><div id="set-list"></div><button id="set-done" type="button"></button></div>
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
 <script type="module">
@@ -310,14 +325,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     fly: pick3('Uç: W/↑ ileri · S/↓ geri · A D/← → dön · Space/R yüksel · F/C alçal · Shift hızlı · yere inince E in', 'Fly: W/↑ ahead · S/↓ back · A D/← → turn · Space/R up · F/C down · Shift faster · E gets out once landed', 'Лети: W/↑ вперед · S/↓ назад · A D/← → поворот · Space/R вгору · F/C вниз · Shift швидше · E вийти після посадки'),
     getIn: pick3('Bin', 'Get in', 'Сісти'), getOut: pick3('İn', 'Get out', 'Вийти'),
     pad: pick3('Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler, Select arabaya bin/in', 'Controller connected: left stick walks, a shoulder button runs, right stick turns the camera, A B X Y are the moves, Select gets in or out', 'Геймпад підключено: лівий стік — ходьба, плечова кнопка — біг, правий стік — камера, A B X Y — рухи, Select — сісти/вийти'),
-    robots: n => pick3(`${n} robot`, `${n} robots`, `${n} роботів`),
+    robots: n => pick3(`${n} yaya`, `${n} walkers`, `${n} перехожих`),
     walking: n => pick3(`${n} robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.`, `${n} robots walking. The first seconds are a warm-up; wait 10 s, then look at the average.`, `${n} роботів ходять. Перші секунди — розминка; зачекай 10 с і дивись на середнє.`),
     error: pick3('Hata: ', 'Error: ', 'Помилка: '), badTold: pick3('Anlatılan oyun okunamadı', 'The told game could not be read', 'Не вдалося прочитати описану гру'),
-    farView: pick3('Uzak görünüm', 'Far view', 'Далекий вигляд'), nearView: pick3('Yakın görünüm', 'Near view', 'Близький вигляд'),
+    farView: pick3('Görüş: uzak', 'View: far', 'Огляд: далекий'), nearView: pick3('Görüş: yakın', 'View: near', 'Огляд: близький'),
     shadowsOff: pick3('Gölge: kapalı', 'Shadows: off', 'Тіні: вимк.'), shadowsOn: pick3('Gölge: açık', 'Shadows: on', 'Тіні: увімк.'),
-    weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('açık', 'clear', 'ясно'), rain: pick3('yağmur', 'rain', 'дощ'), snow: pick3('kar', 'snow', 'сніг') })[w],
+    weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('☀ açık', '☀ clear', '☀ ясно'), rain: pick3('🌧 yağmur', '🌧 rain', '🌧 дощ'), snow: pick3('❄ kar', '❄ snow', '❄ сніг') })[w],
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
+    settings: pick3('⚙ Ayarlar', '⚙ Settings', '⚙ Налаштування'), done: pick3('✓ Tamam', '✓ Done', '✓ Готово'),
+    startGo: pick3('▶ Oyna', '▶ Play', '▶ Грати'), startNew: pick3('✖ Yeniden başla', '✖ Start again', '✖ Почати знову'),
+    goOn: pick3('▶ Kaldığın yerden devam et', '▶ Go on from where you were', '▶ Продовжити з того місця'),
     saveGame: pick3('💾 Oyunu kaydet', '💾 Save the game', '💾 Зберегти гру'),
     savedGame: pick3('✓ Kaydedildi: bir dahaki açışında kaldığın yerden sürdürebilirsin.', '✓ Saved: next time you open it you can go on from here.', '✓ Збережено: наступного разу можна продовжити звідси.'),
     saveFailed: pick3('Kaydedilemedi (tarayıcı izin vermedi).', 'Could not save (the browser would not allow it).', 'Не вдалося зберегти (браузер не дозволив).'),
@@ -407,6 +425,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       box.append(b);
     }
     $('pause').append(box);
+  }
+  // How the games should look on this device (shadows, smooth edges, how far it sees), kept from
+  // the last time they were chosen in the settings, for games opened with nothing in the address.
+  if (!location.hash) {
+    try { const k = localStorage.getItem('rr-look'); if (k) history.replaceState(null, '', location.pathname + location.search + '#' + k); } catch (e) {}
   }
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
@@ -525,7 +548,15 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   $('debug-step').onclick = () => { window.RR_STEP = true; setTimeout(debugShow, 50); };
   addEventListener('keydown', e => { if (debugOn && e.code === 'Period' && window.RR_PAUSE) { window.RR_STEP = true; setTimeout(debugShow, 50); } });
   setInterval(debugShow, 250);
-  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : ''); location.reload(); };
+  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => {
+    try {
+      localStorage.setItem('rr-look', [nr ? 'near' : 'far', fl && 'flat', r && 'rough'].filter(Boolean).join('-'));
+      // Changed in the middle of a game: it starts again at once, without the start screen.
+      if (window.RR_STARTED) sessionStorage.setItem('rr-go', '1');
+    } catch (e) {}
+    location.hash = 'n' + nn + (nr ? '-near' : '-far') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : '');
+    location.reload();
+  };
   const hint = matchMedia('(pointer:fine)').matches
     ? L.hintFine
     : L.hintTouch;
@@ -791,7 +822,40 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     $('hold').hidden = false;
     $('hold').onclick = () => pause(true);
     $('pause').querySelector('button').onclick = () => pause(false);
-    addEventListener('keydown', e => { if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && $('end').hidden) pause(!window.RR_PAUSE); });
+    // Settings: the page's buttons (people, view, shadows, weather, day or night, edges, the
+    // panels) in a window of their own, from the start screen, the pause screen or the ⚙ button.
+    const settingsOpen = () => {
+      $('set-title').textContent = L.settings; $('set-done').textContent = L.done;
+      $('set-list').append($('btns'));
+      $('settings').hidden = false; $('set-done').focus();
+    };
+    $('set-done').onclick = () => { $('settings').hidden = true; };
+    $('gear').hidden = false; $('gear').setAttribute('aria-label', L.settings);
+    $('gear').onclick = () => { if (!window.RR_PAUSE) pause(true); settingsOpen(); };
+    $('pause-set').textContent = L.settings; $('pause-set').onclick = settingsOpen;
+    // The start screen: the game's name, what to do, Play (or go on with a saved game) and
+    // Settings. Not when the game was asked to start at once (from the "anlat" page or the
+    // editor, "go" in the address), nor after settings changed in the middle of a game.
+    const skip = Q.get('go') === '1' || h.includes('go') || (() => { try { const s = sessionStorage.getItem('rr-go'); sessionStorage.removeItem('rr-go'); return !!s; } catch (e) { return false; } })();
+    const startShown = () => !$('start').hidden;
+    if (!skip) {
+      window.RR_PAUSE = true;
+      $('start-name').textContent = RR_CONFIG.name || document.title || 'Rustreal';
+      $('start-what').textContent = (series ? L.level(series.at + 1, series.levels.length) + ' · ' : '') + hint;
+      $('start-go').textContent = L.startGo; $('start-set').textContent = L.settings;
+      $('start').hidden = false; $('start-go').focus();
+      const begin = () => { $('start').hidden = true; window.RR_STARTED = true; window.RR_PAUSE = false; };
+      $('start-go').onclick = begin;
+      $('start-set').onclick = settingsOpen;
+      // A game saved part way: go on with it, or start again.
+      const kept = progress();
+      if (kept && kept.text) {
+        $('start-go').textContent = L.goOn; $('start-new').textContent = L.startNew; $('start-new').hidden = false;
+        $('start-new').onclick = () => { forgetProgress(); begin(); };
+        $('start-go').onclick = () => { begin(); goOnWith(kept.text); };
+      }
+    } else window.RR_STARTED = true;
+    addEventListener('keydown', e => { if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && $('end').hidden && !startShown() && $('settings').hidden) pause(!window.RR_PAUSE); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && $('end').hidden) pause(true); });
     // Saving part way, from the pause screen; and going on with a saved game when it opens.
     $('save-game').textContent = L.saveGame;
@@ -804,32 +868,34 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       };
       wait();
     };
+    // Going on with a saved game: once the game runs, it is handed over (window.RR_LOAD), and
+    // what came of it is said for a few seconds in the small box at the bottom.
+    const goOnWith = text => {
+      const go = (n = 0) => {
+        // The game must be running first.
+        if (!window.RR_GAME) return n < 400 ? setTimeout(() => go(n + 1), 50) : null;
+        window.RR_LOADED = null; window.RR_LOAD = text;
+        const done = (m = 0) => {
+          const r = window.RR_LOADED;
+          if (!r) return m < 60 ? setTimeout(() => done(m + 1), 50) : null;
+          if (r !== 'ok') forgetProgress();
+          $('resume-text').textContent = r === 'ok' ? L.resumed : L.resumeBad;
+          $('resume-go').hidden = $('resume-new').hidden = true; $('resume').hidden = false;
+          setTimeout(() => { $('resume').hidden = true; }, 3500);
+        };
+        done();
+      };
+      go();
+    };
     const kept = progress();
-    if (kept && kept.text) {
+    // With no start screen, a small box asks instead.
+    if (kept && kept.text && skip) {
       const when = new Date(kept.when).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' });
       $('resume-text').textContent = L.resumeAsk(when);
       $('resume-go').textContent = L.resumeGo; $('resume-new').textContent = L.resumeNew;
       $('resume').hidden = false;
       $('resume-new').onclick = () => { forgetProgress(); $('resume').hidden = true; };
-      $('resume-go').onclick = () => {
-        $('resume').hidden = true;
-        const go = (n = 0) => {
-          // The game must be running first.
-          if (!window.RR_GAME) return n < 400 ? setTimeout(() => go(n + 1), 50) : null;
-          window.RR_LOADED = null; window.RR_LOAD = kept.text;
-          const done = (m = 0) => {
-            const r = window.RR_LOADED;
-            if (!r) return m < 60 ? setTimeout(() => done(m + 1), 50) : null;
-            if (r !== 'ok') forgetProgress();
-            // Said for a few seconds in the same box, without its buttons.
-            $('resume-text').textContent = r === 'ok' ? L.resumed : L.resumeBad;
-            $('resume-go').hidden = $('resume-new').hidden = true; $('resume').hidden = false;
-            setTimeout(() => { $('resume').hidden = true; }, 3500);
-          };
-          done();
-        };
-        go();
-      };
+      $('resume-go').onclick = () => { $('resume').hidden = true; goOnWith(kept.text); };
     }
     addEventListener('gamepadconnected', () => { $('msg').textContent = L.pad; });
     poll();
@@ -1125,7 +1191,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (player) next.player = [...player.slice(0, 4), start.at ? start.at[0] : player[4], start.at ? start.at[2] : player[5], ...player.slice(6)];
       return next;
     };
-    const play = () => { location.search = '?lang=' + LANG + '&p=' + encodeURIComponent(JSON.stringify(current())); };
+    const play = () => { location.search = '?lang=' + LANG + '&go=1&p=' + encodeURIComponent(JSON.stringify(current())); };
     // Kept in this browser (the "anlat" page lists them), and as a file to keep anywhere.
     const base = location.pathname.split('/').slice(-2, -1)[0] || '';
     let savedAs = plan.saved || null, saving = false;
@@ -1385,7 +1451,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       c.near = false; c.walkers = Math.min(c.walkers || 20, 20);
     }
     if (m) c.walkers = +m[1];
-    if (h) c.near = h.includes('near');
+    if (h.includes('near')) c.near = true; else if (h.includes('far')) c.near = false;
     if (flat) c.shadows = false;
     window.RR_CONFIG = c;
     if (c.name) document.title = c.name;
@@ -1399,7 +1465,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       b.onclick = () => set(k, c.near); $('btns').append(b);
     }
     const v = document.createElement('button');
-    v.textContent = c.near ? L.farView : L.nearView;
+    v.textContent = c.near ? L.nearView : L.farView;
     v.onclick = () => set(c.walkers, !c.near); $('btns').append(v);
     const sh = document.createElement('button');
     sh.textContent = c.shadows === false ? L.shadowsOff : L.shadowsOn;
