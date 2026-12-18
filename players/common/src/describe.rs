@@ -703,6 +703,142 @@ fn thing_of(w: &Word) -> Option<(&'static str, bool)> {
         .map(|((_, name), zone)| (*name, zone))
 }
 
+/// The game's own numbers that can be told in words: the stems that name each, and its name.
+/// (Gold, money and coins are the gems to collect, so they are not among them.)
+const COUNTED: &[(&[&str], &str)] = &[
+    (&["puan", "skor"], "puan"),
+    (&["yıldız", "yildiz"], "yıldız"),
+];
+
+/// The number a word names, if it names one of the game's own ("puan", "puanda", "altını").
+fn counted(w: &Word) -> Option<&'static str> {
+    COUNTED
+        .iter()
+        .find(|(stems, _)| stems.iter().any(|s| w.text.starts_with(&fold(s))))
+        .map(|(_, n)| *n)
+}
+
+/// A rule about the game's own numbers, told in one part of the story:
+///
+/// - "her robot devirdiğimde 1 puan (kazanayım)": `her devirdi => puan +1`
+/// - "her 30 saniyede 5 altın": `her 30 => altın +5`
+/// - "her devirdiğimde 2 puan kaybedeyim": `her devirdi => puan -2`
+/// - "10 puanda / 10 puana ulaşınca kazanayım": `puan >= 10 => kazan` (or `kaybet`)
+fn counting(w: &[Word], idx: &[usize], used: &mut [bool]) -> Option<ToldRule> {
+    let (ci, name) = idx.iter().find_map(|&i| counted(&w[i]).map(|n| (i, n)))?;
+    let number_before = |i: usize| {
+        (1..=3)
+            .filter_map(|back| i.checked_sub(back))
+            .filter(|&s| w[s].part == w[i].part)
+            .find_map(|s| {
+                number_at(w, s)
+                    .filter(|&(_, len)| s + len == i)
+                    .map(|(n, len)| (s..s + len, n))
+            })
+    };
+    let find = |stems: &[&str]| idx.iter().copied().find(|&i| is(&w[i], stems));
+    // How many, just before the counted word ("10 puan", "on puan"; none: one).
+    let amount = number_before(ci);
+    let n = amount.as_ref().map_or(1, |a| a.1);
+    let every = idx.iter().copied().find(|&i| eq(&w[i], &["her", "herbir"]));
+    let knock = find(&["devir", "düşür", "yık"]);
+    let lose = find(&["kaybet", "kaybed", "eksil", "azal", "düş", "yenil", "öl"]);
+    // Words that only carry the telling: "robot", "kazanayım", "alayım", "olsun".
+    let carry = |x: &Word| {
+        is(
+            x,
+            &[
+                "kazan", "al", "gel", "art", "ekle", "ol", "ver", "topla", "robot", "kişi", "süre",
+            ],
+        ) || eq(x, &["bir", "kez", "defa", "kere", "tane", "zaman", "her"])
+    };
+    // Everything the rule was told with, marked as understood once it is sure.
+    let mut told: Vec<usize> = vec![ci];
+    told.extend(amount.iter().flat_map(|a| a.0.clone()));
+    let rule = if let Some(e) = every {
+        // A clock: "her 30 saniyede", "her dakika".
+        let clock = idx.iter().copied().find_map(|i| {
+            let unit = if is(&w[i], &["saniye", "sn"]) {
+                1.0
+            } else if is(&w[i], &["dakika", "dk"]) {
+                60.0
+            } else {
+                return None;
+            };
+            Some((i, unit, number_before(i)))
+        });
+        let when = match (knock, clock) {
+            (Some(k), _) => {
+                told.push(k);
+                "her devirdi".to_string()
+            }
+            (None, Some((u, unit, k))) => {
+                told.push(u);
+                let times = k.map_or(1, |(r, n)| {
+                    told.extend(r);
+                    n
+                });
+                format!("her {}", (times as f32 * unit).max(1.0))
+            }
+            _ => return None,
+        };
+        told.push(e);
+        told.extend(lose);
+        told.extend(idx.iter().copied().filter(|&i| carry(&w[i])));
+        let sign = if lose.is_some() { "-" } else { "+" };
+        ToldRule {
+            when,
+            then: vec![format!("{name} {sign}{n}")],
+        }
+    } else {
+        // A goal: "10 puanda kazanayım", "100 puana ulaşınca kazan", "0 puanda kaybet".
+        amount.as_ref()?;
+        // "ulaş 30 puan, kazan": the win may be told just after, in the next part.
+        let next: Vec<usize> = (ci..w.len())
+            .filter(|&i| w[i].part == w[ci].part + 1)
+            .take(2)
+            .collect();
+        let win = idx
+            .iter()
+            .chain(&next)
+            .copied()
+            .filter(|&i| i != ci)
+            .find(|&i| is(&w[i], &["kazan", "bitir", "bitsin"]));
+        let lose = lose.or_else(|| {
+            next.iter()
+                .copied()
+                .find(|&i| is(&w[i], &["kaybet", "kaybed", "yenil"]))
+        });
+        let then = match (lose, win) {
+            (Some(l), _) => {
+                told.push(l);
+                "kaybet"
+            }
+            (None, Some(v)) => {
+                told.push(v);
+                "kazan"
+            }
+            _ => return None,
+        };
+        told.extend(idx.iter().copied().filter(|&i| {
+            carry(&w[i]) || is(&w[i], &["ulaş", "eriş", "topla", "yap", "bul", "gel"])
+        }));
+        let cmp = if then == "kaybet" && n == 0 {
+            "<="
+        } else {
+            ">="
+        };
+        ToldRule {
+            when: format!("{name} {cmp} {n}"),
+            then: vec![then.to_string()],
+        }
+    };
+    for i in told {
+        used[i] = true;
+    }
+    Some(rule)
+}
+
 /// People to talk to, by the stems their names begin with.
 const PEOPLE: &[(&str, &str)] = &[
     ("bekçi", "bekçi"),
@@ -772,6 +908,14 @@ fn story(
         for &(i, n, z) in &named {
             used[i] = true;
             add(&mut things, n, z);
+        }
+        // Numbers of the game's own, told in words: "her robot devirdiğimde 1 puan", "her 30
+        // saniyede 5 altın", "10 puanda kazanayım".
+        if let Some(rule) = counting(w, &idx, used) {
+            rules.push(rule);
+            // What is told after it (chasers, weather) is about the whole game, not this rule.
+            last = None;
+            continue;
         }
         // Someone to talk to: "bekçiyle konuş", "talk to the guard" (and what they say, in
         // quotes).
@@ -1114,7 +1258,7 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         .map(|(_, look)| *look)
     });
     let (things, rules) = story(&w, &mut used, lines);
-    let ruled = !things.is_empty();
+    let ruled = !things.is_empty() || !rules.is_empty();
     p.things = things;
     p.rules = rules;
     let mut notes: Vec<String> = Vec::new();
@@ -1627,6 +1771,32 @@ fn told_when(w: &str, l: Lang) -> String {
             }
         }
         Some(("süre", "0")) => l.pick("başta", "at the start", "на початку").into(),
+        _ if w == "her devirdi" => l
+            .pick(
+                "her robot devrildiğinde",
+                "each time a walker is knocked down",
+                "щоразу, як когось збито",
+            )
+            .into(),
+        Some(("her", n)) => match l {
+            Lang::Tr => format!("her {n} saniyede"),
+            Lang::En => format!("every {n} seconds"),
+            Lang::Uk => format!("кожні {n} с"),
+        },
+        _ if w
+            .split(' ')
+            .nth(1)
+            .is_some_and(|c| [">=", "<=", "<", ">", "="].contains(&c)) =>
+        {
+            let p: Vec<&str> = w.split(' ').collect();
+            let thing = thing_name(p[0], l);
+            match (l, p[1]) {
+                (Lang::Tr, ">=") => format!("{thing} {} olunca", p[2]),
+                (Lang::En, ">=") => format!("on reaching {} {thing}", p[2]),
+                (Lang::Uk, ">=") => format!("коли {thing}: {}", p[2]),
+                _ => format!("{thing} {} {}", p[1], p[2]),
+            }
+        }
         _ if w == "hepsi" => l
             .pick(
                 "hepsi alınınca",
@@ -1640,6 +1810,22 @@ fn told_when(w: &str, l: Lang) -> String {
 
 /// What a rule does, said plainly.
 fn told_do(d: &str, l: Lang) -> String {
+    // A number of the game's own changed: "puan +1".
+    if let Some((name, by)) = d.split_once(' ')
+        && COUNTED.iter().any(|(_, n)| *n == name)
+        && by.starts_with(['+', '-'])
+    {
+        let thing = thing_name(name, l);
+        let (up, n) = (by.starts_with('+'), by.trim_start_matches(['+', '-']));
+        return match (l, up) {
+            (Lang::Tr, true) => format!("{n} {thing} kazanırsın"),
+            (Lang::Tr, false) => format!("{n} {thing} kaybedersin"),
+            (Lang::En, true) => format!("you get {n} {thing}"),
+            (Lang::En, false) => format!("you lose {n} {thing}"),
+            (Lang::Uk, true) => format!("ти отримуєш {thing}: {n}"),
+            (Lang::Uk, false) => format!("ти втрачаєш {thing}: {n}"),
+        };
+    }
     match d.split_once(' ') {
         Some(("göster", n)) => {
             let n = thing_name(n, l);
@@ -2780,6 +2966,105 @@ mod tests {
             assert!(p.settings().contains("\"base\":\"alan\"") || p.base.name() == "alan");
         }
         assert!(describe("boş bir alanda").summary()[0].starts_with("Boş, düz bir alan"));
+    }
+
+    #[test]
+    fn numbers_told_in_words() {
+        let p = describe(
+            "Her robot devirdiğimde 1 puan kazanayım, 10 puanda kazanayım. Zombiler kovalasın.",
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "her devirdi" && r.then == ["puan +1"]),
+            "{:?}",
+            p.rules
+        );
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "puan >= 10" && r.then == ["kazan"]),
+            "{:?}",
+            p.rules
+        );
+        let sum = p.summary().join("\n");
+        assert!(
+            sum.contains("her robot devrildiğinde → 1 puan kazanırsın"),
+            "{sum}"
+        );
+        assert!(
+            sum.contains("puan 10 olunca → kazanırsın") || sum.contains("puan 10 olunca"),
+            "{sum}"
+        );
+        // The players read the rules it makes.
+        let set = p.settings();
+        assert!(set.contains("rule her devirdi => puan +1"), "{set}");
+        let p = describe("her 30 saniyede 5 yıldız gelsin, 100 yıldıza ulaşınca kazan");
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "her 30" && r.then == ["yıldız +5"]),
+            "{:?}",
+            p.rules
+        );
+        assert!(
+            p.rules.iter().any(|r| r.when == "yıldız >= 100"),
+            "{:?}",
+            p.rules
+        );
+        // Gold and money are gems to collect, as before.
+        let p = describe("20 altın topla");
+        assert!(p.rules.is_empty() && p.unknown.is_empty(), "{:?}", p.rules);
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let p = describe("her devirdiğimde 2 puan kaybedeyim");
+        assert!(
+            p.rules.iter().any(|r| r.then == ["puan -2"]),
+            "{:?}",
+            p.rules
+        );
+        // English and Ukrainian.
+        let (p, _) = describe_in(
+            "Each time I knock someone down I get a point; reach 10 points to win.",
+            Some(Lang::En),
+        );
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "her devirdi" && r.then == ["puan +1"]),
+            "{:?} {:?}",
+            p.rules,
+            p.unknown
+        );
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "puan >= 10" && r.then == ["kazan"]),
+            "{:?}",
+            p.rules
+        );
+        assert!(
+            p.summary_in(Lang::En)
+                .join("\n")
+                .contains("you get 1 points")
+        );
+        let (p, _) = describe_in(
+            "Кожні 20 секунд 3 очки; набери 30 очок, щоб перемогти.",
+            Some(Lang::Uk),
+        );
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "her 20" && r.then == ["puan +3"]),
+            "{:?} {:?}",
+            p.rules,
+            p.unknown
+        );
+        assert!(
+            p.rules.iter().any(|r| r.when == "puan >= 30"),
+            "{:?}",
+            p.rules
+        );
     }
 
     #[test]

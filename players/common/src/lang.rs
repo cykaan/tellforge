@@ -310,6 +310,16 @@ const EN: &[(&str, &str, Kind)] = &[
     ("after", "", Kind::When),
     ("if", "", Kind::When),
     ("soon", "", Kind::Drop),
+    // Numbers of the game's own: points, gold, money, stars; and what changes them.
+    ("every", "her", Kind::Plain),
+    ("each", "her", Kind::Plain),
+    ("point", "puan", Kind::Plain),
+    ("score", "puan", Kind::Plain),
+    ("star", "yıldız", Kind::Plain),
+    ("knock", "devir", Kind::Plain),
+    ("knocked", "devir", Kind::Plain),
+    ("topple", "devir", Kind::Plain),
+    ("earn", "kazan", Kind::Plain),
     // An empty field to build on.
     ("field", "çayır", Kind::Plain),
     ("meadow", "çayır", Kind::Plain),
@@ -493,8 +503,6 @@ const EN_DROP: &[&str] = &[
     "some",
     "any",
     "all",
-    "every",
-    "each",
     "this",
     "that",
     "these",
@@ -546,6 +554,9 @@ const EN_DROP: &[&str] = &[
     "i'd",
     "i'll",
     "able",
+    "someone",
+    "somebody",
+    "down",
     "try",
     "keep",
     "start",
@@ -579,6 +590,19 @@ const EN_DROP: &[&str] = &[
 /// says in Turkish, its kind. Longer beginnings come first where two would both fit.
 const UK: &[(&str, &str, Kind)] = &[
     ("луг", "çayır", Kind::Plain),
+    // Numbers of the game's own.
+    ("кожн", "her", Kind::Plain),
+    ("очк", "puan", Kind::Plain),
+    ("очок", "puan", Kind::Plain),
+    ("бал", "puan", Kind::Plain),
+    ("зірк", "yıldız", Kind::Plain),
+    ("зірок", "yıldız", Kind::Plain),
+    ("збив", "devir", Kind::Plain),
+    ("збий", "devir", Kind::Plain),
+    ("збит", "devir", Kind::Plain),
+    ("набер", "ulaş", Kind::Plain),
+    ("набра", "ulaş", Kind::Plain),
+    ("отрима", "kazan", Kind::Plain),
     // People to talk to, and doors that need a key.
     ("потріб", "gerek", Kind::Plain),
     ("замкнен", "kilitli", Kind::Plain),
@@ -1317,6 +1341,10 @@ pub fn thing_name(name: &str, lang: Lang) -> String {
         ("köylü", "villager", "селянин"),
         ("doktor", "doctor", "лікар"),
         ("yaşlı", "elder", "старець"),
+        ("puan", "points", "очки"),
+        ("altın", "gold", "золото"),
+        ("para", "money", "гроші"),
+        ("yıldız", "stars", "зірки"),
     ];
     match NAMES.iter().find(|n| n.0 == name) {
         Some((tr, en, uk)) => lang.pick(tr, en, uk).to_string(),
