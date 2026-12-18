@@ -26,6 +26,19 @@ const COAST: f32 = 3.0;
 /// Front to back wheels, metres, and how far the front wheels turn (about tan 35°).
 const WHEELBASE: f32 = 2.6;
 const STEER: f32 = 0.7;
+/// How hard the tyres hold the road sideways, metres per second each second: turning harder than
+/// this slides the car (a little over it at full lock and top speed, more with run).
+const GRIP: f32 = 10.0;
+/// Sliding sideways faster than this (metres per second) rolls the car over; tripping on
+/// something (a kerb it cannot go over, a wall) rolls it from `TRIP`.
+pub const ROLL_SLIDE: f32 = 8.0;
+const TRIP: f32 = 3.0;
+/// Rolling or lying on its roof it slides to a stop, metres per second each second.
+const SCRAPE: f32 = 7.0;
+const FALL: f32 = 9.8;
+/// Skid marks kept on the ground (the oldest go first), and how far apart, metres.
+pub const MARKS: usize = 400;
+const MARK_EVERY: f32 = 0.35;
 /// How near the character must stand to a car's side to get in, metres.
 pub const REACH: f32 = 1.8;
 /// A car is this long and wide, metres (its body; see `car_mesh`).
@@ -49,6 +62,39 @@ pub struct Car {
     /// Taken by the player's character: it drives it, or left it parked. It no longer goes its
     /// own way.
     pub kept: bool,
+    /// How it moves when driven: sliding, rolling, in the air.
+    pub ride: Ride,
+}
+
+/// A driven car's own motion, past going where it points: its tyres slide when it turns harder
+/// than they hold, a hard slide rolls it over (it may land on its wheels or on its roof), it
+/// leaves the ground over a crest and bounces off what it runs into.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ride {
+    /// Which way and how fast it goes (x, z), metres per second.
+    pub vel: [f32; 2],
+    /// Going up (metres per second), and whether it is off the ground.
+    pub vy: f32,
+    pub air: bool,
+    /// Turned over about its length (radians, 0 on its wheels, π on its roof) and how fast.
+    pub roll: f32,
+    pub spin: f32,
+    /// Its nose up (radians) and its lean in a turn (radians, as it is drawn).
+    pub pitch: f32,
+    pub lean: f32,
+    /// Sliding sideways just now, metres per second.
+    pub slide: f32,
+    /// On its roof: it no longer drives.
+    pub wrecked: bool,
+    /// Metres gone since the last skid mark.
+    marked: f32,
+}
+
+impl Ride {
+    /// Rolling over just now (not yet come to rest).
+    pub fn rolling(&self) -> bool {
+        self.spin != 0.0
+    }
 }
 
 /// The cars and the roads they drive on.
@@ -61,6 +107,9 @@ pub struct Traffic {
     wide: Vec<bool>,
     finder: Finder,
     seed: u64,
+    /// Skid marks: where (x, y, z) and which way (radians), a ring of `MARKS`.
+    marks: Vec<[f32; 4]>,
+    next_mark: usize,
 }
 
 /// How many colours cars come in (one mesh each).
@@ -98,6 +147,8 @@ impl Traffic {
             wide,
             finder: Finder::default(),
             seed: seed | 1,
+            marks: Vec::new(),
+            next_mark: 0,
         };
         if cells.is_empty() {
             return t;
@@ -124,6 +175,7 @@ impl Traffic {
                 paint: k % PAINTS,
                 waited: 0.0,
                 kept: false,
+                ride: Ride::default(),
             });
         }
         t
@@ -363,13 +415,17 @@ impl Traffic {
         if let Some(c) = self.cars.get_mut(i) {
             c.kept = true;
             c.speed = c.speed.min(2.0);
+            if !c.ride.wrecked && !c.ride.rolling() {
+                c.ride.vel = [c.yaw.sin() * c.speed, c.yaw.cos() * c.speed];
+            }
         }
     }
 
     /// Drives car `i` `dt` seconds on: `gas` forward (below 0, brake then back), `steer` to the
     /// right (-1 to 1), `fast` for top speed. It stays on `ground` (where people can walk: roads,
-    /// squares, open land) and stops against anything else, and against the other cars. Returns
-    /// how fast it was going when it ran into something, or 0.
+    /// squares, open land) and bounces off anything else, and off the other cars. Turning hard
+    /// at speed it slides; sliding too hard, or into something, it rolls over; over a crest it
+    /// leaves the ground. Returns how hard it hit something (metres per second), or 0.
     pub fn drive(
         &mut self,
         i: usize,
@@ -387,55 +443,34 @@ impl Traffic {
             .filter(|&(k, _)| k != i)
             .map(|(_, c)| c.pos)
             .collect();
+        let mut hit = 0.0f32;
+        let mut marks = Vec::new();
         let Some(c) = self.cars.get_mut(i) else {
             return 0.0;
         };
-        let top = if fast { DRIVE_FAST } else { DRIVE_TOP };
-        let toward = |v: f32, to: f32, by: f32| v + (to - v).clamp(-by, by);
-        c.speed = if gas > 0.1 {
-            if c.speed < -0.2 {
-                toward(c.speed, 0.0, DRIVE_BRAKE * dt)
-            } else {
-                toward(c.speed, top * gas.min(1.0), DRIVE_GAS * dt)
-            }
-        } else if gas < -0.1 {
-            if c.speed > 0.2 {
-                toward(c.speed, 0.0, DRIVE_BRAKE * dt)
-            } else {
-                toward(c.speed, -REVERSE * (-gas).min(1.0), DRIVE_GAS * dt)
-            }
-        } else {
-            toward(c.speed, 0.0, COAST * dt)
-        };
-        // Like a car: it turns only while it moves, tighter when slow, the other way backwards.
-        let rate = (c.speed / WHEELBASE * STEER).clamp(-2.2, 2.2);
-        c.yaw -= steer.clamp(-1.0, 1.0) * rate * dt;
-        let step = c.speed * dt;
-        let next = [c.pos[0] + c.yaw.sin() * step, c.pos[1] + c.yaw.cos() * step];
-        // Its front (or back, going backwards) corners must be on the ground, and clear of cars.
-        let ahead = if c.speed >= 0.0 { 1.0 } else { -1.0 } * LENGTH / 2.0;
-        let (s, co) = c.yaw.sin_cos();
-        let corner = |side: f32| {
-            [
-                next[0] + s * ahead + co * side,
-                next[1] + co * ahead - s * side,
-            ]
-        };
-        let open = [-WIDTH / 2.0, 0.0, WIDTH / 2.0]
-            .iter()
-            .all(|&side| ground.height_at(corner(side)).is_some())
-            && others.iter().all(|o| dist(*o, next) > LENGTH * 0.9);
-        if open {
-            c.pos = next;
-            if let Some(y) = ground.height_at(next) {
-                c.y = y;
-            }
-            0.0
-        } else {
-            let was = c.speed.abs();
-            c.speed = 0.0;
-            was
+        // Small steps, so a fast car neither passes through a wall nor shakes on a slope.
+        let n = (dt / 0.02).ceil().max(1.0);
+        for _ in 0..n as usize {
+            hit = hit.max(ride_step(
+                c,
+                dt / n,
+                gas,
+                steer,
+                fast,
+                ground,
+                &others,
+                &mut marks,
+            ));
         }
+        for m in marks {
+            if self.marks.len() < MARKS {
+                self.marks.push(m);
+            } else {
+                self.marks[self.next_mark] = m;
+            }
+            self.next_mark = (self.next_mark + 1) % MARKS;
+        }
+        hit
     }
 
     /// Where the character gets out of car `i`: beside it (the left, else the right, else behind),
@@ -443,6 +478,9 @@ impl Traffic {
     pub fn get_out(&mut self, i: usize, ground: &NavGrid) -> Option<[f32; 2]> {
         let c = self.cars.get_mut(i)?;
         c.speed = 0.0;
+        if !c.ride.rolling() {
+            c.ride.vel = [0.0; 2];
+        }
         let (s, co) = c.yaw.sin_cos();
         let side = WIDTH / 2.0 + 0.8;
         let back = LENGTH / 2.0 + 0.8;
@@ -482,25 +520,308 @@ impl Traffic {
 
     /// Where the cars are and how they move (x, z each), for people to keep clear of.
     pub fn moving(&self) -> impl Iterator<Item = ([f32; 2], [f32; 2])> + '_ {
-        self.cars
-            .iter()
-            .map(|c| (c.pos, [c.yaw.sin() * c.speed, c.yaw.cos() * c.speed]))
+        self.cars.iter().map(|c| {
+            let v = if c.kept {
+                c.ride.vel
+            } else {
+                [c.yaw.sin() * c.speed, c.yaw.cos() * c.speed]
+            };
+            (c.pos, v)
+        })
     }
 
-    /// Each car of `paint` as a matrix (16 floats), appended to `out`.
+    /// Each car of `paint` as a matrix (16 floats), appended to `out`; `PAINTS` for the skid marks.
     pub fn instances(&self, paint: usize, out: &mut Vec<f32>) {
+        if paint == PAINTS {
+            for m in &self.marks {
+                let at = Vec3::new(m[0], m[1] + 0.03, m[2]);
+                out.extend(
+                    Mat4::from_rotation_translation(Quat::from_rotation_y(m[3]), at)
+                        .to_cols_array(),
+                );
+            }
+            return;
+        }
         for c in self.cars.iter().filter(|c| c.paint == paint) {
-            let m = Mat4::from_rotation_translation(
-                Quat::from_rotation_y(c.yaw),
-                Vec3::new(c.pos[0], c.y, c.pos[1]),
-            );
-            out.extend(m.to_cols_array());
+            out.extend(c.matrix().to_cols_array());
         }
     }
 
     pub fn count(&self, paint: usize) -> usize {
+        if paint == PAINTS {
+            return self.marks.len();
+        }
         self.cars.iter().filter(|c| c.paint == paint).count()
     }
+
+    /// How many matrices `instances` may give for one paint at most.
+    pub fn most(&self) -> usize {
+        self.cars.len().max(MARKS)
+    }
+}
+
+impl Car {
+    /// Where it is and how it is turned: on its heading, then tipped over (nose up, rolled,
+    /// leaning in a turn) about its middle, and lifted so that it rests on its lowest corner.
+    pub fn matrix(&self) -> Mat4 {
+        let r = &self.ride;
+        let tip = Quat::from_rotation_x(-r.pitch) * Quat::from_rotation_z(r.roll + r.lean);
+        let mid = Vec3::new(0.0, 0.75, 0.0);
+        // The lowest corner of its box once tipped: lift it to stand there, not sink.
+        let mut low = 0.0f32;
+        for x in [-WIDTH / 2.0, WIDTH / 2.0] {
+            for y in [0.0, 1.5] {
+                for z in [-LENGTH / 2.0, LENGTH / 2.0] {
+                    low = low.min((tip * (Vec3::new(x, y, z) - mid) + mid).y);
+                }
+            }
+        }
+        let lift = -low;
+        Mat4::from_rotation_translation(
+            Quat::from_rotation_y(self.yaw),
+            Vec3::new(self.pos[0], self.y + lift, self.pos[1]),
+        ) * Mat4::from_translation(mid)
+            * Mat4::from_quat(tip)
+            * Mat4::from_translation(-mid)
+    }
+}
+
+/// One small step of a driven car (see `Traffic::drive`). Skid marks it leaves go to `marks`.
+#[allow(clippy::too_many_arguments)]
+fn ride_step(
+    c: &mut Car,
+    dt: f32,
+    gas: f32,
+    steer: f32,
+    fast: bool,
+    ground: &NavGrid,
+    others: &[[f32; 2]],
+    marks: &mut Vec<[f32; 4]>,
+) -> f32 {
+    let toward = |v: f32, to: f32, by: f32| v + (to - v).clamp(-by, by);
+    let r = &mut c.ride;
+    let (s, co) = c.yaw.sin_cos();
+    // Ahead, and to the right (steering right turns it that way, see below).
+    let fwd = [s, co];
+    let right = [-co, s];
+    let mut f = r.vel[0] * fwd[0] + r.vel[1] * fwd[1];
+    let mut side = r.vel[0] * right[0] + r.vel[1] * right[1];
+    let on_wheels = !r.air && !r.rolling() && !r.wrecked;
+    let mut braking = false;
+    if on_wheels {
+        let top = if fast { DRIVE_FAST } else { DRIVE_TOP };
+        f = if gas > 0.1 {
+            if f < -0.2 {
+                braking = true;
+                toward(f, 0.0, DRIVE_BRAKE * dt)
+            } else {
+                toward(f, top * gas.min(1.0), DRIVE_GAS * dt)
+            }
+        } else if gas < -0.1 {
+            if f > 0.2 {
+                braking = f > 6.0;
+                toward(f, 0.0, DRIVE_BRAKE * dt)
+            } else {
+                toward(f, -REVERSE * (-gas).min(1.0), DRIVE_GAS * dt)
+            }
+        } else {
+            toward(f, 0.0, COAST * dt)
+        };
+        // Like a car: it turns only while it moves, tighter when slow, the other way backwards;
+        // at speed no tighter than a little past what the tyres hold, so a hard turn slides.
+        let most = (GRIP * if fast { 1.7 } else { 1.3 } / f.abs().max(0.1)).min(2.2);
+        // Sliding, the front tyres hold less too: it turns less, so a slide settles (a little
+        // sideways normally, hard with run).
+        let rate = (f / WHEELBASE * STEER).clamp(-most, most)
+            / (1.0 + side.abs() / if fast { 18.0 } else { 3.0 });
+        c.yaw -= steer.clamp(-1.0, 1.0) * rate * dt;
+        // The car turned under its motion: what went ahead now goes partly sideways.
+        let (s2, co2) = c.yaw.sin_cos();
+        let v = [fwd[0] * f + right[0] * side, fwd[1] * f + right[1] * side];
+        let (fwd2, right2) = ([s2, co2], [-co2, s2]);
+        f = v[0] * fwd2[0] + v[1] * fwd2[1];
+        side = v[0] * right2[0] + v[1] * right2[1];
+        // The tyres take the sideways part back, as far as they hold; a slide scrubs speed.
+        let held = GRIP * dt;
+        let slid = (side.abs() - held).max(0.0);
+        side = side.signum() * slid;
+        f = toward(f, 0.0, slid.min(4.0) * 0.35 * dt);
+        r.lean = toward(
+            r.lean,
+            (-steer * f * rate * 0.004).clamp(-0.08, 0.08),
+            dt * 0.6,
+        );
+        r.vel = [
+            fwd2[0] * f + right2[0] * side,
+            fwd2[1] * f + right2[1] * side,
+        ];
+        if side.abs() > ROLL_SLIDE {
+            start_roll(r, side);
+        }
+    } else {
+        // Rolling, on its roof, or in the air: no say in where it goes. On the ground it scrapes.
+        if !r.air {
+            let sp = r.vel[0].hypot(r.vel[1]);
+            let by = if r.rolling() { SCRAPE * 1.4 } else { SCRAPE } * dt;
+            let k = if sp > 1e-3 {
+                (sp - by).max(0.0) / sp
+            } else {
+                0.0
+            };
+            r.vel = [r.vel[0] * k, r.vel[1] * k];
+        }
+        r.lean = toward(r.lean, 0.0, dt);
+    }
+    r.slide = side.abs();
+    // Rolling: as fast as it slides along, till it slows; then it settles on wheels or roof.
+    if r.rolling() {
+        let sp = r.vel[0].hypot(r.vel[1]);
+        r.spin = r.spin.signum() * (sp / 3.0).clamp(2.0, 6.0);
+        r.roll += r.spin * dt;
+        // Once over it goes at least onto its roof: a car tipped past its side does not stand
+        // up again by itself.
+        if sp < 2.5 && !r.air && r.roll.abs() > std::f32::consts::PI * 0.8 {
+            r.spin = 0.0;
+        }
+    } else if r.roll != 0.0 {
+        let half = std::f32::consts::PI;
+        let rest = (r.roll / half).round() * half;
+        r.roll = toward(r.roll, rest, dt * 4.0);
+        if r.roll == rest {
+            let up = (rest / half).round() as i64 % 2 == 0;
+            r.wrecked = !up;
+            r.roll = if up { 0.0 } else { half };
+        }
+    }
+    // Where it goes: clear of the edge of the ground (all four corners) and of other cars.
+    let step = [r.vel[0] * dt, r.vel[1] * dt];
+    let next = [c.pos[0] + step[0], c.pos[1] + step[1]];
+    let (s, co) = c.yaw.sin_cos();
+    let corner = |p: [f32; 2], a: f32, b: f32| [p[0] + s * a + co * b, p[1] + co * a - s * b];
+    let (hl, hw) = (LENGTH / 2.0, WIDTH / 2.0);
+    // (A corner already off the ground, as a car parked over a kerb has, does not hold it.)
+    let open = [
+        (hl, hw),
+        (hl, -hw),
+        (-hl, hw),
+        (-hl, -hw),
+        (hl, 0.0),
+        (-hl, 0.0),
+    ]
+    .iter()
+    .all(|&(a, b)| {
+        ground.height_at(corner(next, a, b)).is_some()
+            || ground.height_at(corner(c.pos, a, b)).is_none()
+    }) && others.iter().all(|o| dist(*o, next) > LENGTH * 0.9);
+    let mut hit = 0.0;
+    if open {
+        let gone = step[0].hypot(step[1]);
+        c.pos = next;
+        // Up and down: on the ground it follows it, unless the ground falls away faster than it
+        // would fall (over a crest at speed): then it flies.
+        let below = ground.height_at(next).unwrap_or(c.y);
+        if r.air {
+            r.vy -= FALL * dt;
+            c.y += r.vy * dt;
+            if c.y <= below {
+                hit = (-r.vy - 4.0).max(0.0);
+                c.y = below;
+                r.vy = 0.0;
+                r.air = false;
+                // Landing hard while sliding trips it over.
+                if r.slide > TRIP && hit > 0.0 && !r.rolling() {
+                    start_roll(r, side);
+                }
+            }
+        } else {
+            let climb = (below - c.y) / dt.max(1e-4);
+            // (How fast it climbs, smoothed: a kerb is a bump, not a ramp to fly off.)
+            if climb < r.vy - FALL * dt * 1.5 && r.vy > 2.5 {
+                r.air = true;
+                r.vy -= FALL * dt;
+                c.y += r.vy * dt;
+            } else {
+                r.vy += (climb.clamp(-20.0, 20.0) - r.vy) * (dt * 8.0).min(1.0);
+                c.y = below;
+            }
+        }
+        // Nose up or down: along the ground, or as it flies.
+        let along = |a: f32| ground.height_at([next[0] + s * a, next[1] + co * a]);
+        let want = if r.air {
+            (r.vy / f.abs().max(4.0)).atan() * 0.6
+        } else {
+            match (along(hl), along(-hl)) {
+                (Some(a), Some(b)) => ((a - b) / LENGTH).atan(),
+                _ => 0.0,
+            }
+        };
+        r.pitch = toward(r.pitch, want, dt * 2.5);
+        // Skid marks from the back wheels while it slides or brakes hard on the ground.
+        if !r.air && !r.wrecked && (r.slide > 2.0 || braking || r.rolling()) {
+            r.marked += gone;
+            if r.marked > MARK_EVERY {
+                r.marked = 0.0;
+                let way = r.vel[0].atan2(r.vel[1]);
+                for b in [-0.75, 0.75] {
+                    let p = [c.pos[0] - s * 1.3 + co * b, c.pos[1] - co * 1.3 - s * b];
+                    let y = ground.height_at(p).unwrap_or(c.y);
+                    marks.push([p[0], y, p[1], way]);
+                }
+            }
+        } else {
+            r.marked = MARK_EVERY;
+        }
+    } else {
+        // It runs into something: it bounces back off it, a little; sliding into it sideways
+        // trips it over.
+        let sp = r.vel[0].hypot(r.vel[1]);
+        hit = sp;
+        if r.slide > TRIP && !r.rolling() && !r.wrecked {
+            start_roll(r, side);
+            r.vel = [-r.vel[0] * 0.2, -r.vel[1] * 0.2];
+        } else {
+            r.vel = [-r.vel[0] * 0.3, -r.vel[1] * 0.3];
+        }
+    }
+    c.speed = r.vel[0] * c.yaw.sin() + r.vel[1] * c.yaw.cos();
+    hit
+}
+
+/// The car starts rolling over, the way it slides (`side`, to the right above 0): it hops up.
+fn start_roll(r: &mut Ride, side: f32) {
+    r.spin = if side > 0.0 { 1.0 } else { -1.0 } * 3.0;
+    if !r.air {
+        r.air = true;
+        r.vy = 2.5;
+    }
+}
+
+/// A skid mark on the ground: a dark strip, facing +z (vertices as `car_mesh`'s).
+pub fn mark_mesh() -> Vec<f32> {
+    let mut v = Vec::new();
+    for c in crate::effects::cube([0.02, 0.02, 0.02]).as_chunks::<9>().0 {
+        v.extend((Vec3::new(c[0], c[1], c[2]) * Vec3::new(0.24, 0.01, 0.5)).to_array());
+        v.extend_from_slice(&c[3..9]);
+    }
+    v
+}
+
+/// The meshes `instances` draws, by paint: the cars', then the skid marks'.
+pub fn meshes() -> Vec<Vec<f32>> {
+    let mut m: Vec<Vec<f32>> = COLOURS.iter().map(|p| car_mesh(*p)).collect();
+    m.push(mark_mesh());
+    m
+}
+
+/// Gas and steering from the page's input, which shortens a push on two keys at once (W and D) to
+/// length 1, as walking wants: a car wants both whole (full gas and full lock).
+pub fn whole(ahead: f32, right: f32) -> (f32, f32) {
+    let most = ahead.abs().max(right.abs());
+    if most < 1e-4 {
+        return (ahead, right);
+    }
+    let k = (ahead.hypot(right) / most).min(1.5);
+    ((ahead * k).clamp(-1.0, 1.0), (right * k).clamp(-1.0, 1.0))
 }
 
 /// The colours cars come in.
@@ -704,6 +1025,7 @@ mod tests {
         }
         let yaw = t.cars[0].yaw;
         t.cars[0].speed = 0.0;
+        t.cars[0].ride.vel = [0.0; 2];
         t.drive(0, 0.05, 0.0, 1.0, false, &g);
         assert_eq!(t.cars[0].yaw, yaw);
         // At the edge of the ground it stops.
@@ -768,5 +1090,128 @@ mod tests {
             dx.abs() >= WIDTH / 2.0 + 0.34 || dz.abs() >= LENGTH / 2.0 + 0.34,
             "{p:?}"
         );
+    }
+
+    /// Open flat ground, 200 m square; `ramp` raises a strip across it (z from 60 to 80 rises to
+    /// 4 m, then a drop).
+    fn field(ramp: bool) -> NavGrid {
+        let (w, h) = (200, 200);
+        let mut heights = vec![0.0; w * h];
+        if ramp {
+            for z in 60..80 {
+                for x in 0..w {
+                    heights[z * w + x] = (z - 60) as f32 * 0.2;
+                }
+            }
+        }
+        NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w,
+            h,
+            max_step: 0.4,
+            heights,
+        }
+    }
+
+    fn driven(g: &NavGrid, at: [f32; 2]) -> Traffic {
+        let mut t = Traffic::new(g, &vec![0u8; (g.w * g.h).div_ceil(8)], 0, 3);
+        t.cars.push(Car {
+            pos: at,
+            y: 0.0,
+            yaw: 0.0,
+            speed: 0.0,
+            way: Vec::new(),
+            next: 0,
+            paint: 0,
+            waited: 0.0,
+            kept: false,
+            ride: Ride::default(),
+        });
+        t.take(0);
+        t
+    }
+
+    #[test]
+    fn two_keys_at_once_are_full_gas_and_full_lock() {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let (g, s) = whole(h, h);
+        assert!((g - 1.0).abs() < 1e-5 && (s - 1.0).abs() < 1e-5);
+        assert_eq!(whole(1.0, 0.0), (1.0, 0.0));
+        assert_eq!(whole(0.0, 0.0), (0.0, 0.0));
+        let (g, s) = whole(0.4, -0.2);
+        assert!((g - 0.4472).abs() < 1e-3 && (s + 0.2236).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_hard_turn_slides_a_harder_one_rolls_it_and_a_ramp_throws_it() {
+        let g = field(false);
+        let mut t = driven(&g, [100.0, 20.0]);
+        // Slowly, a full turn holds the road: no sliding, no marks.
+        for _ in 0..40 {
+            t.drive(0, 0.05, 0.4, 1.0, false, &g);
+            assert!(t.cars[0].ride.slide < 1.0, "{}", t.cars[0].ride.slide);
+        }
+        assert_eq!(t.count(PAINTS), 0);
+        // At top speed with run, a full turn slides it and leaves marks.
+        let mut t = driven(&g, [100.0, 20.0]);
+        for _ in 0..80 {
+            t.drive(0, 0.05, 1.0, 0.0, true, &g);
+        }
+        let mut most = 0.0f32;
+        for _ in 0..12 {
+            t.drive(0, 0.05, 1.0, 1.0, true, &g);
+            most = most.max(t.cars[0].ride.slide);
+        }
+        assert!(most > 2.0, "slid {most}");
+        assert!(t.count(PAINTS) > 2);
+        let mut out = Vec::new();
+        t.instances(PAINTS, &mut out);
+        assert_eq!(out.len(), t.count(PAINTS) * 16);
+        // Kept on, the slide grows till it rolls over; it comes to rest on wheels or roof.
+        let mut rolled = false;
+        for _ in 0..200 {
+            // (Hands off once it rolls: on its wheels again it would drive on.)
+            let gas = if rolled { 0.0 } else { 1.0 };
+            t.drive(0, 0.05, gas, gas, true, &g);
+            rolled |= t.cars[0].ride.rolling();
+        }
+        let r = t.cars[0].ride;
+        assert!(rolled, "{r:?}");
+        assert!(!r.rolling() && !r.air, "{r:?}");
+        assert!(r.roll == 0.0 || r.wrecked, "{r:?}");
+        assert!(r.vel[0].hypot(r.vel[1]) < 3.0, "{r:?}");
+        // On its roof it no longer drives.
+        if r.wrecked {
+            let at = t.cars[0].pos;
+            for _ in 0..40 {
+                t.drive(0, 0.05, 1.0, 0.0, false, &g);
+            }
+            assert!(dist(at, t.cars[0].pos) < 1.0);
+            let m = t.cars[0].matrix();
+            assert!(m.transform_vector3(Vec3::Y).y < -0.9, "upside down");
+        }
+        // Fast up a ramp and off its end: it flies, then lands further on.
+        let g = field(true);
+        let mut t = driven(&g, [100.0, 10.0]);
+        let mut flew = false;
+        let mut top = 0.0f32;
+        for _ in 0..200 {
+            t.drive(0, 0.05, 1.0, 0.0, true, &g);
+            let c = &t.cars[0];
+            if c.ride.air {
+                flew = true;
+                top = top.max(c.y - g.height_at(c.pos).unwrap());
+            }
+        }
+        assert!(flew && top > 1.0, "top {top}");
+        assert!(!t.cars[0].ride.air && t.cars[0].pos[1] > 100.0);
+        // A wall straight ahead: it bounces back a little, not through it.
+        let mut t = driven(&g, [100.0, 180.0]);
+        let mut hit = 0.0f32;
+        for _ in 0..60 {
+            hit = hit.max(t.drive(0, 0.05, 1.0, 0.0, false, &g));
+        }
+        assert!(hit > 2.0 && t.cars[0].pos[1] < 200.0 - LENGTH / 2.0);
     }
 }

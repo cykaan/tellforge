@@ -636,6 +636,10 @@ struct App {
     script: Option<(rr_play::script::Script, Part, Part, [usize; 2])>,
     /// Walkers knocked down since the rules last looked.
     knocked_now: u32,
+    /// Seconds till the tyres squeal again, and whether the driven car was rolling and on its
+    /// roof (to hear and tell when that starts).
+    squeal: f32,
+    rolled: (bool, bool),
     /// The bag and task list last told to the page (it is told again only on a change).
     board: String,
     /// A shot's streak (from, to) and how long it still shows, seconds.
@@ -887,8 +891,7 @@ impl App {
                     log(&format!("rr-car {:.1} {:.1}", c.pos[0], c.pos[1]));
                 }
                 let mut meshes = Vec::new();
-                for paint in rr_play::traffic::COLOURS {
-                    let v = rr_play::traffic::car_mesh(paint);
+                for v in rr_play::traffic::meshes() {
                     meshes.push(Part {
                         node: 0,
                         count: (v.len() / 9) as i32,
@@ -896,7 +899,7 @@ impl App {
                         inst: upload(
                             &gl,
                             GL::ARRAY_BUFFER,
-                            &vec![0.0; t.cars.len().max(1) * 16],
+                            &vec![0.0; t.most().max(1) * 16],
                             GL::DYNAMIC_DRAW,
                         )?,
                     });
@@ -1438,6 +1441,8 @@ impl App {
             mark_cap,
             script,
             knocked_now: 0,
+            squeal: 0.0,
+            rolled: (false, false),
             board: String::new(),
             streak: None,
             driving: None,
@@ -2233,8 +2238,45 @@ impl App {
                 self.hero_draw = Mat4::IDENTITY;
                 self.hero_was = Some(hero.pos);
             } else if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
-                let bumped = t.drive(i, dt, input.ahead, input.right, input.run, ground);
+                let (gas, steer) = rr_play::traffic::whole(input.ahead, input.right);
+                let bumped = t.drive(i, dt, gas, steer, input.run, ground);
                 let c = &t.cars[i];
+                // Tyres squeal in a slide; rolling over and landing on the roof are heard (and
+                // told, for tests).
+                let r = c.ride;
+                self.squeal -= dt;
+                if self.squeal <= 0.0 && !r.air && !r.wrecked && (r.slide > 2.5 || r.rolling()) {
+                    self.squeal = 0.18;
+                    if let Some(a) = &mut self.audio {
+                        a.screech((r.slide / 8.0).clamp(0.3, 1.0));
+                    }
+                }
+                if r.rolling() != self.rolled.0 {
+                    self.rolled.0 = r.rolling();
+                    if r.rolling() {
+                        log("rr-roll");
+                        if let Some(a) = &mut self.audio {
+                            a.thud(0.0, 1.0);
+                        }
+                    }
+                }
+                // Where it is and how it goes, for tests: x, y, z, speed, slide, roll, on its roof.
+                if let Some(w) = web_sys::window() {
+                    let at = [c.pos[0], c.y, c.pos[1], c.speed, r.slide, r.roll];
+                    let mut v: Vec<f64> = at.iter().map(|&x| f64::from(x)).collect();
+                    v.push(f64::from(u8::from(r.wrecked)));
+                    let _ = js_sys::Reflect::set(
+                        &w,
+                        &"RR_RIDE".into(),
+                        &js_sys::Float64Array::from(&v[..]),
+                    );
+                }
+                if r.wrecked != self.rolled.1 {
+                    self.rolled.1 = r.wrecked;
+                    if r.wrecked {
+                        log("rr-wreck");
+                    }
+                }
                 let vel = [c.yaw.sin() * c.speed, c.yaw.cos() * c.speed];
                 (hero.pos, hero.y, hero.yaw) = (c.pos, c.y, c.yaw);
                 // Whoever it runs into goes down, the harder the faster.
