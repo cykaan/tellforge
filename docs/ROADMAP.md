@@ -105,8 +105,13 @@ D. **Animation**: moves that blend into each other, feet set on steps and slopes
      other leg bends at the knee). See measurement 63.
    - done (2026-12-18): the character's own feet on slopes too, fitted where it is drawn (its
      moves themselves are untouched). See measurement 64.
-   - next: moves for walking, running and turning blended by speed.
+   - next: moves for walking, running and turning blended by speed (needs `hero.rs`, owned by
+     another session: asked first).
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
+   - done (2026-12-18): chasers see only with nothing in between (hide behind a house or a
+     wall), call the others near them, go to where the prey was last seen and look round there,
+     come at it from different sides and head off one who runs. See measurement 65.
+   - next: chasers that take cover and wait, and that cut off the ways out.
 F. **Sound**: sound that comes from where its source is, music.
 G. **Effects**: fire, smoke, explosions.
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
