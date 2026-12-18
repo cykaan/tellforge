@@ -112,7 +112,10 @@ E. **Smarter enemies**: hiding, planning, fighting together in groups.
    - done (2026-12-18): chasers see only with nothing in between (hide behind a house or a
      wall), call the others near them, go to where the prey was last seen and look round there,
      come at it from different sides and head off one who runs. See measurement 65.
-   - next: chasers that take cover and wait, and that cut off the ways out.
+   - done (2026-12-18): chasers hear shots, crashes, engines and running feet and come to look;
+     with three or more after it, the farthest run ahead to cut the prey off; one that gives up
+     lies in wait where it is. See measurement 67.
+   - next: chasers that take cover behind things (needs things to shoot back with).
 F. **Sound**: sound that comes from where its source is, music.
 G. **Effects**: fire, smoke, explosions.
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few

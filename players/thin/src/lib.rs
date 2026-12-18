@@ -636,6 +636,8 @@ struct App {
     /// Which cells could be walked on before anything was built: the walkers' and the
     /// character's (to open again where a built wall is broken through).
     built_open: (Vec<bool>, Vec<bool>),
+    /// Where the character was last frame, and seconds till its feet or engine are heard again.
+    noise_at: (Option<[f32; 2]>, f32),
     /// The game's rules and the gems' mesh, and what happened in the last step.
     /// Cars on the roads, and their meshes (one for each paint).
     traffic: Option<(rr_play::traffic::Traffic, Vec<(Effect, u32)>)>,
@@ -1588,6 +1590,7 @@ impl App {
             lamps,
             debris: (rr_play::debris::Debris::default(), debris_parts),
             built_open: (Vec::new(), Vec::new()),
+            noise_at: (None, 0.0),
             game,
             marks,
             mark_count: 0,
@@ -2369,6 +2372,7 @@ impl App {
                 );
                 if knocked > 0 || crashed {
                     log(&format!("rr-smash {knocked} {}", u8::from(crashed)));
+                    self.walkers.noise(t.cars[i].pos, rr_play::CRASH_HEARD);
                     if let Some(a) = &mut self.audio {
                         a.smash(if crashed { 1.0 } else { 0.6 });
                     }
@@ -2482,6 +2486,8 @@ impl App {
                         };
                         self.streak = Some((from, to, 0.18));
                         log(&format!("rr-shot {}", hits.len()));
+                        // Heard far off: chasers come to look.
+                        self.walkers.noise(hero.pos, rr_play::SHOT_HEARD);
                     }
                     for &(i, way) in &hits {
                         self.walkers.knock(i, way, blow.push);
@@ -2543,8 +2549,30 @@ impl App {
         }
         if let Some((k, at, vel)) = broke {
             self.break_wall(k, at, vel);
+            self.walkers.noise(at, rr_play::CRASH_HEARD);
             if let Some(a) = &mut self.audio {
                 a.smash(1.0);
+            }
+        }
+        // Running feet and a car's engine are heard by chasers near (now and then).
+        if let Some((hero, ..)) = &self.hero {
+            let (last, wait) = &mut self.noise_at;
+            let speed = last.map_or(0.0, |p: [f32; 2]| {
+                (hero.pos[0] - p[0]).hypot(hero.pos[1] - p[1]) / dt.max(1e-3)
+            });
+            *last = Some(hero.pos);
+            *wait -= dt;
+            if *wait <= 0.0 {
+                *wait = 0.4;
+                let reach = match (self.driving, self.flying) {
+                    (_, true) => 0.0,
+                    (Some(_), _) if speed > 3.0 => rr_play::ENGINE_HEARD,
+                    (None, _) if speed > rr_play::RUN_HEARD => rr_play::STEPS_HEARD,
+                    _ => 0.0,
+                };
+                if reach > 0.0 {
+                    self.walkers.noise(hero.pos, reach);
+                }
             }
         }
         // Broken bits fly and settle; lamps knocked over fall.

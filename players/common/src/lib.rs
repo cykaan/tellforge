@@ -541,6 +541,15 @@ pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
 /// metres.
 const FEET_MOST: f32 = 0.45;
 
+/// How far noises carry to the chasers, metres: a shot, a crash (a car into a wall, a lamp,
+/// a wall broken), a car's engine, running feet. Walking makes none they hear.
+pub const SHOT_HEARD: f32 = 40.0;
+pub const CRASH_HEARD: f32 = 35.0;
+pub const ENGINE_HEARD: f32 = 14.0;
+pub const STEPS_HEARD: f32 = 9.0;
+/// Faster than this (metres per second) on foot is running, and heard.
+pub const RUN_HEARD: f32 = 3.5;
+
 /// The colour of the mark over a chaser's head; above 1, so it glows at night.
 pub const MARK: [f32; 3] = [2.2, 0.12, 0.08];
 /// How high over the ground a chaser's mark floats, metres.
@@ -832,6 +841,13 @@ impl Walkers {
             }
             self.falls[i] = stumble::Stumble::default();
             self.falls[i].thrown(way, hit);
+        }
+    }
+
+    /// A noise at `at` (x, z) heard `reach` metres off: the chasers within reach come to look.
+    pub fn noise(&mut self, at: [f32; 2], reach: f32) {
+        if let Mode::OwnWay(o) = &mut self.mode {
+            o.crowd.noise(at, reach);
         }
     }
 
