@@ -214,7 +214,12 @@ Then, as before (the first three bring "make the game you want" closest):
      have happened, how many chasers). A game that is over is forgotten; a save that no longer
      fits the game is refused. The page's settings were already kept in its address. See
      measurement 77.
-   - next: several levels one after another; keeping walls and barrels broken in play.
+   - done (2026-12-18): levels one after another. Told in one text ("1. bölüm: … 2. bölüm: …",
+     "Level 1: …", "Рівень 1: …", "ikinci bölümde …"; what comes first is said of every level),
+     or chosen from "Kaydettiklerim" in the order ticked. Each level shows "Bölüm 2/3"; won, it
+     offers "▶ Sonraki bölüm", and after the last "Bütün bölümler bitti". Levels may be on
+     different maps. See measurement 78.
+   - next: keeping walls and barrels broken in play in a save; a level's score carried on.
 6. **Looks**: textures, better light and shadow.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).

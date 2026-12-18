@@ -37,6 +37,8 @@ small{color:#8796ad}
 #mine[hidden]{display:none}
 #games{list-style:none;padding:0;display:grid;gap:8px}
 #games li{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+#games .pick{font-size:13px;opacity:.85;display:flex;gap:4px;align-items:center}
+#chain[hidden]{display:none}
 #games b{flex:1 1 100%;font-size:16px}
 #games small{flex:1 1 100%}
 #games button{font:600 14px system-ui,sans-serif;min-height:40px;padding:0 12px;border-radius:10px;border:1px solid #5d6b82;background:#1c2738;color:#fff}
@@ -69,6 +71,7 @@ small{color:#8796ad}
 <section id="mine" hidden>
   <h2 id="mineH"></h2>
   <ul id="games"></ul>
+  <button id="chain" hidden></button>
 </section>
 <label id="openFile"><span></span><input type="file" accept=".json,application/json" hidden></label>
 <small id="help"></small>
@@ -85,6 +88,7 @@ const T = {
     lbl: 'Oyunun anlatımı', ph: 'Örnek: Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
     got: 'Anladığım oyun', ai: 'Yapay zekâ anlasın (serbest anlatım)', thinking: 'Yapay zekâ düşünüyor…',
     mine: 'Kaydettiklerim', play: '▶ Oyna', edit: '✏️ Düzenle', file: '⬇ Dosya', del: 'Sil', openFile: '📂 Dosyadan oyun aç (.rustreal.json)', noFile: 'Burada dosya indirilemiyor.', badFile: 'Bu dosya bir Rustreal oyunu değil.', opened: n => `Açıldı ve kaydedildi: ${n}`, sure: n => `${n} silinsin mi? Bir daha dokun.`,
+    lvl: k => `Bölüm ${k}`, levels: n => `${n} bölüm`, chain: n => `🔗 Seçilen ${n} oyunu bölüm bölüm oyna`, pickLvl: 'bölümlere kat',
     go: 'Onayla ve oyna', place: 'Haritada kendim yerleştireyim', unk: 'Anlamadığım kelimeler: ',
     first: 'Önce oyununu yaz.', aiSaid: 'Yapay zekâ şöyle anladı: ', cant: 'Motor şimdilik bunları yapamıyor: ',
     noAi: 'Yapay zekâya izin verilmedi; kurallı çevirici çalışmaya devam ediyor.', busy: 'Yapay zekâ şu an meşgul, biraz sonra tekrar dene.',
@@ -107,6 +111,7 @@ const T = {
     lbl: 'The game, told', ph: 'For example: a rainy night in town, collect 10 gems in 3 minutes, 15 cars, 3 lives',
     got: 'The game I understood', ai: 'Let the AI understand it (free description)', thinking: 'The AI is thinking…',
     mine: 'My games', play: '▶ Play', edit: '✏️ Edit', file: '⬇ File', del: 'Delete', openFile: '📂 Open a game from a file (.rustreal.json)', noFile: 'A file cannot be downloaded here.', badFile: 'This file is not a Rustreal game.', opened: n => `Opened and saved: ${n}`, sure: n => `Delete ${n}? Tap again.`,
+    lvl: k => `Level ${k}`, levels: n => `${n} levels`, chain: n => `🔗 Play the ${n} chosen games as levels`, pickLvl: 'add to levels',
     go: 'Looks right, play', place: 'Let me place things on the map', unk: 'Words I did not understand: ',
     first: 'Write your game first.', aiSaid: 'The AI understood it as: ', cant: 'The engine cannot do these yet: ',
     noAi: 'The AI was not allowed; the rule-based translator keeps working.', busy: 'The AI is busy right now, try again in a moment.',
@@ -129,6 +134,7 @@ const T = {
     lbl: 'Опис гри', ph: 'Наприклад: дощова ніч у місті, збери 10 каменів за 3 хвилини, 15 машин, 3 життя',
     got: 'Гра, яку я зрозумів', ai: 'Нехай зрозуміє ШІ (вільний опис)', thinking: 'ШІ думає…',
     mine: 'Мої ігри', play: '▶ Грати', edit: '✏️ Редагувати', file: '⬇ Файл', del: 'Видалити', openFile: '📂 Відкрити гру з файлу (.rustreal.json)', noFile: 'Тут не можна завантажити файл.', badFile: 'Цей файл — не гра Rustreal.', opened: n => `Відкрито й збережено: ${n}`, sure: n => `Видалити ${n}? Торкнись ще раз.`,
+    lvl: k => `Рівень ${k}`, levels: n => `рівнів: ${n}`, chain: n => `🔗 Грати вибрані ігри (${n}) рівень за рівнем`, pickLvl: 'до рівнів',
     go: 'Все вірно, грати', place: 'Розставлю речі на мапі сам', unk: 'Слова, яких я не зрозумів: ',
     first: 'Спершу опиши гру.', aiSaid: 'ШІ зрозумів так: ', cant: 'Рушій поки що цього не вміє: ',
     noAi: 'ШІ не дозволено; перекладач за правилами працює далі.', busy: 'ШІ зараз зайнятий, спробуй трохи згодом.',
@@ -185,7 +191,51 @@ const show = () => {
   ai = null; $('aiSaid').hidden = true; $('cant').hidden = true; $('msg').textContent = '';
   render($('text').value.trim());
 };
+// Levels told in one text: "1. bölüm: … 2. bölüm: …", "Level 1: … Level 2: …", "Рівень 1: …",
+// "birinci bölümde … ikinci bölümde …". What comes before the first is said of every level.
+const LEVEL = /(?:\d+\s*\.?\s*(?:bölüm|seviye|kısım)\p{L}*|(?:bölüm|seviye|level|stage|рівень|етап)\s*\d+|(?:birinci|[iİ]kinci|üçüncü|dördüncü|beşinci|altıncı|[iİ]lk|son|first|second|third|fourth|fifth|sixth|last|перш\p{L}*|друг\p{L}*|трет\p{L}*|четверт\p{L}*|п'ят\p{L}*|останн\p{L}*)\s+(?:bölüm|seviye|level|stage|рів\p{L}*|етап)\p{L}*)\s*[:\-–—]?/giu;
+const levelsOf = t => {
+  const m = [...t.matchAll(LEVEL)];
+  if (m.length < 2) return null;
+  const common = t.slice(0, m[0].index).trim().replace(/[,.;:]+$/, '');
+  return m.map((x, i) => {
+    const own = t.slice(x.index + x[0].length, i + 1 < m.length ? m[i + 1].index : t.length).trim().replace(/^[,.;:]+\s*/, '').replace(/[,.;]+$/, '');
+    return common ? common + ', ' + own : own;
+  }).filter(p => p);
+};
+let levels = null;
+// Levels to play one after another, kept for the game pages (see their `series`).
+const keepSeries = (id, name, list) => {
+  try {
+    const all = JSON.parse(localStorage.getItem('rr-series') || '[]').filter(x => x && x.id !== id).slice(0, 19);
+    localStorage.setItem('rr-series', JSON.stringify([{ id, name, levels: list }, ...all]));
+    return true;
+  } catch (e) { return false; }
+};
+const playSeries = (id, list) => {
+  location.href = list[0].base + '/index.html?lang=' + lang + '&series=' + encodeURIComponent(id) + '&level=0&p=' + encodeURIComponent(JSON.stringify(list[0].plan));
+};
 const render = t => {
+  levels = null;
+  const parts = t && levelsOf(t);
+  if (parts && parts.length > 1) {
+    levels = parts.map(p => JSON.parse(describe_in(p, lang)));
+    plan = levels[0];
+    $('name').textContent = plan.name + ' · ' + T[lang].levels(levels.length);
+    $('sum').replaceChildren(...levels.map((l, k) => {
+      const li = document.createElement('li');
+      const b = document.createElement('b'); b.textContent = T[lang].lvl(k + 1) + ': ';
+      li.append(b, l.summary.join('; '));
+      return li;
+    }));
+    const notes = [...new Set(levels.flatMap(l => l.notes))], unk = [...new Set(levels.flatMap(l => l.unknown))];
+    $('notes').replaceChildren(...notes.map(n => { const li = document.createElement('li'); li.textContent = n; return li; }));
+    $('notes').hidden = !notes.length;
+    $('unk').textContent = unk.length ? T[lang].unk + unk.join(', ') : ''; $('unk').hidden = !unk.length;
+    $('go').disabled = false;
+    $('place').disabled = true; // the editor is for one game
+    return;
+  }
   if (!t) { plan = null; $('name').textContent = '…'; $('sum').replaceChildren(); $('notes').hidden = true; $('unk').hidden = true; $('go').disabled = true; $('place').disabled = true; return; }
   plan = JSON.parse(describe_in(t, lang));
   $('name').textContent = plan.name;
@@ -279,15 +329,32 @@ const open = (g, edit) => {
   location.href = g.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify({ ...g.plan, saved: g.id, edit }));
 };
 let deleting = null;
+// Saved games chosen to be played as levels, in the order they were chosen.
+let chosen = [];
 function mine() {
   const games = saved().filter(g => g && BASES.includes(g.base) && g.plan);
+  chosen = chosen.filter(id => games.some(g => g.id === id));
   $('mine').hidden = !games.length;
+  const chain = $('chain');
+  chain.hidden = chosen.length < 2;
+  chain.textContent = t().chain(chosen.length);
+  chain.onclick = () => {
+    const picked = chosen.map(id => games.find(g => g.id === id));
+    const list = picked.map(g => ({ base: g.base, plan: g.plan }));
+    const id = 's' + Date.now().toString(36);
+    if (keepSeries(id, picked.map(g => g.name).join(' → '), list)) playSeries(id, list);
+  };
   $('games').replaceChildren(...games.map(g => {
     const li = document.createElement('li');
     const b = document.createElement('b'); b.textContent = g.name;
     const when = document.createElement('small'); when.textContent = new Date(g.when || 0).toLocaleString(lang === 'uk' ? 'uk' : lang);
     const btn = (text, on, cls) => { const x = document.createElement('button'); x.textContent = text; x.onclick = on; if (cls) x.className = cls; return x; };
-    li.append(b, when,
+    const pickBox = document.createElement('label'); pickBox.className = 'pick';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = chosen.includes(g.id);
+    cb.onchange = () => { chosen = cb.checked ? [...chosen, g.id] : chosen.filter(x => x !== g.id); mine(); };
+    const k = chosen.indexOf(g.id);
+    pickBox.append(cb, ' ' + (k >= 0 ? T[lang].lvl(k + 1) : t().pickLvl));
+    li.append(b, when, pickBox,
       btn(t().play, () => open(g, false), 'play'),
       btn(t().edit, () => open(g, true)),
       btn(t().file, async () => {
@@ -322,6 +389,10 @@ $('place').onclick = () => {
   location.href = plan.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
 };
 $('go').onclick = () => {
+  if (levels) {
+    const list = levels.map(l => ({ base: l.base, plan: l.settings }));
+    if (keepSeries('told', levels[0].name, list)) return playSeries('told', list);
+  }
   if (!plan) return;
   location.href = plan.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify(plan.settings));
 };
