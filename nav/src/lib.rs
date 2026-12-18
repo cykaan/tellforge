@@ -712,6 +712,8 @@ pub struct Crowd {
     /// Where the prey was a step ago, and how it moves (x, z, metres per second).
     prey_was: Option<[f32; 2]>,
     prey_vel: [f32; 2],
+    /// Seconds each chaser still lies in wait where it lost the prey (standing still, watching).
+    waiting: Vec<f32>,
     /// Walkers knocked down: seconds till they walk again, and how they slide meanwhile (velocity,
     /// seconds).
     down: Vec<(f32, [f32; 2], f32)>,
@@ -728,10 +730,16 @@ pub const KNOCKED_REST: f32 = 2.5;
 /// Chasers look for the way to their prey this often (seconds; a little more, so they spread).
 const HUNT_EVERY: f32 = 0.5;
 /// A chaser that loses sight of its prey goes where it was last seen and looks round there; after
-/// this long (seconds) without seeing it again it gives up.
+/// this long there (seconds) without seeing it again it gives up.
 pub const MEMORY: f32 = 8.0;
 /// A chaser that sees the prey tells the others this near it (metres) where it is.
 pub const CALLS: f32 = 18.0;
+/// A chaser that gives up searching lies in wait there this long (seconds) before it walks on.
+pub const WAITS: f32 = 6.0;
+/// With this many after the prey or more, those farthest from it run on ahead of where it is
+/// going (this many seconds ahead) to cut it off, rather than come up behind it.
+const CUT_OFF_FROM: usize = 3;
+const CUT_OFF: f32 = 3.0;
 /// Farther than this from their prey (metres), chasers come at it from different sides, each
 /// aiming this far to one side of it ...
 const FLANK_FROM: f32 = 7.0;
@@ -761,6 +769,7 @@ impl Crowd {
             known: Vec::new(),
             prey_was: None,
             prey_vel: [0.0; 2],
+            waiting: Vec::new(),
             down: Vec::new(),
             finder: Finder::default(),
             seed: seed | 1,
@@ -826,7 +835,9 @@ impl Crowd {
             if budget == 0 {
                 break;
             }
-            let resting = self.hunt.get(i).is_some_and(|h| h.2 > 0.0) || self.is_down(i);
+            let resting = self.hunt.get(i).is_some_and(|h| h.2 > 0.0)
+                || self.is_down(i)
+                || self.waiting.get(i).is_some_and(|w| *w > 0.0);
             if self.walkers[i].next >= self.walkers[i].way.len() && !self.hunting(i) && !resting {
                 budget -= 1;
                 self.plan(g, i);
@@ -1075,6 +1086,10 @@ impl Crowd {
         let n = self.chasers.min(self.walkers.len());
         self.hunt.resize(n, (0.0, false, 0.0));
         self.known.resize(n, None);
+        self.waiting.resize(n, 0.0);
+        for w in &mut self.waiting {
+            *w = (*w - dt).max(0.0);
+        }
         let Some(prey) = self.prey else {
             self.hunt.iter_mut().for_each(|h| h.1 = false);
             self.known.iter_mut().for_each(|k| *k = None);
@@ -1093,8 +1108,13 @@ impl Crowd {
             ];
         }
         self.prey_was = Some(prey);
-        for k in self.known.iter_mut().flatten() {
-            k.1 += dt;
+        // Time counts from when it gets there (a quarter as fast on the way: a place it cannot
+        // reach is given up too, in the end).
+        for (i, k) in self.known.iter_mut().enumerate() {
+            if let Some(k) = k {
+                let there = dist(self.walkers[i].pos, k.0) < 3.0;
+                k.1 += if there { dt } else { dt * 0.25 };
+            }
         }
         // Each looks now and then (not all at once): whether it sees the prey.
         let mut looks = vec![false; n];
@@ -1126,6 +1146,18 @@ impl Crowd {
                 }
             }
         }
+        // Who is after it, nearest first: with enough of them the farthest cut it off.
+        let mut after: Vec<(f32, usize)> = (0..n)
+            .filter(|&i| self.hunt[i].2 <= 0.0 && self.known[i].is_some_and(|k| k.1 <= MEMORY))
+            .map(|i| (dist(self.walkers[i].pos, prey), i))
+            .collect();
+        after.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let cutters: Vec<usize> = if after.len() >= CUT_OFF_FROM {
+            after[CUT_OFF_FROM - 1..].iter().map(|a| a.1).collect()
+        } else {
+            Vec::new()
+        };
+        let running = self.prey_vel[0].hypot(self.prey_vel[1]) > 1.5;
         // Each after it takes a side of its own: the order they come in.
         let mut side = 0usize;
         for i in 0..n {
@@ -1136,12 +1168,15 @@ impl Crowd {
             let Some((at, age)) = known else {
                 self.known[i] = None;
                 if self.hunt[i].1 {
+                    // Given up: it lies in wait where it is a while, watching.
                     self.hunt[i].1 = false;
                     self.walkers[i].way.clear();
                     self.walkers[i].next = 0;
+                    self.waiting[i] = WAITS;
                 }
                 continue;
             };
+            self.waiting[i] = 0.0;
             side += 1;
             self.hunt[i].1 = true;
             if !looks[i] {
@@ -1149,7 +1184,13 @@ impl Crowd {
             }
             let here = self.walkers[i].pos;
             let arrived = self.walkers[i].next >= self.walkers[i].way.len();
-            let goal = if age == 0.0 {
+            let goal = if age == 0.0 && running && cutters.contains(&i) {
+                // Ahead of where it runs, to meet it there.
+                [
+                    at[0] + self.prey_vel[0] * CUT_OFF,
+                    at[1] + self.prey_vel[1] * CUT_OFF,
+                ]
+            } else if age == 0.0 {
                 let d = dist(here, at);
                 // Where it will be when this one gets there.
                 let t = (d / self.chase_speed.max(0.1)).min(LEAD);
@@ -1181,6 +1222,29 @@ impl Crowd {
             };
             let goal = self.snap(g, goal).unwrap_or(at);
             self.go(g, i, goal);
+        }
+    }
+
+    /// A noise at `at` heard `reach` metres off (a shot, a crash, running feet): every chaser
+    /// within reach, not resting, comes to look, as if it had seen the prey there just now.
+    pub fn noise(&mut self, at: [f32; 2], reach: f32) {
+        let n = self.chasers.min(self.walkers.len());
+        self.hunt.resize(n, (0.0, false, 0.0));
+        self.known.resize(n, None);
+        self.waiting.resize(n, 0.0);
+        for i in 0..n {
+            if self.hunt[i].2 > 0.0 || dist(self.walkers[i].pos, at) > reach {
+                continue;
+            }
+            let fresher = self.known[i].is_some_and(|k| k.1 == 0.0);
+            if !fresher {
+                // Heard, not seen: it comes to where the noise was, and looks round there.
+                self.known[i] = Some((at, 1e-3));
+                self.hunt[i].0 = 0.0;
+                self.waiting[i] = 0.0;
+                self.walkers[i].way.clear();
+                self.walkers[i].next = 0;
+            }
         }
     }
 
@@ -1583,6 +1647,86 @@ mod tests {
             c.step(&g, 0.05);
         }
         assert!(c.hunting(0) && c.hunting(1));
+    }
+
+    #[test]
+    fn a_noise_draws_them_and_one_that_gives_up_lies_in_wait() {
+        let g = with_a_house();
+        // A chaser behind the house from the prey: it does not see it ...
+        let mut c = Crowd::new(&g, &[[30.0, 30.0], [5.0, 75.0]], 1.4, 5);
+        c.chasers = 2;
+        c.range = 1.0;
+        c.prey = Some([50.0, 30.0]);
+        for _ in 0..20 {
+            c.step(&g, 0.05);
+        }
+        assert!(!c.hunting(0));
+        // ... but hears a shot there (40 m): it comes round the house to look. The other, 60 m
+        // off, does not hear it.
+        c.noise([50.0, 30.0], 40.0);
+        for _ in 0..20 {
+            c.step(&g, 0.05);
+        }
+        assert!(c.hunting(0) && !c.hunting(1));
+        // (Round the end of the house: some 50 m.)
+        for _ in 0..500 {
+            c.step(&g, 0.05);
+        }
+        assert!(
+            dist(c.walkers[0].pos, [50.0, 30.0]) < 12.0,
+            "{:?}",
+            c.walkers[0].pos
+        );
+        // The prey gone far: it searches, gives up and then waits where it is, not moving.
+        c.prey = Some([75.0, 75.0]);
+        let mut waited = None;
+        for _ in 0..((MEMORY + 2.0) / 0.05) as usize {
+            c.step(&g, 0.05);
+            if !c.hunting(0) && waited.is_none() {
+                waited = Some(c.walkers[0].pos);
+            }
+        }
+        let at = waited.expect("it gave up");
+        for _ in 0..((WAITS - 2.5) / 0.05) as usize {
+            c.step(&g, 0.05);
+        }
+        assert!(
+            dist(c.walkers[0].pos, at) < 0.5,
+            "it waits: {at:?} {:?}",
+            c.walkers[0].pos
+        );
+    }
+
+    #[test]
+    fn the_farthest_run_ahead_to_cut_a_runner_off() {
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 100,
+            h: 100,
+            max_step: 0.5,
+            heights: vec![0.0; 10_000],
+        };
+        // Four chasers south of a prey running east, at 10, 12, 20 and 25 m.
+        let starts = [[30.0, 40.0], [30.0, 38.0], [30.0, 30.0], [30.0, 25.0]];
+        let mut c = Crowd::new(&g, &starts, 1.4, 9);
+        c.chasers = 4;
+        let mut p = [30.0, 50.0];
+        for _ in 0..30 {
+            p[0] += 4.0 * 0.05;
+            c.prey = Some(p);
+            c.step(&g, 0.05);
+        }
+        // The two farthest aim well ahead of it (3 s at 4 m/s: 12 m on); the nearest at it.
+        let aim = |k: usize| *c.walkers[k].way.last().unwrap();
+        for k in [2, 3] {
+            assert!(
+                aim(k)[0] > p[0] + 8.0,
+                "{k} cuts it off: {:?} / {p:?}",
+                aim(k)
+            );
+        }
+        assert!(aim(0)[0] < p[0] + 6.0, "{:?} / {p:?}", aim(0));
     }
 
     #[test]
