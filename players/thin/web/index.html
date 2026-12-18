@@ -130,6 +130,19 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 @media (pointer:fine){.play #pad{display:none}}
 @media (pointer:coarse){#acts kbd{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+.prog-wrap{position:relative;flex:1 1 100%;height:260px;border-radius:10px;border:1px solid #5d6b82;background:#0d1420;overflow:hidden}
+.prog-wrap textarea,.prog-under{position:absolute;inset:0;margin:0;box-sizing:border-box;padding:8px 10px 8px 46px;font:14px/1.45 ui-monospace,monospace;tab-size:4;white-space:pre;overflow:auto;border:0}
+.prog-wrap textarea{background:transparent;color:transparent;caret-color:#fff;resize:none;outline:none;z-index:1}
+.prog-wrap textarea::placeholder{color:#6b7a91}
+.prog-wrap textarea:focus-visible{box-shadow:inset 0 0 0 2px #7fb3ff}
+.prog-under{color:#e8f0ff;pointer-events:none;scrollbar-width:none}
+.prog-under::-webkit-scrollbar{display:none}
+.prog-under .l{position:relative;min-height:1.45em}
+.prog-under .l::before{content:attr(data-n);position:absolute;left:-40px;width:30px;text-align:right;color:#5d6b82}
+.prog-under .l.bad{background:#5a1d24}
+.prog-under .l.bad::before{color:#ff9aa5}
+.prog-under i{font-style:normal}
+.c-k{color:#ff9ed8;font-weight:600}.c-t{color:#a5e88f}.c-d{color:#ffc27a}.c-n{color:#7d8ba3}.c-f{color:#7fd3ff}
 </style></head>
 <body>
 <canvas id="rr"></canvas>
@@ -1462,31 +1475,61 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // The game's own code: written here, checked as the game will read it (with the things and
     // rules it names), kept with the game after a line "kod".
     const codePanel = box => {
+      // A code editor: the text in a box of its own, drawn again underneath in colours with its
+      // line numbers (the words of rr_play::code), the line with a mistake in red.
+      const KW = new Set(['eğer', 'değilse', 'iken', 'her', 'içinde', 'fonk', 'dön', 'kır', 'devam', 've', 'veya', 'değil', 'doğru', 'yanlış', 'yok', 'olay', 'sonra',
+        'if', 'else', 'while', 'for', 'in', 'fn', 'return', 'break', 'continue', 'and', 'or', 'not', 'true', 'false', 'none', 'on', 'when', 'after',
+        'якщо', 'інакше', 'поки', 'для', 'в', 'функ', 'повернути', 'перервати', 'продовжити', 'і', 'або', 'не', 'так', 'ні', 'нічого', 'подія', 'коли', 'потім']);
+      const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      const paint = line => line.replace(/(#.*$|\/\/.*$)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(\d+(?:\.\d+)?)|([\p{L}_][\p{L}\p{N}_]*)(\s*\()?|([^"'#\d\p{L}_]+)/gu,
+        (m, note, text, num, word, call, other) => note ? `<i class="c-n">${esc(note)}</i>` : text ? `<i class="c-t">${esc(text)}</i>` : num ? `<i class="c-d">${num}</i>`
+          : word ? (KW.has(word) ? `<i class="c-k">${esc(word)}</i>` : call ? `<i class="c-f">${esc(word)}</i>${esc(call)}` : esc(word)) : esc(other || m));
+      const wrap = document.createElement('div'); wrap.className = 'prog-wrap';
+      const under = document.createElement('pre'); under.className = 'prog-under'; under.setAttribute('aria-hidden', 'true');
       const area = document.createElement('textarea');
-      area.id = 'prog';
+      area.id = 'prog'; area.wrap = 'off';
       area.value = prog;
       area.placeholder = L.progPh;
       area.spellcheck = false;
-      area.style.cssText = 'width:100%;min-height:220px;border-radius:10px;background:#0d1420;color:#e8f0ff;border:1px solid #5d6b82;padding:8px 10px;font:14px/1.45 ui-monospace,monospace;tab-size:4';
       area.setAttribute('aria-label', L.prog(0));
-      // Tab writes four spaces, as in a code editor.
-      area.onkeydown = e => {
-        if (e.key !== 'Tab') return;
-        e.preventDefault();
-        const a = area.selectionStart;
-        area.value = area.value.slice(0, a) + '    ' + area.value.slice(area.selectionEnd);
-        area.selectionStart = area.selectionEnd = a + 4;
+      let bad = 0;
+      const draw = () => {
+        under.innerHTML = area.value.split('\n').map((l, i) => `<div class="l${i + 1 === bad ? ' bad' : ''}" data-n="${i + 1}">${paint(l) || ' '}</div>`).join('');
+        under.scrollTop = area.scrollTop; under.scrollLeft = area.scrollLeft;
       };
+      area.oninput = () => { bad = 0; draw(); };
+      area.onscroll = () => { under.scrollTop = area.scrollTop; under.scrollLeft = area.scrollLeft; };
+      // Tab writes four spaces; Enter keeps the line's indent, one more after "{".
+      area.onkeydown = e => {
+        const a = area.selectionStart, put = t => { area.setRangeText(t, a, area.selectionEnd, 'end'); draw(); };
+        if (e.key === 'Tab') { e.preventDefault(); put('    '); }
+        else if (e.key === '}') {
+          // A closing brace alone on its line goes back one step.
+          const from = area.value.lastIndexOf('\n', a - 1) + 1, before = area.value.slice(from, a);
+          if (/^ {4,}$/.test(before)) { e.preventDefault(); area.setRangeText('}', a - 4, area.selectionEnd, 'end'); draw(); }
+        }
+        else if (e.key === 'Enter') {
+          const line = area.value.slice(area.value.lastIndexOf('\n', a - 1) + 1, a), ind = /^\s*/.exec(line)[0];
+          e.preventDefault(); put('\n' + ind + (/\{\s*$/.test(line) ? '    ' : ''));
+        }
+      };
+      wrap.append(under, area);
       const help = document.createElement('small');
       help.textContent = L.progHelp; help.style.cssText = 'flex:1 1 100%;color:#9aa8bd';
-      box.append(area, help);
+      box.append(wrap, help);
+      draw();
       box.append(button(L.progUse, async () => {
         const text = area.value.replace(/\s+$/, '');
         if (!text.trim()) { prog = ''; coding = false; say(L.progNone); tools(); return; }
         const known = things.map(t => `thing ${t.name} ${t.kind === 'person' ? 'zone' : t.kind} 0 0 0 shown${t.kind === 'person' ? ' person' : ''}`);
         let wrong = '';
         try { const m = await import('./rr.js'); wrong = m.check_rules ? m.check_rules([...known, ...rules, 'kod', text].join('\n')) : ''; } catch (e) { wrong = ''; }
-        if (wrong) { say(L.progBad(wrong)); return; }
+        if (wrong) {
+          const n = /kod satır (\d+)/.exec(wrong);
+          bad = n ? +n[1] : 0; draw();
+          if (bad) { const el = under.children[bad - 1]; if (el) area.scrollTop = Math.max(0, el.offsetTop - 60); }
+          say(L.progBad(wrong)); return;
+        }
         prog = text; coding = false;
         tools(); say(L.progOk(text.split('\n').length));
       }));

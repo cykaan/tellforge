@@ -1743,7 +1743,8 @@ impl App {
                     for (name, radius) in &reaches {
                         sc.look(name, *radius);
                     }
-                    let count = |k| sc.things.iter().filter(|t| t.kind == k).count();
+                    // Room for the things the code may make, too.
+                    let count = |k| sc.room(k);
                     let (items, zones) = (
                         count(rr_play::script::Kind::Item),
                         count(rr_play::script::Kind::Zone),
@@ -2127,6 +2128,7 @@ impl App {
         }
         // Rules of the game's own: what the character took or reached, what the rules then do.
         let mut said = Vec::new();
+        let mut jump = None;
         if let Some((sc, items, zones, counts)) = &mut self.script {
             use rr_play::script::Kind;
             if game.state == rr_play::rules::State::Playing {
@@ -2141,6 +2143,11 @@ impl App {
                 };
                 let mut todo = Vec::new();
                 sc.step(dt, me, &seen, &mut todo);
+                // The code put the character somewhere: done after the rules, below.
+                jump = todo.iter().rev().find_map(|d| match d {
+                    rr_play::script::Do::Teleport(p) => Some(*p),
+                    _ => None,
+                });
                 said = rr_play::script::apply(game, &mut self.walkers, &todo);
                 if let Some(a) = &mut self.audio {
                     if sc.drawn(Kind::Item) < before {
@@ -2230,6 +2237,11 @@ impl App {
                 &"RR_HUNT".into(),
                 &(self.walkers.hunting() as f64).into(),
             );
+        }
+        // Put where the code said, on the ground there if there is ground.
+        if let (Some(p), Some((hero, ground, _))) = (jump, &mut self.hero) {
+            hero.pos = [p.x, p.z];
+            hero.y = ground.height_at(hero.pos).unwrap_or(p.y);
         }
     }
 

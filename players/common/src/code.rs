@@ -636,11 +636,16 @@ impl Parser {
                 return Ok(out);
             }
             out.push(self.expr()?);
+            // A missing close is said where the line ended, not where the next one starts.
+            let (back, line) = (self.at, self.line());
             while matches!(self.peek(), Tok::Line) {
                 self.at += 1;
             }
             if !self.eat(",") {
-                self.expect(close)?;
+                if !self.eat(close) {
+                    self.at = back;
+                    return Err(format!("kod satır {line}: burada {close} olmalı"));
+                }
                 return Ok(out);
             }
         }
@@ -1410,6 +1415,8 @@ mod tests {
 
     #[test]
     fn what_is_wrong_says_where() {
+        let e = Program::parse("a = len([1, 2\nb = 3", 1).unwrap_err();
+        assert!(e.starts_with("kod satır 1:"), "{e}");
         let e = Program::parse("a = 1\nb = (2 +\n", 5).unwrap_err();
         assert!(e.starts_with("kod satır 6"), "{e}");
         assert!(Program::parse("eğer 1 { ", 1).is_err());

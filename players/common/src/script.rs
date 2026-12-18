@@ -174,7 +174,14 @@ pub enum Do {
     Code(usize),
     /// Move a thing to here (the code's `taşı`).
     Move(String, Vec3),
+    /// Make a thing (the code's `yarat`): its name, kind and place.
+    Make(String, Kind, Vec3),
+    /// Put the character here (the code's `ışınla`); the player does it.
+    Teleport(Vec3),
 }
+
+/// At most this many things made by the code in a game (the players keep room for them).
+pub const MADE: usize = 64;
 
 /// The number a choice is kept in.
 pub const ANSWER: &str = "cevap";
@@ -223,6 +230,8 @@ pub struct Script {
     pub screen: Vec<(String, String)>,
     /// The keys held down the step before (a key event is its going down).
     keys_before: Vec<String>,
+    /// How many things the game's own lines name (those after them were made by the code).
+    declared: usize,
 }
 
 /// What a task asks.
@@ -589,6 +598,7 @@ impl Script {
             }
         }
         s.check()?;
+        s.declared = s.things.len();
         // Every number the rules name, at 0, in their order.
         let mut names: Vec<String> = Vec::new();
         for r in &s.rules {
@@ -629,7 +639,12 @@ impl Script {
     /// Every thing a rule names is in the game.
     pub fn check(&self) -> Result<(), String> {
         let known = |n: &str| self.things.iter().any(|t| t.name == n);
-        for r in &self.rules {
+        // The code's events may name things the code makes later.
+        for r in self
+            .rules
+            .iter()
+            .filter(|r| !matches!(r.then[..], [Do::Code(_)]))
+        {
             let mut names = Vec::new();
             match &r.when {
                 When::Took(n) | When::Reached(n) => names.push(n),
@@ -766,6 +781,7 @@ impl Script {
             );
         }
         // Showing and hiding happen here; the rest is for the game.
+        let mut made = Vec::new();
         for d in out.iter() {
             match d {
                 Do::Show(n) | Do::Hide(n) => {
@@ -779,6 +795,7 @@ impl Script {
                         t.at = *to;
                     }
                 }
+                Do::Make(n, kind, at) => made.push((n.clone(), *kind, *at)),
                 // Blown up: gone, with an explosion where it was (once, if it was there).
                 Do::Explode(n) => {
                     for t in self.things.iter_mut().filter(|t| &t.name == n && t.shown) {
@@ -789,6 +806,38 @@ impl Script {
                 _ => {}
             }
         }
+        for (n, kind, at) in made {
+            self.make(&n, kind, at);
+        }
+    }
+
+    /// Makes a thing, shown, unless one by that name is there already or the code has made all
+    /// it may.
+    fn make(&mut self, name: &str, kind: Kind, at: Vec3) {
+        if self.things.iter().any(|t| t.name == name) || self.things.len() >= self.declared + MADE {
+            return;
+        }
+        self.things.push(Thing {
+            name: name.to_string(),
+            kind,
+            at,
+            far: None,
+            shown: true,
+            taken: false,
+            looked: false,
+            near: NEAR,
+            needs: None,
+            person: false,
+            told: false,
+            met: false,
+        });
+    }
+
+    /// How many things of `kind` the players keep room for: the game's own, and those the code
+    /// may make.
+    pub fn room(&self, kind: Kind) -> usize {
+        self.things.iter().filter(|t| t.kind == kind).count()
+            + if self.code.is_some() { MADE } else { 0 }
     }
 
     /// Where the rules stand, as lines of a saved game (see `save`): the clock and knocks, each
@@ -796,6 +845,14 @@ impl Script {
     /// `wait` are not kept: they are dropped on loading.
     pub fn save_lines(&self) -> Vec<String> {
         let mut out = vec![format!("script {} {}", self.clock, self.knocked)];
+        // Things the code made, before anything that counts the things.
+        for t in &self.things[self.declared.min(self.things.len())..] {
+            let kind = if t.kind == Kind::Item { "item" } else { "zone" };
+            out.push(format!(
+                "made\t{}\t{kind}\t{},{},{}",
+                t.name, t.at.x, t.at.y, t.at.z
+            ));
+        }
         out.push(format!(
             "things {}",
             self.things
@@ -836,7 +893,22 @@ impl Script {
     /// Takes up one line made by `save_lines`; an error if it does not fit these rules.
     pub fn load_line(&mut self, line: &str) -> Result<(), String> {
         let bad = || format!("script: {line:?}");
-        if let Some(rest) = line.strip_prefix("where") {
+        if let Some(rest) = line.strip_prefix("made\t") {
+            let p: Vec<&str> = rest.split('\t').collect();
+            let [name, kind, at] = p[..] else {
+                return Err(bad());
+            };
+            let v: Vec<f32> = at.split(',').filter_map(|x| x.parse().ok()).collect();
+            let [x, y, z] = v[..] else {
+                return Err(bad());
+            };
+            let kind = if kind == "item" {
+                Kind::Item
+            } else {
+                Kind::Zone
+            };
+            self.make(name, kind, Vec3::new(x, y, z));
+        } else if let Some(rest) = line.strip_prefix("where") {
             let each: Vec<&str> = rest.split_whitespace().collect();
             if each.len() != self.things.len() {
                 return Err("script: another game's things".into());
@@ -1204,6 +1276,10 @@ pub const GAME_CALLS: &[&[&str]] = &[
     &["position", "konum", "місце"],
     &["me", "konumum", "я"],
     &["move", "taşı", "перемістити"],
+    &["make", "yarat", "створити"],
+    &["teleport", "ışınla", "телепорт"],
+    &["items", "eşyalar", "предмети"],
+    &["places", "yerler", "місця"],
 ];
 
 struct Engine<'a> {
@@ -1215,6 +1291,24 @@ struct Engine<'a> {
     clock: f32,
     keys: &'a [String],
     screen: &'a mut Vec<(String, String)>,
+}
+
+/// The numbers of a place given to the code's functions: as numbers, or as one list.
+fn nums(args: &[crate::code::Value]) -> Vec<f64> {
+    use crate::code::Value;
+    let each = match args {
+        [Value::List(l), ..] => &l[..],
+        rest => rest,
+    };
+    each.iter()
+        .filter_map(|v| {
+            if let Value::Num(n) = v {
+                Some(*n)
+            } else {
+                None
+            }
+        })
+        .collect()
 }
 
 /// A place as the code has it: [x, y, z], to the centimetre.
@@ -1289,29 +1383,7 @@ impl crate::code::Host for Engine<'_> {
             }
             "me" => return Some(Ok(place_value(self.me))),
             "move" => {
-                let nums: Vec<f64> = match &args[1.min(args.len())..] {
-                    [Value::List(l)] | [Value::List(l), ..] => l
-                        .iter()
-                        .filter_map(|v| {
-                            if let Value::Num(n) = v {
-                                Some(*n)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
-                    rest => rest
-                        .iter()
-                        .filter_map(|v| {
-                            if let Value::Num(n) = v {
-                                Some(*n)
-                            } else {
-                                None
-                            }
-                        })
-                        .collect(),
-                };
-                let to = match nums[..] {
+                let to = match nums(&args[1.min(args.len())..])[..] {
                     [x, y, z] => Vec3::new(x as f32, y as f32, z as f32),
                     [x, z] => Vec3::new(x as f32, 0.0, z as f32),
                     _ => return Some(Err(format!("{name}(ad, x, y, z)"))),
@@ -1320,6 +1392,42 @@ impl crate::code::Host for Engine<'_> {
                     return Some(Err(format!("{name}: {} diye bir şey yok", text(0))));
                 }
                 named(Ok(Do::Move(text(0), to)))
+            }
+            "make" => {
+                let n = text(0);
+                if n.split_whitespace().count() != 1 {
+                    return Some(Err(format!("{name}: tek kelimelik bir ad")));
+                }
+                let kind = match text(1).to_lowercase().as_str() {
+                    "item" | "eşya" | "предмет" => Kind::Item,
+                    "zone" | "place" | "yer" | "місце" => Kind::Zone,
+                    k => return Some(Err(format!("{name}: \"eşya\" ya da \"yer\", {k:?} değil"))),
+                };
+                let to = match nums(&args[2.min(args.len())..])[..] {
+                    [x, y, z] => Vec3::new(x as f32, y as f32, z as f32),
+                    [x, z] => Vec3::new(x as f32, 0.0, z as f32),
+                    _ => return Some(Err(format!("{name}(ad, tür, x, y, z)"))),
+                };
+                named(Ok(Do::Make(n, kind, to)))
+            }
+            "teleport" => match nums(args)[..] {
+                [x, y, z] => named(Ok(Do::Teleport(Vec3::new(x as f32, y as f32, z as f32)))),
+                [x, z] => named(Ok(Do::Teleport(Vec3::new(x as f32, self.me.y, z as f32)))),
+                _ => return Some(Err(format!("{name}(x, y, z)"))),
+            },
+            "items" | "places" => {
+                let kind = if what == "items" {
+                    Kind::Item
+                } else {
+                    Kind::Zone
+                };
+                return Some(Ok(Value::List(
+                    self.things
+                        .iter()
+                        .filter(|t| t.kind == kind && t.shown && !t.taken)
+                        .map(|t| Value::Text(t.name.clone()))
+                        .collect(),
+                )));
             }
             "screen" => {
                 let label = text(0);
@@ -1437,7 +1545,9 @@ pub fn apply(
             | Do::Number(..)
             | Do::Wait(_)
             | Do::Code(_)
-            | Do::Move(..) => {}
+            | Do::Move(..)
+            | Do::Make(..)
+            | Do::Teleport(_) => {}
         }
     }
     said
@@ -1614,6 +1724,54 @@ mod tests {
         let mut w = Script::parse("kod\nbekle(2)").unwrap();
         w.step(0.1, Vec3::ZERO, &Seen::default(), &mut out);
         assert!(matches!(&out[..], [Do::Say(e)] if e.contains("sonra 2")));
+    }
+
+    #[test]
+    fn code_makes_things_lists_them_and_moves_the_character() {
+        let text = "
+            thing kapı zone 0 0 20 shown
+            kod
+            her i içinde aralık(3) {
+                yarat(\"altın\" + i, \"eşya\", i * 10, 0, 5)
+            }
+            olay aldı altın2 {
+                söyle(\"Kalan:\", uzunluk(eşyalar()), yerler())
+                ışınla(0, 0, 19)
+            }
+            olay aldı altın3 { yarat(\"çıkış\", \"yer\", [50, 0, 50]) }
+        ";
+        let mut s = Script::parse(text).unwrap();
+        // Room for what the code may make; nothing yet.
+        assert_eq!(s.room(Kind::Item), MADE);
+        let seen = Seen::default();
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::new(-50.0, 0.0, -50.0), &seen, &mut out);
+        assert_eq!(s.drawn(Kind::Item), 3);
+        // Made things are taken like the others, and their events run.
+        s.step(0.1, Vec3::new(20.0, 0.0, 5.0), &seen, &mut out);
+        assert_eq!(
+            out,
+            [
+                Do::Say("Kalan: 2 [\"kapı\"]".into()),
+                Do::Teleport(Vec3::new(0.0, 0.0, 19.0))
+            ]
+        );
+        s.step(0.1, Vec3::new(30.0, 0.0, 5.0), &seen, &mut out);
+        assert_eq!(s.drawn(Kind::Zone), 2);
+        // Kept and read back: the things made, then the rest.
+        let lines = s.save_lines();
+        let mut again = Script::parse(text).unwrap();
+        for l in &lines {
+            again.load_line(l).unwrap();
+        }
+        assert_eq!(again.things, s.things);
+        assert_eq!(again.board(), s.board());
+        // At most MADE things.
+        let mut many =
+            Script::parse("kod\nher i içinde aralık(100) { yarat(\"t\" + i, \"yer\", i, 0) }")
+                .unwrap();
+        many.step(0.1, Vec3::ZERO, &seen, &mut out);
+        assert_eq!(many.things.len(), MADE);
     }
 
     #[test]
