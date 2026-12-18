@@ -1592,6 +1592,12 @@ impl App {
                     for (name, radius) in &reaches {
                         sc.look(name, *radius);
                     }
+                    // The character's moves, made in kımıltı, for the code's `hareket`.
+                    sc.actions = cfg
+                        .actions
+                        .iter()
+                        .filter_map(|a| a.split_whitespace().next().map(str::to_string))
+                        .collect();
                     // Room for the things the code may make, too.
                     let count = |k| sc.room(k);
                     let (items, zones) = (
@@ -2177,6 +2183,23 @@ impl App {
                 // What the debug panel shows of the code, when it changed.
                 if let (Some(view), Some(w)) = (sc.code_view(), web_sys::window()) {
                     let _ = js_sys::Reflect::set(&w, &"RR_CODE".into(), &view.as_str().into());
+                }
+                // The code had the character do a move: as if its key were pressed.
+                let act = todo.iter().find_map(|d| match d {
+                    rr_play::script::Do::Act(n) => self
+                        .actions
+                        .iter()
+                        .position(|a| a.split_whitespace().next() == Some(n.as_str())),
+                    _ => None,
+                });
+                if let Some(k) = act {
+                    // The page's own array (Array::from would make a copy).
+                    let input = web_sys::window()
+                        .and_then(|w| js_sys::Reflect::get(&w, &"RR_INPUT".into()).ok())
+                        .and_then(|v| v.dyn_into::<js_sys::Array>().ok());
+                    if let Some(i) = input {
+                        i.set(3, ((k + 1) as f64).into());
+                    }
                 }
                 // The code put the character somewhere: done after the rules, below.
                 jump = todo.iter().rev().find_map(|d| match d {
