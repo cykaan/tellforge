@@ -17,6 +17,7 @@ mod hero;
 pub mod lamps;
 pub mod lang;
 pub mod light;
+pub mod limp;
 pub mod pieces;
 pub mod prof;
 pub mod rules;
@@ -373,6 +374,9 @@ pub struct Walkers {
     legs: f32,
     /// Walkers knocked down by the character: each one's fall (by walker).
     falls: Vec<stumble::Stumble>,
+    /// The model's limbs, and how each thrown walker's swing (by walker).
+    joints: limp::Joints,
+    limps: Vec<limp::Limp>,
     /// How chasers look, if not like the others: a turn of their clothes' colour and how light
     /// their dark clothes are (see `look`).
     chaser_look: Option<[f32; 2]>,
@@ -399,6 +403,9 @@ struct Body {
     root: usize,
     facing: Vec3,
     centre: Vec3,
+    /// Its limbs, and how each thrown walker's swing (by walker).
+    joints: limp::Joints,
+    limps: Vec<limp::Limp>,
     /// `nodes` matrices per walker (only its own walkers' are kept up to date).
     mats: Vec<Mat4>,
     scratch: Vec<Mat4>,
@@ -549,6 +556,8 @@ impl Walkers {
             clocks: Vec::new(),
             legs: 0.0,
             falls: Vec::new(),
+            joints: limp::Joints::default(),
+            limps: Vec::new(),
             chaser_look: None,
             bodies: Vec::new(),
         }
@@ -569,6 +578,7 @@ impl Walkers {
         // (see `stride`); without feet on the ground, the way its root walks at the start.
         let (facing, legs) = facing(model, &mut rig, speed);
         let centre = body_centre(model, &mut rig);
+        let joints = limp::Joints::of(model, &mut rig);
         let crowd = rr_nav::Crowd::new(&ground, starts, speed, 0x51de);
         let dur = rig.seconds();
         let clocks = crowd.walkers.iter().map(|w| w.phase * dur).collect();
@@ -593,6 +603,8 @@ impl Walkers {
             clocks,
             legs: legs.max(0.1),
             falls: Vec::new(),
+            joints,
+            limps: Vec::new(),
             chaser_look: None,
             bodies: Vec::new(),
         }
@@ -693,6 +705,7 @@ impl Walkers {
         let root = rig.root();
         let (facing, _) = facing(model, &mut rig, 1.0);
         let centre = body_centre(model, &mut rig);
+        let joints = limp::Joints::of(model, &mut rig);
         let first = self.nodes + self.bodies.iter().map(|b| b.nodes).sum::<usize>();
         self.bodies.retain(|b| b.who != who);
         self.bodies.push(Body {
@@ -703,6 +716,8 @@ impl Walkers {
             root,
             facing,
             centre,
+            joints,
+            limps: Vec::new(),
             mats: Vec::new(),
             scratch: Vec::new(),
         });
@@ -898,12 +913,9 @@ impl Walkers {
                     .zip(&before)
                     .enumerate()
                 {
-                    // Legs do not walk while it lies (or slides) on the ground; thrown through
-                    // the air its arms and legs flail.
+                    // Legs do not walk while it lies (or slides) on the ground (thrown, its limbs
+                    // hang limp: see below).
                     if o.crowd.is_down(i) {
-                        if self.falls.get(i).is_some_and(|f| f.flying()) {
-                            *c = (*c + dt * 2.5) % dur.max(1e-3);
-                        }
                         continue;
                     }
                     let went = (w.pos[0] - b[0]).hypot(w.pos[1] - b[1]).min(most);
@@ -942,6 +954,17 @@ impl Walkers {
                     {
                         *m = to_place * *a;
                     }
+                    // Thrown: arms, legs and head swing limp on top of that.
+                    let how = self.falls.get(i).map_or(0.0, stumble::Stumble::limp);
+                    if self.limps.len() <= i {
+                        self.limps.resize(i + 1, limp::Limp::default());
+                    }
+                    if how > 0.0 {
+                        let mats = &mut self.mats[i * nodes..(i + 1) * nodes];
+                        self.limps[i].step(&self.joints, mats, dt, how, w.y);
+                    } else {
+                        self.limps[i].rest();
+                    }
                     // One with a body of its own: that body, as far into its walk.
                     let count = o.crowd.walkers.len();
                     if let Some(k) = Self::body_of(&self.bodies, i, o.crowd.chasers, count) {
@@ -967,6 +990,16 @@ impl Walkers {
                         }
                         for (m, a) in b.mats[i * bn..(i + 1) * bn].iter_mut().zip(&b.scratch) {
                             *m = to_place * *a;
+                        }
+                        let how = self.falls.get(i).map_or(0.0, stumble::Stumble::limp);
+                        if b.limps.len() <= i {
+                            b.limps.resize(i + 1, limp::Limp::default());
+                        }
+                        if how > 0.0 {
+                            let mats = &mut b.mats[i * bn..(i + 1) * bn];
+                            b.limps[i].step(&b.joints, mats, dt, how, w.y);
+                        } else {
+                            b.limps[i].rest();
                         }
                     }
                 }

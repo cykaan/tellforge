@@ -96,7 +96,9 @@ C. **Physics**: cars that skid and roll, things that break and fall apart, bodie
    - done (2026-12-18): a car running into a wall built in the editor faster than 6 m/s breaks
      a hole through it (its bits fly) and goes on; the way through opens for the walkers and the
      character too. Cars no longer pass through walls one cell thick. See measurement 61.
-   - next: limbs that fall limp each on their own (a real rag doll).
+   - done (2026-12-18): a thrown body's arms, legs and head swing limp, each on its own from
+     where it joins (gravity, the jolts of the hit and the landing, joints that bend only so far,
+     limbs that stay on the ground). See measurement 62. Item C is done.
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
 F. **Sound**: sound that comes from where its source is, music.

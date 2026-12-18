@@ -113,6 +113,11 @@ impl Rig {
         self.seconds
     }
 
+    /// Each node's parent (none for the root).
+    pub fn parents(&self) -> &[Option<usize>] {
+        &self.parents
+    }
+
     /// The node everything else hangs from.
     pub fn root(&self) -> usize {
         self.order.first().copied().unwrap_or(0)
