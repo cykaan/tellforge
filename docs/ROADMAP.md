@@ -132,8 +132,11 @@ G. **Effects**: fire, smoke, explosions.
      black, catches fire after 4 s and blows up after 12 s (not with the character in it). The
      explosion throws people near it, knocks the character down, scatters metal, is heard 60 m
      off and leaves the car black and smouldering. See measurement 70.
-   - next: fire and explosions in the rules ("patlat", a barrel that blows up), smoke from
-     chimneys.
+   - done (2026-12-18): "patlat" in the rules (`explode`, `підірвати`; "kapı patlasın" when
+     told in words), and a barrel piece in the editor that blows up when shot, run into by a car
+     or near another blast, so a row of them goes up one after another; a blast near a car sets
+     it on fire. See measurement 71.
+   - next: smoke from chimneys, fire that spreads (grass, wooden houses).
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
    bodies).
 I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.

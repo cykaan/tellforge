@@ -31,6 +31,11 @@ pub const SHAPE_FLOATS: usize = 27 * 40_000;
 pub const BARK: [f32; 3] = [0.42, 0.29, 0.18];
 pub const LEAVES: [f32; 3] = [0.1, 0.3, 0.1];
 pub const STONE: [f32; 3] = [0.5, 0.49, 0.46];
+/// A barrel's red, its bands and lid, and how wide it is (half, metres).
+pub const BARREL: [f32; 3] = [0.62, 0.09, 0.06];
+const BARREL_BAND: [f32; 3] = [0.2, 0.05, 0.04];
+const BARREL_LID: [f32; 3] = [0.75, 0.6, 0.1];
+pub const BARREL_R: f32 = 0.4;
 /// Water, and how wide a river is (metres).
 pub const WATER: [f32; 3] = [0.16, 0.36, 0.55];
 pub const RIVER_WIDTH: f32 = 8.0;
@@ -55,6 +60,8 @@ pub enum Kind {
     Pond,
     River,
     Pit,
+    /// A barrel that blows up: shot, run into or near another blast.
+    Barrel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,6 +92,7 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 6 => Kind::Pond,
                 7 => Kind::River,
                 8 => Kind::Pit,
+                9 => Kind::Barrel,
                 _ => return None,
             };
             Some(Piece {
@@ -128,9 +136,13 @@ impl Piece {
                 )
             }
             // Hills, trees and rocks are meshes of their own (see `shape_mesh`); no matrix.
-            Kind::Hill | Kind::Tree | Kind::Rock | Kind::Pond | Kind::River | Kind::Pit => {
-                Mat4::IDENTITY
-            }
+            Kind::Hill
+            | Kind::Tree
+            | Kind::Rock
+            | Kind::Pond
+            | Kind::River
+            | Kind::Pit
+            | Kind::Barrel => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -246,6 +258,7 @@ impl Piece {
         match self.kind {
             Kind::Road | Kind::Hill | Kind::Pit => Vec::new(),
             Kind::Pond | Kind::River => self.rects_among(&[]),
+            Kind::Barrel => vec![[ax - BARREL_R, az - BARREL_R, ax + BARREL_R, az + BARREL_R]],
             Kind::Tree | Kind::Rock => {
                 let r = if self.kind == Kind::Tree {
                     0.4
@@ -394,6 +407,18 @@ fn tree(v: &mut Vec<f32>, at: Vec3, h: f32) {
     );
 }
 
+/// A red barrel, a metre high, with dark bands and a lid.
+fn barrel(v: &mut Vec<f32>, at: Vec3) {
+    let r = BARREL_R - 0.05;
+    let y = |h: f32| at + Vec3::Y * h;
+    cone(v, at, r, y(0.12), r, 12, BARREL_BAND);
+    cone(v, y(0.12), r, y(0.45), r, 12, BARREL);
+    cone(v, y(0.45), r + 0.01, y(0.55), r + 0.01, 12, BARREL_BAND);
+    cone(v, y(0.55), r, y(0.88), r, 12, BARREL);
+    cone(v, y(0.88), r, y(1.0), r, 12, BARREL_BAND);
+    cone(v, y(1.0), r, y(1.01), 0.0, 12, BARREL_LID);
+}
+
 /// A rock: a lumpy, flattened ball `size` metres across.
 fn rock(v: &mut Vec<f32>, at: Vec3, size: f32) {
     let s = size.clamp(0.5, 4.0) * 0.5;
@@ -471,6 +496,7 @@ pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
         match p.kind {
             Kind::Tree => tree(&mut v, p.a, p.height),
             Kind::Rock => rock(&mut v, p.a, p.height),
+            Kind::Barrel => barrel(&mut v, p.a),
             Kind::Pond | Kind::River => water(&mut v, p),
             _ => {}
         }

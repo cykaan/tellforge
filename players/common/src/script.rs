@@ -160,6 +160,8 @@ pub enum Do {
     Wait(f32),
     /// Ask the player: the question (perhaps "Name: question"), and two to four answers.
     Ask(String, Vec<String>),
+    /// Blow up a thing: an explosion where it is, and it is gone.
+    Explode(String),
 }
 
 /// The number a choice is kept in.
@@ -199,6 +201,8 @@ pub struct Script {
     later: Vec<(f32, Vec<Do>)>,
     /// The things taken, in the order they were taken: the character's bag.
     pub bag: Vec<String>,
+    /// Where things were blown up by the rules, not yet seen to by the player.
+    blasts: Vec<Vec3>,
 }
 
 /// What a task asks.
@@ -266,6 +270,9 @@ const TAKEN: &[&str] = &[
     "aç",
     "показати",
     "відкрити",
+    "explode",
+    "patlat",
+    "підірвати",
     "hide",
     "gizle",
     "kapat",
@@ -414,6 +421,9 @@ fn action(s: &str) -> Result<Do, String> {
         }
         "show" | "göster" | "aç" | "показати" | "відкрити" => Do::Show(name()?),
         "hide" | "gizle" | "kapat" | "сховати" | "закрити" => Do::Hide(name()?),
+        "explode" | "blow" | "patlat" | "підірвати" | "підірви" => {
+            Do::Explode(name()?)
+        }
         "chasers" | "kovalayan" | "переслідувачі" => Do::Chasers(signed(rest)? as i32),
         "wait" | "bekle" | "чекати" | "почекати" => {
             let n = signed(rest)?;
@@ -561,7 +571,7 @@ impl Script {
                 _ => {}
             }
             for d in &r.then {
-                if let Do::Show(n) | Do::Hide(n) = d {
+                if let Do::Show(n) | Do::Hide(n) | Do::Explode(n) = d {
                     names.push(n);
                 }
             }
@@ -665,9 +675,21 @@ impl Script {
                         t.shown = on;
                     }
                 }
+                // Blown up: gone, with an explosion where it was (once, if it was there).
+                Do::Explode(n) => {
+                    for t in self.things.iter_mut().filter(|t| &t.name == n && t.shown) {
+                        t.shown = false;
+                        self.blasts.push(t.at);
+                    }
+                }
                 _ => {}
             }
         }
+    }
+
+    /// Where the rules blew things up since this was last asked.
+    pub fn blasts(&mut self) -> Vec<Vec3> {
+        std::mem::take(&mut self.blasts)
     }
 
     /// The game's task list, made from what its rules wait for, in their order: things to take,
@@ -948,7 +970,7 @@ pub fn apply(
             Do::Ask(q, a) => said.push(format!("\u{2}ask {q}\u{1f}{}", a.join("\u{1f}"))),
             Do::Chasers(n) => walkers.add_chasers(*n),
             Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
-            Do::Show(_) | Do::Hide(_) | Do::Number(..) | Do::Wait(_) => {}
+            Do::Show(_) | Do::Hide(_) | Do::Explode(_) | Do::Number(..) | Do::Wait(_) => {}
         }
     }
     said
@@ -991,6 +1013,34 @@ mod tests {
         rule after 5 => söyle Acele et
         rule yakalandı => can -1
     ";
+
+    #[test]
+    fn a_rule_blows_a_thing_up_once_where_it_stands() {
+        let mut s = Script::parse(
+            "
+            thing anahtar item 10 0 0 shown
+            thing varil zone 3 0 7 shown
+            rule took anahtar => patlat varil
+            ",
+        )
+        .unwrap();
+        assert_eq!(s.rules[0].then, [Do::Explode("varil".into())]);
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::new(10.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert!(out.contains(&Do::Explode("varil".into())));
+        assert_eq!(s.blasts(), [Vec3::new(3.0, 0.0, 7.0)]);
+        assert!(!s.things[1].shown);
+        // Asked again, nothing more: it went up once.
+        assert!(s.blasts().is_empty());
+        assert!(Script::parse("rule after 1 => explode yok").is_err());
+        assert_eq!(
+            Script::parse("thing v zone 0 0 0 shown\nrule after 1 => підірвати v")
+                .unwrap()
+                .rules[0]
+                .then,
+            [Do::Explode("v".into())]
+        );
+    }
 
     #[test]
     fn reads_things_and_rules_in_either_language() {

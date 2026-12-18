@@ -317,6 +317,9 @@ const EN: &[(&str, &str, Kind)] = &[
     ("shut", "kapan", Kind::Plain),
     ("shuts", "kapan", Kind::Plain),
     ("disappear", "kaybol", Kind::Plain),
+    ("explode", "patla", Kind::Plain),
+    ("explodes", "patla", Kind::Plain),
+    ("blows", "patla", Kind::Plain),
     ("vanish", "kaybol", Kind::Plain),
     // Numbers of the game's own: points, gold, money, stars; and what changes them.
     ("every", "her", Kind::Plain),
@@ -602,6 +605,7 @@ const UK: &[(&str, &str, Kind)] = &[
     ("зачин", "kapan", Kind::Plain),
     ("закри", "kapan", Kind::Plain),
     ("зник", "kaybol", Kind::Plain),
+    ("вибух", "patla", Kind::Plain),
     // Numbers of the game's own.
     ("кожн", "her", Kind::Plain),
     ("очк", "puan", Kind::Plain),
