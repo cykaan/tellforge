@@ -167,6 +167,33 @@ fn moving_looks() -> Vec<usize> {
         .unwrap_or_default()
 }
 
+/// Which of the character's moves it makes by itself (`RR_CONFIG.reacts`, by number among its
+/// actions, from 1; 0 for none): shaken when caught, and falling when the game is lost.
+fn reacts_asked() -> [usize; 2] {
+    let v: Vec<usize> = web_sys::window()
+        .and_then(|w| js_sys::Reflect::get(&w, &"RR_CONFIG".into()).ok())
+        .and_then(|c| js_sys::Reflect::get(&c, &"reacts".into()).ok())
+        .filter(js_sys::Array::is_array)
+        .map(|v| {
+            js_sys::Array::from(&v)
+                .iter()
+                .map(|k| k.as_f64().unwrap_or(0.0) as usize)
+                .collect()
+        })
+        .unwrap_or_default();
+    [
+        v.first().copied().unwrap_or(0),
+        v.get(1).copied().unwrap_or(0),
+    ]
+}
+
+/// Whether the character is doing the move of this name just now (its actions' first words).
+fn doing(hero: &rr_play::Hero, actions: &[String], name: &str) -> bool {
+    hero.acting()
+        .and_then(|k| actions.get(k))
+        .is_some_and(|a| a.split_whitespace().next() == Some(name))
+}
+
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
     let get = |o: &JsValue, k: &str| {
@@ -829,6 +856,8 @@ struct App {
     /// Looks that move, and whether each is playing (a mill from the start; a door when the
     /// code opens it).
     moving: Vec<(usize, rr_play::Moving, f32, Vec<f32>, bool)>,
+    /// A move the character makes by itself next (shaken, falling), and whether it then stays.
+    react: Option<(usize, bool)>,
     look_draw: Vec<(usize, usize)>,
     /// Where each model is solid (as made: lowest x z, highest x z), and which things already
     /// took their ground.
@@ -1808,6 +1837,7 @@ impl App {
             driving: None,
             looks,
             moving,
+            react: None,
             look_draw: Vec::new(),
             solid,
             blocked: Vec::new(),
@@ -2174,7 +2204,29 @@ impl App {
             })
             .map(|(_, p)| *p)
             .collect();
+        // Blocking (savun), it is not caught.
+        let catchers = if doing(hero, &self.actions, "savun") {
+            Vec::new()
+        } else {
+            catchers
+        };
         game.play(dt, hero, &catchers, &mut self.events);
+        // Shaken when caught, and falling when the game is lost, however (moves made in kımıltı).
+        let reacts = reacts_asked();
+        if self.events.caught && reacts[0] > 0 {
+            self.react = Some((reacts[0] - 1, false));
+        }
+        if self.events.ended
+            && matches!(
+                game.state,
+                rr_play::rules::State::Lost
+                    | rr_play::rules::State::Caught
+                    | rr_play::rules::State::OutOfTime
+            )
+            && reacts[1] > 0
+        {
+            self.react = Some((reacts[1] - 1, true));
+        }
         if self.events.caught {
             self.walkers.calm(hero.pos);
         }
@@ -3189,6 +3241,9 @@ impl App {
                     }
                     self.swing = rr_play::strike::blow(name).map(rr_play::strike::Swing::new);
                 }
+                if let Some((k, stay)) = self.react.take() {
+                    hero.react(k, stay);
+                }
                 hero.update(dt, &input, ground, &self.others);
                 // An action lands: the walkers in front of the character, within reach, go down.
                 if let Some(s) = &mut self.swing
@@ -3397,7 +3452,13 @@ impl App {
             .game
             .as_ref()
             .is_none_or(|g| g.0.state == rr_play::rules::State::Playing);
-        self.walkers.prey(hero_guest.map(|g| g.0).filter(|_| on));
+        // Crouching (çömel), it is hidden from the chasers.
+        let hiding = self
+            .hero
+            .as_ref()
+            .is_some_and(|(h, ..)| doing(h, &self.actions, "çömel"));
+        self.walkers
+            .prey(hero_guest.map(|g| g.0).filter(|_| on && !hiding));
         self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Cars, now());
         self.save_and_load();

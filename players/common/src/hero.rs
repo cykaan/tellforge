@@ -88,6 +88,8 @@ pub struct Hero {
     /// How far it leans into a turn (radians).
     lean: f32,
     nodes: Vec<Mat4>,
+    /// The last move is held at its end (it fell: the game is lost).
+    stay: bool,
 }
 
 /// Below this share of its walking speed it eases into standing.
@@ -148,6 +150,7 @@ impl Hero {
             lean: 0.0,
             nodes,
             rig,
+            stay: false,
         })
     }
 
@@ -162,7 +165,7 @@ impl Hero {
         let way = self.look + (-input.right).atan2(input.ahead);
 
         let (length, _) = self.rig.clip(self.clip);
-        let mut acting = self.clip >= ACTS && self.time < length;
+        let mut acting = self.clip >= ACTS && (self.time < length || self.stay);
         if !acting && input.act > 0 && input.act <= self.carry.len() {
             self.start(ACTS + input.act - 1);
             self.aim = if wants { way } else { self.yaw };
@@ -190,7 +193,10 @@ impl Hero {
         let mut go = self.speed;
         if acting {
             let length = self.rig.clip(self.clip).0.max(0.1);
-            go += self.carry[self.clip - ACTS] / length;
+            // Held at its end, it goes nowhere.
+            if !(self.stay && self.time >= length) {
+                go += self.carry[self.clip - ACTS] / length;
+            }
         } else {
             if self.clip >= ACTS {
                 // An action just ended: ease from it into going about.
@@ -213,6 +219,9 @@ impl Hero {
             pace = 0.0;
         }
         self.time += dt * pace;
+        if self.stay {
+            self.time = self.time.min(length);
+        }
         self.since += dt;
         let ahead = [self.yaw.sin() * go * dt, self.yaw.cos() * go * dt];
         let before = self.pos;
@@ -280,6 +289,22 @@ impl Hero {
         let stand = (1.0 - self.speed / (self.walk * STANDS)).clamp(0.0, 1.0);
         let run = ((self.speed - self.walk) / (self.run - self.walk).max(0.01)).clamp(0.0, 1.0);
         (stand, run)
+    }
+
+    /// Which of its moves it is doing now (counted from 0, as the actions are), if any.
+    pub fn acting(&self) -> Option<usize> {
+        let (length, _) = self.rig.clip(self.clip);
+        (self.clip >= ACTS && (self.time < length || self.stay)).then(|| self.clip - ACTS)
+    }
+
+    /// Makes move `k` at once, whatever it was doing (shaken when caught); with `stay`, it is
+    /// held at its end from then on (it fell).
+    pub fn react(&mut self, k: usize, stay: bool) {
+        if k < self.carry.len() {
+            self.start(ACTS + k);
+            self.aim = self.yaw;
+            self.stay = stay;
+        }
     }
 
     fn start(&mut self, clip: usize) {
@@ -609,6 +634,33 @@ mod tests {
             &[],
         );
         assert_eq!(h.clip, STAND);
+    }
+
+    #[test]
+    fn a_move_made_by_itself_and_one_it_stays_in() {
+        let (g, mut h) = (ground(), hero([20.0, 20.0]));
+        h.update(1.0 / 60.0, &AHEAD, &g, &[]);
+        // Shaken: at once, even while going; then about again.
+        h.react(0, false);
+        h.update(1.0 / 60.0, &AHEAD, &g, &[]);
+        assert_eq!(h.acting(), Some(0));
+        for _ in 0..120 {
+            h.update(1.0 / 60.0, &Input::default(), &g, &[]);
+        }
+        assert_eq!(h.acting(), None);
+        // Fallen: it stays at the end, and keys do nothing.
+        h.react(0, true);
+        for _ in 0..120 {
+            h.update(1.0 / 60.0, &AHEAD, &g, &[]);
+        }
+        assert_eq!(h.acting(), Some(0));
+        let at = h.pos;
+        h.update(1.0 / 60.0, &AHEAD, &g, &[]);
+        assert_eq!(h.pos, at);
+        // One it does not have: nothing.
+        let mut other = hero([20.0, 20.0]);
+        other.react(5, false);
+        assert_eq!(other.acting(), None);
     }
 
     #[test]

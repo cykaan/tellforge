@@ -1641,9 +1641,15 @@ fn find_clip(m: &rr_format::Model, what: &str) -> Result<(usize, Option<f32>), S
     })
 }
 
-/// Puts the player's clips in the order its code expects (standing, walking, running, actions);
-/// returns how fast the walk and the run go and how far each action carries it.
-fn cast(m: &mut rr_format::Model, p: &Player) -> Result<([[f32; 2]; 2], Vec<f32>), String> {
+/// Puts the player's clips in the order its code expects (standing, walking, running, actions,
+/// then the moves it makes by itself);
+/// returns how fast the walk and the run go, how far each action carries it, and which of its
+/// moves are played by themselves (see `REACTS`), by number among the actions (0: none).
+#[allow(clippy::type_complexity)]
+fn cast(
+    m: &mut rr_format::Model,
+    p: &Player,
+) -> Result<([[f32; 2]; 2], Vec<f32>, [usize; 2]), String> {
     let mut clips = Vec::new();
     for name in [&p.stand, &p.walk, &p.run] {
         let mut c = m.clips[find_clip(m, name).map_err(|e| format!("player: {e}"))?.0].clone();
@@ -1659,6 +1665,21 @@ fn cast(m: &mut rr_format::Model, p: &Player) -> Result<([[f32; 2]; 2], Vec<f32>
         }
         clips.push(m.clips[clip].clone());
         carry.push(far);
+    }
+    // The moves made by itself, when the model has them and they are not keys of their own.
+    let mut reacts = [0; 2];
+    for (slot, name) in REACTS.iter().enumerate() {
+        if p.actions
+            .iter()
+            .any(|a| a.split_whitespace().next() == Some(name))
+        {
+            continue;
+        }
+        if let Ok((clip, _)) = find_clip(m, name) {
+            clips.push(m.clips[clip].clone());
+            carry.push(0.0);
+            reacts[slot] = carry.len();
+        }
     }
     (m.clips, m.show) = (clips, rr_format::Show::default());
     let mut speeds = [1, 2].map(|c| rr_play::ground_speed(m, c));
@@ -1678,8 +1699,12 @@ fn cast(m: &mut rr_format::Model, p: &Player) -> Result<([[f32; 2]; 2], Vec<f32>
             ));
         }
     }
-    Ok((speeds, carry))
+    Ok((speeds, carry, reacts))
 }
+
+/// Moves the character makes by itself, when its model has them (made in kımıltı): shaken when
+/// caught, and falling when the game is lost.
+const REACTS: [&str; 2] = ["sarsıl", "öl"];
 
 /// Gives the model its show from the recipe and drops the clips it does not use.
 fn direct(m: &mut rr_format::Model, cr: &Crowd) -> Result<(), String> {
@@ -2255,7 +2280,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let mut hero = String::new();
     if let (Some(p), Some(ground)) = (&r.player, &ground) {
         let mut m = model("player", &p.model)?;
-        let ([w, n], carry) = cast(&mut m, p)?;
+        let ([w, n], carry, reacts) = cast(&mut m, p)?;
         files.push(("hero.rra.gz", gzip(&rr_format::encode_model(&m))));
         let Some([x, z]) = start_places(ground, 1.0, 1).first().copied() else {
             return Err("player: this map has no open ground to stand on".into());
@@ -2270,18 +2295,24 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             .chain(&carry)
             .map(|v| format!("{v:.3}"))
             .collect();
-        let names: Vec<String> = m.clips[3..].iter().map(|c| json_str(&c.name)).collect();
+        // The keys' actions only; the moves made by itself come after them.
+        let names: Vec<String> = m.clips[3..3 + p.actions.len()]
+            .iter()
+            .map(|c| json_str(&c.name))
+            .collect();
         hero = format!(
-            ",\"player\":[{}],\"actions\":[{}],\"heli\":{}",
+            ",\"player\":[{}],\"actions\":[{}],\"reacts\":[{},{}],\"heli\":{}",
             numbers.join(","),
             names.join(","),
+            reacts[0],
+            reacts[1],
             p.heli
         );
         // Others to play as: each its own model, starting at the same place.
         let mut others = Vec::new();
         for (k, (name, c)) in r.characters.iter().enumerate() {
             let mut m = model(&format!("character {name}"), &c.model)?;
-            let ([w, n], carry) = cast(&mut m, c)?;
+            let ([w, n], carry, reacts) = cast(&mut m, c)?;
             files.push((
                 leak(format!("hero-{k}.rra.gz")),
                 gzip(&rr_format::encode_model(&m)),
@@ -2291,17 +2322,22 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
                 .chain(&carry)
                 .map(|v| format!("{v:.3}"))
                 .collect();
-            let names: Vec<String> = m.clips[3..].iter().map(|c| json_str(&c.name)).collect();
+            let names: Vec<String> = m.clips[3..3 + c.actions.len()]
+                .iter()
+                .map(|c| json_str(&c.name))
+                .collect();
             say::tell(&format!(
                 "  {name} walks {:.2} m/s, runs {:.2} m/s",
                 w[0].hypot(w[1]),
                 n[0].hypot(n[1])
             ));
             others.push(format!(
-                "{{\"name\":{},\"file\":\"hero-{k}.rra\",\"player\":[{}],\"actions\":[{}]}}",
+                "{{\"name\":{},\"file\":\"hero-{k}.rra\",\"player\":[{}],\"actions\":[{}],\"reacts\":[{},{}]}}",
                 json_str(name),
                 numbers.join(","),
-                names.join(",")
+                names.join(","),
+                reacts[0],
+                reacts[1]
             ));
         }
         if !others.is_empty() {
