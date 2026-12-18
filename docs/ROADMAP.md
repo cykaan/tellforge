@@ -59,6 +59,12 @@ J. **Menus**: a start screen and a settings menu in the game itself, so nothing 
    - next: the language and sound in the settings; a main menu listing a recipe's games.
 K. **Bringing things in**: real picture textures (photos), ready-made 3D models downloaded from
    elsewhere, and one's own sound files; now patterns and sounds are made by the engine.
+   - done (2026-12-18): one's own 3D models (.glb) in the editor ("📦 Model ekle"): read in the
+     page (parts and their places, colours, and a picture texture taken onto small triangles),
+     put on the ground and brought to a sensible size if far off, kept in this browser, then
+     placed as a thing or a place. See measurement 83.
+   - next: one's own sound files played by the rules; pictures drawn as real textures (sharp up
+     close); models carried in a game's file so they travel with it.
 L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code
    language that can do anything, as in the big engines.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
