@@ -1,0 +1,4 @@
+# Taç: altın bant, beş sivri uç, taşlar
+bant = cyl(0.2, 0.12, segs=20) | move(0, 0, 0.16) | mat("altin", color=(0.95, 0.7, 0.15), metallic=1)
+uclar = [cone(0.05, 0, 0.14, segs=6) | move(0.17 * cos(i * 72), 0.17 * sin(i * 72), 0.29) for i in range(5)] | mat("altin", color=(0.95, 0.7, 0.15), metallic=1)
+taslar = [sphere(0.03, segs=8, rings=5) | move(0.205 * cos(i * 72 + 36), 0.205 * sin(i * 72 + 36), 0.16) for i in range(5)] | mat("zumrut", color=(0.1, 0.8, 0.3), emissive=(0.0, 0.2, 0.05))

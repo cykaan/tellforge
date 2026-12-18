@@ -1,0 +1,6 @@
+# Tılsım: zincirde mavi göz boncuğu
+boncuk = cyl(0.14, 0.04, segs=20) | rot(90, 0, 0) | move(0, 0, 0.3) | mat("lacivert", color=(0.05, 0.15, 0.6))
+beyaz = cyl(0.09, 0.044, segs=16) | rot(90, 0, 0) | move(0, 0, 0.3) | mat("beyaz", color=(0.95, 0.95, 0.95))
+acik = cyl(0.055, 0.048, segs=14) | rot(90, 0, 0) | move(0, 0, 0.3) | mat("acikmavi", color=(0.3, 0.6, 0.95))
+bebek = cyl(0.025, 0.052, segs=10) | rot(90, 0, 0) | move(0, 0, 0.3) | mat("siyah", color=(0.03, 0.03, 0.05))
+halka = torus(0.04, 0.01, segs=10, rings=6) | rot(90, 0, 0) | move(0, 0, 0.47) | mat("altin", color=(0.95, 0.7, 0.15), metallic=1)
