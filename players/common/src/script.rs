@@ -182,6 +182,8 @@ pub enum Do {
     Send(usize, [f32; 2]),
     /// The code stopped the game at this line of it (`dur()`); the player pauses and shows it.
     Stop(usize),
+    /// The character does one of its moves (from kımıltı), by name (the code's `hareket`).
+    Act(String),
 }
 
 /// The code's own writing (`yaz`) kept for the debug panel: at most this many lines.
@@ -245,6 +247,9 @@ pub struct Script {
     pub log: Vec<String>,
     /// The code's names as last shown (see `code_view`), none before the first time.
     viewed: Option<String>,
+    /// The character's own moves by name (made in kımıltı: "savur", "selam", …), set by the
+    /// player, for the code's `hareket`.
+    pub actions: Vec<String>,
 }
 
 /// What a task asks.
@@ -753,6 +758,7 @@ impl Script {
             screen: &mut self.screen,
             walkers: &seen.walkers,
             log: &mut self.log,
+            actions: &self.actions,
         };
         // The code's start, once, before any rule; then what it put off and is due.
         code.run(None, &mut self.numbers, out);
@@ -1255,6 +1261,7 @@ struct Code<'a> {
     screen: &'a mut Vec<(String, String)>,
     walkers: &'a [[f32; 3]],
     log: &'a mut Vec<String>,
+    actions: &'a [String],
 }
 
 impl Code<'_> {
@@ -1270,6 +1277,7 @@ impl Code<'_> {
             screen: self.screen,
             walkers: self.walkers,
             log: self.log,
+            actions: self.actions,
         }
     }
 
@@ -1340,6 +1348,8 @@ pub const GAME_CALLS: &[&[&str]] = &[
     &["send", "yürüt", "відправити"],
     &["print", "yaz", "друк"],
     &["stop", "dur", "стоп"],
+    &["act", "hareket", "дія"],
+    &["acts", "hareketler", "дії"],
 ];
 
 struct Engine<'a> {
@@ -1353,6 +1363,7 @@ struct Engine<'a> {
     screen: &'a mut Vec<(String, String)>,
     walkers: &'a [[f32; 3]],
     log: &'a mut Vec<String>,
+    actions: &'a [String],
 }
 
 /// The numbers of a place given to the code's functions: as numbers, or as one list.
@@ -1526,6 +1537,24 @@ impl crate::code::Host for Engine<'_> {
                 return Some(Ok(Value::None));
             }
             "stop" => named(Ok(Do::Stop(num(0).unwrap_or(0.0) as usize))),
+            "act" => {
+                let n = text(0);
+                if !self.actions.contains(&n) {
+                    return Some(Err(format!(
+                        "{name}: karakterin \"{n}\" diye bir hareketi yok ({})",
+                        self.actions.join(", ")
+                    )));
+                }
+                named(Ok(Do::Act(n)))
+            }
+            "acts" => {
+                return Some(Ok(Value::List(
+                    self.actions
+                        .iter()
+                        .map(|a| Value::Text(a.clone()))
+                        .collect(),
+                )));
+            }
             "items" | "places" => {
                 let kind = if what == "items" {
                     Kind::Item
@@ -1659,7 +1688,8 @@ pub fn apply(
             | Do::Move(..)
             | Do::Make(..)
             | Do::Teleport(_)
-            | Do::Stop(_) => {}
+            | Do::Stop(_)
+            | Do::Act(_) => {}
             Do::Send(i, to) => {
                 walkers.send(*i, *to);
             }
@@ -1918,6 +1948,25 @@ mod tests {
         s.step(1.0, Vec3::ZERO, &seen, &mut out);
         assert!(
             matches!(&out[..], [Do::Say(e)] if e.contains("1 ile 3")),
+            "{out:?}"
+        );
+    }
+
+    #[test]
+    fn code_has_the_character_do_its_moves() {
+        let mut s = Script::parse("kod\nolay tuş h { hareket(\"selam\") }\nolay tuş j { hareket(\"uç\") }\nyaz(hareketler())").unwrap();
+        s.actions = vec!["savur".into(), "selam".into()];
+        let key = |k: &str| Seen {
+            keys: vec![k.to_string()],
+            ..Seen::default()
+        };
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::ZERO, &key("h"), &mut out);
+        assert_eq!(out, [Do::Act("selam".into())]);
+        assert!(s.log[0].ends_with("[\"savur\", \"selam\"]"), "{:?}", s.log);
+        s.step(0.1, Vec3::ZERO, &key("j"), &mut out);
+        assert!(
+            matches!(&out[..], [Do::Say(e)] if e.contains("savur, selam")),
             "{out:?}"
         );
     }

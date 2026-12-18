@@ -88,6 +88,8 @@ L. **A real programming language**: besides the rules ("anahtarı alınca kapı 
      `en_yakın_yaya`, `yürüt`); a debugger for code: `yaz(…)` writes a log, `dur()` stops the
      game at that line, and the 🐞 panel shows the code's names, the rules' numbers and the
      log. See measurement 90.
+   - step 5 (done 2026-12-19): the character's moves made in kımıltı played from code
+     (`hareket("selam")`, `hareketler()`). See measurement 91.
    - next: functions shared between games (a library), stepping through code line by line.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
    hinges, a chain); a ragdoll whose trunk bends too.
