@@ -38,6 +38,10 @@
 //!   then), for rules such as `cevap = 1 => göster kapı`.
 //!
 //! Every other rule happens once.
+//!
+//! - **Code:** after a line `kod` (`code`, `код`), the rest is the game's own code, a language
+//!   with `if`, loops, lists and functions (see [`crate::code`]). Its events (`olay aldı X { … }`)
+//!   are rules like the others.
 
 use glam::{Mat4, Quat, Vec3};
 
@@ -164,6 +168,8 @@ pub enum Do {
     Explode(String),
     /// Play a sound brought in by the person (its name in the game's `sounds`); the page plays it.
     Play(String),
+    /// Run the code's event of this number (see `crate::code`).
+    Code(usize),
 }
 
 /// The number a choice is kept in.
@@ -205,6 +211,8 @@ pub struct Script {
     pub bag: Vec<String>,
     /// Where things were blown up by the rules, not yet seen to by the player.
     blasts: Vec<Vec3>,
+    /// The game's own code, if it has any.
+    pub code: Option<crate::code::Program>,
 }
 
 /// What a task asks.
@@ -457,7 +465,26 @@ impl Script {
     /// From the factory's lines (see the module's notes).
     pub fn parse(text: &str) -> Result<Script, String> {
         let mut s = Script::default();
-        for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let all: Vec<&str> = text.lines().collect();
+        for (k, line) in all.iter().map(|l| l.trim()).enumerate() {
+            if line.is_empty() {
+                continue;
+            }
+            // The rest is code.
+            if matches!(line, "kod" | "code" | "код") {
+                // Its lines counted from its own first, as the editor shows them.
+                let prog = crate::code::Program::parse(&all[k + 1..].join("\n"), 1)?;
+                for (i, (w, at)) in prog.events.iter().enumerate() {
+                    s.rules.push(Rule {
+                        when: when(w).map_err(|e| format!("kod satır {at}: {e}"))?,
+                        then: vec![Do::Code(i)],
+                        fired: false,
+                        next: 0.0,
+                    });
+                }
+                s.code = Some(prog);
+                break;
+            }
             let (head, rest) = split(line);
             match head {
                 "thing" => {
@@ -654,6 +681,15 @@ impl Script {
             knocked: self.knocked,
             knocked_now: seen.knocked,
         };
+        let mut code = Code {
+            prog: &mut self.code,
+            things: &self.things,
+            me,
+            bag: &self.bag,
+            clock: self.clock,
+        };
+        // The code's start, once, before any rule.
+        code.run(None, &mut self.numbers, out);
         for r in &mut self.rules {
             if r.fired {
                 continue;
@@ -668,7 +704,14 @@ impl Script {
             }
             r.fired = !r.when.repeats();
             for _ in 0..times.min(20) {
-                run(&r.then, self.clock, &mut self.numbers, &mut self.later, out);
+                run(
+                    &r.then,
+                    self.clock,
+                    &mut self.numbers,
+                    &mut self.later,
+                    out,
+                    &mut code,
+                );
             }
         }
         // What was put off and is due now.
@@ -676,7 +719,14 @@ impl Script {
         let (due, wait): (Vec<_>, Vec<_>) = self.later.drain(..).partition(|(t, _)| *t <= clock);
         self.later = wait;
         for (_, d) in due {
-            run(&d, clock, &mut self.numbers, &mut self.later, out);
+            run(
+                &d,
+                clock,
+                &mut self.numbers,
+                &mut self.later,
+                out,
+                &mut code,
+            );
         }
         // Showing and hiding happen here; the rest is for the game.
         for d in out.iter() {
@@ -724,13 +774,21 @@ impl Script {
         for (n, v) in &self.numbers {
             out.push(format!("number\t{n}\t{v}"));
         }
+        if let Some(p) = &self.code {
+            out.extend(p.save_lines());
+        }
         out
     }
 
     /// Takes up one line made by `save_lines`; an error if it does not fit these rules.
     pub fn load_line(&mut self, line: &str) -> Result<(), String> {
         let bad = || format!("script: {line:?}");
-        if let Some(rest) = line.strip_prefix("bag\t") {
+        if line.starts_with("code") {
+            let p = self.code.as_mut().ok_or("script: code from another game")?;
+            if !p.load_line(line)? {
+                return Err(bad());
+            }
+        } else if let Some(rest) = line.strip_prefix("bag\t") {
             self.bag = rest
                 .split('\t')
                 .filter(|n| !n.is_empty())
@@ -957,9 +1015,11 @@ fn run(
     numbers: &mut [(String, f32)],
     later: &mut Vec<(f32, Vec<Do>)>,
     out: &mut Vec<Do>,
+    code: &mut Code,
 ) {
     for (i, d) in then.iter().enumerate() {
         match d {
+            Do::Code(k) => code.run(Some(*k), numbers, out),
             Do::Number(n, add, v) => {
                 if let Some(k) = numbers.iter_mut().find(|k| k.0 == *n) {
                     k.1 = if *add { k.1 + v } else { *v };
@@ -981,6 +1041,139 @@ fn run(
             }
             d => out.push(d.clone()),
         }
+    }
+}
+
+/// What the game's code sees while the rules run: the code itself, the things, where the
+/// character is, what it carries.
+struct Code<'a> {
+    prog: &'a mut Option<crate::code::Program>,
+    things: &'a [Thing],
+    me: Vec3,
+    bag: &'a [String],
+    clock: f32,
+}
+
+impl Code<'_> {
+    /// Runs the code's start (`None`, once) or an event; what goes wrong is said on the screen.
+    fn run(&mut self, event: Option<usize>, numbers: &mut [(String, f32)], out: &mut Vec<Do>) {
+        let Some(p) = self.prog.as_mut() else {
+            return;
+        };
+        if event.is_none() && p.started {
+            return;
+        }
+        let mut host = Engine {
+            numbers,
+            out: Vec::new(),
+            things: self.things,
+            me: self.me,
+            bag: self.bag,
+            clock: self.clock,
+        };
+        let r = match event {
+            Some(k) => p.event(k, &mut host),
+            None => p.start(&mut host),
+        };
+        out.append(&mut host.out);
+        if let Err(e) = r {
+            out.push(Do::Say(format!("⚠ {e}")));
+        }
+    }
+}
+
+/// The game's own functions in the code, by every name they go by (the first is the English one).
+pub const GAME_CALLS: &[&[&str]] = &[
+    &["say", "söyle", "скажи"],
+    &["win", "kazan", "перемога"],
+    &["lose", "kaybet", "поразка"],
+    &["show", "göster", "показати"],
+    &["hide", "gizle", "сховати"],
+    &["lives", "can", "життя"],
+    &["time", "süre", "час"],
+    &["chasers", "kovalayan", "переслідувачі"],
+    &["explode", "patlat", "підірвати"],
+    &["play", "çal", "звук"],
+    &["distance", "uzaklık", "відстань"],
+    &["clock", "zaman", "годинник"],
+    &["has", "çantada", "у_сумці"],
+    &["shown", "görünür", "видно"],
+];
+
+struct Engine<'a> {
+    numbers: &'a mut [(String, f32)],
+    out: Vec<Do>,
+    things: &'a [Thing],
+    me: Vec3,
+    bag: &'a [String],
+    clock: f32,
+}
+
+impl crate::code::Host for Engine<'_> {
+    fn get(&mut self, name: &str) -> Option<crate::code::Value> {
+        self.numbers
+            .iter()
+            .find(|k| k.0 == name)
+            .map(|k| crate::code::Value::Num(f64::from(k.1)))
+    }
+
+    fn set(&mut self, name: &str, v: &crate::code::Value) -> bool {
+        match (self.numbers.iter_mut().find(|k| k.0 == name), v) {
+            (Some(k), crate::code::Value::Num(x)) => {
+                k.1 = *x as f32;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn call(
+        &mut self,
+        name: &str,
+        args: &[crate::code::Value],
+    ) -> Option<Result<crate::code::Value, String>> {
+        use crate::code::Value;
+        let what = GAME_CALLS.iter().find(|n| n.contains(&name))?[0];
+        let text = |k: usize| args.get(k).map(Value::shown).unwrap_or_default();
+        let num = |k: usize| match args.get(k) {
+            Some(Value::Num(n)) => Ok(*n),
+            _ => Err(format!("{name}: bir sayı ister")),
+        };
+        let thing = |n: &str| self.things.iter().find(|t| t.name == n);
+        let named = |r: Result<Do, String>| Some(r.map(|d| (d, Value::None)));
+        let r = match what {
+            "say" => named(Ok(Do::Say(fill(
+                &args.iter().map(Value::shown).collect::<Vec<_>>().join(" "),
+                self.numbers,
+            )))),
+            "win" => named(Ok(Do::Win)),
+            "lose" => named(Ok(Do::Lose)),
+            "show" => named(Ok(Do::Show(text(0)))),
+            "hide" => named(Ok(Do::Hide(text(0)))),
+            "explode" => named(Ok(Do::Explode(text(0)))),
+            "play" => named(Ok(Do::Play(text(0)))),
+            "lives" => named(num(0).map(|n| Do::Lives(n as i32))),
+            "time" => named(num(0).map(|n| Do::Time(n as f32))),
+            "chasers" => named(num(0).map(|n| Do::Chasers(n as i32))),
+            "distance" => {
+                return Some(Ok(thing(&text(0)).map_or(Value::None, |t| {
+                    let d = Vec3::new(t.at.x - self.me.x, 0.0, t.at.z - self.me.z).length();
+                    Value::Num((f64::from(d) * 100.0).round() / 100.0)
+                })));
+            }
+            "clock" => return Some(Ok(Value::Num(f64::from(self.clock)))),
+            "has" => return Some(Ok(Value::Bool(self.bag.contains(&text(0))))),
+            "shown" => {
+                return Some(Ok(Value::Bool(
+                    thing(&text(0)).is_some_and(|t| t.shown && !t.taken),
+                )));
+            }
+            _ => None,
+        }?;
+        Some(r.map(|(d, v)| {
+            self.out.push(d);
+            v
+        }))
     }
 }
 
@@ -1063,7 +1256,12 @@ pub fn apply(
             Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
             // The page plays the sound.
             Do::Play(n) => said.push(format!("\u{3}play {n}")),
-            Do::Show(_) | Do::Hide(_) | Do::Explode(_) | Do::Number(..) | Do::Wait(_) => {}
+            Do::Show(_)
+            | Do::Hide(_)
+            | Do::Explode(_)
+            | Do::Number(..)
+            | Do::Wait(_)
+            | Do::Code(_) => {}
         }
     }
     said
@@ -1106,6 +1304,83 @@ mod tests {
         rule after 5 => söyle Acele et
         rule yakalandı => can -1
     ";
+
+    #[test]
+    fn the_games_own_code_runs_with_the_rules() {
+        let text = "
+            thing anahtar item 10 0 0 shown
+            thing elmas item 0 0 30 shown
+            thing kapı zone 0 0 20 hidden
+            rule puan >= 30 => söyle Otuz!
+            kod
+            altın = 0
+            fonk değer(ad) {
+                eğer ad == \"elmas\" { dön 20 }
+                dön 5
+            }
+            söyle(\"Başla\")
+            olay aldı anahtar {
+                altın += değer(\"anahtar\")
+                puan += 10
+                eğer çantada(\"anahtar\") { göster(\"kapı\") }
+                söyle(\"Kapıya\", uzaklık(\"kapı\"), \"m, puan {puan}\")
+            }
+            olay aldı elmas { puan = puan + değer(\"elmas\") }
+            olay her 2 { sayaç = 1 }
+            olay ulaştı kapı ve puan >= 30 { kazan() }
+        ";
+        let mut s = Script::parse(text).unwrap();
+        // The code's events are rules like the others, and the number they name is the rules'.
+        assert_eq!(s.rules.len(), 5);
+        assert_eq!(s.numbers, [("puan".to_string(), 0.0)]);
+        let seen = Seen::default();
+        let mut out = Vec::new();
+        s.step(0.5, Vec3::new(0.0, 0.0, -5.0), &seen, &mut out);
+        assert_eq!(out, [Do::Say("Başla".into())]);
+        // The key: gold, points, the door shown, its distance said.
+        s.step(0.5, Vec3::new(10.0, 0.0, 0.5), &seen, &mut out);
+        assert_eq!(
+            out,
+            [
+                Do::Show("kapı".into()),
+                Do::Say("Kapıya 21.91 m, puan 10".into())
+            ]
+        );
+        assert_eq!(s.drawn(Kind::Zone), 1);
+        // Every 2 seconds: a name of the code's own, kept by it and not shown.
+        s.step(1.0, Vec3::new(10.0, 0.0, 0.5), &seen, &mut out);
+        assert!(out.is_empty());
+        assert!(
+            s.code
+                .as_ref()
+                .unwrap()
+                .globals
+                .iter()
+                .any(|g| g.0 == "sayaç")
+        );
+        // The door with too few points does nothing; the diamond's points make the rule say so.
+        s.step(0.5, Vec3::new(0.0, 0.0, 19.5), &seen, &mut out);
+        assert!(!out.contains(&Do::Win));
+        s.step(0.5, Vec3::new(0.0, 0.0, 29.5), &seen, &mut out);
+        // (The rule is before the event in the list, so it sees the points the step after.)
+        s.step(0.1, Vec3::new(0.0, 0.0, 29.5), &seen, &mut out);
+        assert_eq!(out, [Do::Say("Otuz!".into())]);
+        // Kept and read back, mid-game.
+        let lines = s.save_lines();
+        let mut again = Script::parse(text).unwrap();
+        for l in &lines {
+            again.load_line(l).unwrap();
+        }
+        assert_eq!(again.code, s.code);
+        s.step(0.5, Vec3::new(0.0, 0.0, 19.5), &seen, &mut out);
+        assert_eq!(out, [Do::Win]);
+        // What is wrong in the code says its line in the rules.
+        // What is wrong in the code says its line, counted from the code's first.
+        let e = Script::parse("rule after 1 => kazan\nkod\nx = 1\nx = (1 +").unwrap_err();
+        assert!(e.contains("satır 2"), "{e}");
+        let e = Script::parse("kod\nolay bilinmez şey { }").unwrap_err();
+        assert!(e.contains("satır 1"), "{e}");
+    }
 
     #[test]
     fn a_rule_plays_a_sound_of_ones_own() {

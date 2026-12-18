@@ -74,6 +74,12 @@ K. **Bringing things in**: real picture textures (photos), ready-made 3D models 
      or sounds is sent as a file.
 L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code
    language that can do anything, as in the big engines.
+   - step 1 (done 2026-12-19): the game's own code ("kod"), a language of Rustreal's own in
+     Turkish, English or Ukrainian: numbers, text, lists, if, loops, functions, events that are
+     rules, the rules' numbers shared, the game's actions; a "💻 Kod" panel in the editor; kept
+     in saved games. See measurement 87.
+   - next: waiting inside code (`bekle(2)`), the code's own numbers on the screen, things
+     moved and made by code, the player's keys read by code.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
    hinges, a chain); a ragdoll whose trunk bends too.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
