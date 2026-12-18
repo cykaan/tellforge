@@ -14,7 +14,7 @@ const SINKS: f32 = 2.0;
 const FALL: f32 = 9.8;
 
 /// What bits are made of: their colour (above 1 glows).
-pub const KINDS: [[f32; 3]; 7] = [
+pub const KINDS: [[f32; 3]; 8] = [
     [0.12, 0.12, 0.13], // dark metal (a lamp's post)
     [0.75, 0.88, 0.95], // glass
     [2.0, 1.7, 1.2],    // a lamp's glowing head
@@ -23,12 +23,14 @@ pub const KINDS: [[f32; 3]; 7] = [
     [0.08, 0.18, 0.45],
     [0.75, 0.75, 0.72],
     [0.06, 0.06, 0.07],
+    crate::built::WALL, // a wall built in the editor
 ];
 pub const METAL: usize = 0;
 pub const GLASS: usize = 1;
 pub const LAMP: usize = 2;
 /// The first of the car paints: paint `p` is `PAINT + p`.
 pub const PAINT: usize = 3;
+pub const WALL: usize = PAINT + crate::traffic::PAINTS;
 
 #[derive(Clone, Copy, Debug)]
 struct Bit {
@@ -259,7 +261,7 @@ mod tests {
         }
         assert_eq!(d.moving().0, MOST);
         assert_eq!(meshes().len(), KINDS.len());
-        assert_eq!(KINDS[PAINT..].len(), crate::traffic::PAINTS);
+        assert_eq!(KINDS[WALL], crate::built::WALL);
         for (p, c) in crate::traffic::COLOURS.iter().enumerate() {
             assert_eq!(KINDS[PAINT + p], *c);
         }

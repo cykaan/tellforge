@@ -143,6 +143,47 @@ impl Piece {
         }
     }
 
+    /// How near `p` (x, z) is to this wall's face, metres (0 inside it); none for other kinds.
+    pub fn wall_gap(&self, p: [f32; 2]) -> Option<f32> {
+        (self.kind == Kind::Wall).then(|| {
+            let (a, b) = ([self.a.x, self.a.z], self.b);
+            let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+            let len2 = (dx * dx + dz * dz).max(1e-6);
+            let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / len2).clamp(0.0, 1.0);
+            let near = [a[0] + dx * t, a[1] + dz * t];
+            ((p[0] - near[0]).hypot(p[1] - near[1]) - THICK / 2.0).max(0.0)
+        })
+    }
+
+    /// This wall with a hole `gap` metres wide broken through it where it is nearest `at`: what
+    /// is left of it (none, one or two walls), and the middle of the hole.
+    pub fn broken(&self, at: [f32; 2], gap: f32) -> (Vec<Piece>, [f32; 2]) {
+        let (a, b) = ([self.a.x, self.a.z], self.b);
+        let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+        let len = dx.hypot(dz).max(1e-3);
+        let (ux, uz) = (dx / len, dz / len);
+        let t = ((at[0] - a[0]) * ux + (at[1] - a[1]) * uz).clamp(0.0, len);
+        let mid = [a[0] + ux * t, a[1] + uz * t];
+        let mut left = Vec::new();
+        // Each side keeps what is left past the hole (and past its own end's overhang).
+        let cut = gap / 2.0 + THICK / 2.0;
+        if t - cut > 0.3 {
+            let e = t - cut;
+            left.push(Piece {
+                b: [a[0] + ux * e, a[1] + uz * e],
+                ..*self
+            });
+        }
+        if len - t - cut > 0.3 {
+            let s = t + cut;
+            left.push(Piece {
+                a: Vec3::new(a[0] + ux * s, self.a.y, a[1] + uz * s),
+                ..*self
+            });
+        }
+        (left, mid)
+    }
+
     /// The ground it stands on, as rectangles (x0, z0, x1, z1) no one can walk into, with the
     /// other pieces of the map in view: water is crossed where a road lies over it.
     pub fn rects_among(&self, all: &[Piece]) -> Vec<[f32; 4]> {
@@ -789,5 +830,44 @@ mod tests {
             end.x.abs() < 1e-3 && (end.z - (8.0 + THICK / 2.0)).abs() < 1e-3,
             "{end}"
         );
+    }
+
+    #[test]
+    fn a_wall_broken_through_leaves_two_walls_and_a_hole() {
+        let wall = Piece {
+            kind: Kind::Wall,
+            a: Vec3::new(0.0, 0.0, 10.0),
+            b: [20.0, 10.0],
+            height: 3.0,
+        };
+        assert_eq!(wall.wall_gap([5.0, 10.2]), Some(0.0));
+        assert!((wall.wall_gap([5.0, 12.0]).unwrap() - (2.0 - THICK / 2.0)).abs() < 1e-5);
+        assert_eq!(
+            Piece {
+                kind: Kind::House,
+                ..wall
+            }
+            .wall_gap([5.0, 10.0]),
+            None
+        );
+        let (left, mid) = wall.broken([8.0, 9.0], 3.0);
+        assert_eq!(mid, [8.0, 10.0]);
+        assert_eq!(left.len(), 2);
+        // The hole: 3 m clear between the two walls' faces (their ends stick out THICK / 2).
+        let end = left[0].b[0] + THICK / 2.0;
+        let start = left[1].a.x - THICK / 2.0;
+        assert!(
+            (end - 6.5).abs() < 1e-4 && (start - 9.5).abs() < 1e-4,
+            "{end} {start}"
+        );
+        assert_eq!(left[1].b, [20.0, 10.0]);
+        assert!(left.iter().all(|p| p.kind == Kind::Wall && p.height == 3.0));
+        // Broken at its very end, only one wall is left; a short wall goes altogether.
+        assert_eq!(wall.broken([0.0, 10.0], 3.0).0.len(), 1);
+        let short = Piece {
+            b: [2.0, 10.0],
+            ..wall
+        };
+        assert!(short.broken([1.0, 10.0], 3.0).0.is_empty());
     }
 }

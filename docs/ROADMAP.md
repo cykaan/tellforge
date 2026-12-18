@@ -93,8 +93,10 @@ C. **Physics**: cars that skid and roll, things that break and fall apart, bodie
    - done (2026-12-18): street lamps a car runs into fall over and go dark, their glass and heads
      shattering; a hard crash or a roll sheds bits of the car's paint and glass. The bits fly,
      bounce, lie a while and sink away. See measurement 60.
-   - next: walls built in the editor that a car breaks through (the way through must open for
-     walkers too), then limbs that fall limp each on their own.
+   - done (2026-12-18): a car running into a wall built in the editor faster than 6 m/s breaks
+     a hole through it (its bits fly) and goes on; the way through opens for the walkers and the
+     character too. Cars no longer pass through walls one cell thick. See measurement 61.
+   - next: limbs that fall limp each on their own (a real rag doll).
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
 F. **Sound**: sound that comes from where its source is, music.

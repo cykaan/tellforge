@@ -715,7 +715,9 @@ fn ride_step(
     let (s, co) = c.yaw.sin_cos();
     let corner = |p: [f32; 2], a: f32, b: f32| [p[0] + s * a + co * b, p[1] + co * a - s * b];
     let (hl, hw) = (LENGTH / 2.0, WIDTH / 2.0);
-    // (A corner already off the ground, as a car parked over a kerb has, does not hold it.)
+    // On ground means on a cell someone can walk on: a wall one cell thick stops it too. (A
+    // corner already off the ground, as a car parked over a kerb has, does not hold it.)
+    let on = |p: [f32; 2]| ground.cell_of(p).is_some_and(|k| ground.walkable(k));
     let open = [
         (hl, hw),
         (hl, -hw),
@@ -725,10 +727,8 @@ fn ride_step(
         (-hl, 0.0),
     ]
     .iter()
-    .all(|&(a, b)| {
-        ground.height_at(corner(next, a, b)).is_some()
-            || ground.height_at(corner(c.pos, a, b)).is_none()
-    }) && others.iter().all(|o| dist(*o, next) > LENGTH * 0.9);
+    .all(|&(a, b)| on(corner(next, a, b)) || !on(corner(c.pos, a, b)))
+        && others.iter().all(|o| dist(*o, next) > LENGTH * 0.9);
     let mut hit = 0.0;
     if open {
         let gone = step[0].hypot(step[1]);
@@ -1146,6 +1146,25 @@ mod tests {
         });
         t.take(0);
         t
+    }
+
+    #[test]
+    fn a_thin_wall_stops_a_car() {
+        let mut g = field(false);
+        // A wall one cell thick across z = 40.
+        for x in 0..g.w {
+            g.heights[40 * g.w + x] = f32::NAN;
+        }
+        let mut t = driven(&g, [100.0, 20.0]);
+        let mut hit = 0.0f32;
+        for _ in 0..80 {
+            hit = hit.max(t.drive(0, 0.05, 1.0, 0.0, false, &g));
+        }
+        assert!(
+            hit > 5.0 && t.cars[0].pos[1] < 40.0 - LENGTH / 2.0,
+            "{:?}",
+            t.cars[0].pos
+        );
     }
 
     #[test]

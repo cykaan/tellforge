@@ -129,6 +129,73 @@ impl NavGrid {
         n
     }
 
+    /// Whether each cell can be walked on, as a list (to give back to `reopen` later).
+    pub fn open_cells(&self) -> Vec<bool> {
+        (0..self.heights.len()).map(|i| self.walkable(i)).collect()
+    }
+
+    /// Opens again the cells in `lo`..`hi` that were walkable in `was` (see `open_cells`) and are
+    /// not in any of `still` (x0, z0, x1, z1: what still stands there): each gets the height of
+    /// the walkable cells round it. Returns how many were opened.
+    pub fn reopen(
+        &mut self,
+        lo: [f32; 2],
+        hi: [f32; 2],
+        was: &[bool],
+        still: &[[f32; 4]],
+    ) -> usize {
+        let cell = |v: f32, o: f32| ((v - o) / self.cell).floor() as i64;
+        let (x0, x1) = (cell(lo[0], self.origin[0]), cell(hi[0], self.origin[0]));
+        let (z0, z1) = (cell(lo[1], self.origin[1]), cell(hi[1], self.origin[1]));
+        let mut todo = Vec::new();
+        for z in z0.max(0)..=z1.min(self.h as i64 - 1) {
+            for x in x0.max(0)..=x1.min(self.w as i64 - 1) {
+                let i = z as usize * self.w + x as usize;
+                let c = self.centre(i);
+                let stands = still
+                    .iter()
+                    .any(|r| c[0] >= r[0] && c[0] <= r[2] && c[1] >= r[1] && c[1] <= r[3]);
+                if self.heights[i].is_nan() && was.get(i) == Some(&true) && !stands {
+                    todo.push(i);
+                }
+            }
+        }
+        // From the edges inwards: each pass fills the cells next to walkable ones.
+        let mut opened = 0;
+        for _ in 0..8 {
+            let mut set = Vec::new();
+            for &i in &todo {
+                if !self.heights[i].is_nan() {
+                    continue;
+                }
+                let (x, z) = ((i % self.w) as i64, (i / self.w) as i64);
+                let (mut sum, mut n) = (0.0, 0.0);
+                for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                    let (nx, nz) = (x + dx, z + dz);
+                    if nx < 0 || nz < 0 || nx >= self.w as i64 || nz >= self.h as i64 {
+                        continue;
+                    }
+                    let h = self.heights[nz as usize * self.w + nx as usize];
+                    if !h.is_nan() {
+                        sum += h;
+                        n += 1.0;
+                    }
+                }
+                if n > 0.0 {
+                    set.push((i, sum / n));
+                }
+            }
+            if set.is_empty() {
+                break;
+            }
+            opened += set.len();
+            for (i, h) in set {
+                self.heights[i] = h;
+            }
+        }
+        opened
+    }
+
     /// The walkable cell nearest to `p`, looking at most `most` cells away each way.
     pub fn nearest_walkable(&self, p: [f32; 2], most: usize) -> Option<usize> {
         let fx = ((p[0] - self.origin[0]) / self.cell).round() as i64;
@@ -1193,6 +1260,40 @@ mod tests {
         c.put(&g, 0, [10.5, 10.5]);
         assert!(g.walkable(g.cell_of(c.walkers[0].pos).unwrap()));
         assert!(dist(c.walkers[0].pos, [10.5, 10.5]) < 1.5);
+    }
+
+    #[test]
+    fn cells_blocked_open_again_but_not_where_something_still_stands() {
+        let mut g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 20,
+            h: 20,
+            max_step: 0.5,
+            heights: vec![0.5; 400],
+        };
+        // A house that was always there.
+        g.heights[5 * 20 + 15] = f32::NAN;
+        let was = g.open_cells();
+        // A wall along z = 5 from x = 0 to 19, then broken from x = 8 to 12.
+        assert_eq!(g.block([0.0, 5.1], [19.9, 5.6]), 19);
+        let opened = g.reopen(
+            [7.0, 4.0],
+            [16.0, 6.0],
+            &was,
+            &[[0.0, 4.6, 8.6, 5.6], [11.6, 4.6, 19.9, 5.6]],
+        );
+        assert_eq!(opened, 3, "x = 9, 10, 11");
+        for x in 9..12 {
+            assert_eq!(g.heights[5 * 20 + x], 0.5);
+        }
+        assert!(g.heights[5 * 20 + 8].is_nan() && g.heights[5 * 20 + 12].is_nan());
+        assert!(g.heights[5 * 20 + 15].is_nan(), "the house stays");
+        assert!(
+            Finder::default()
+                .path(&g, 2 * 20 + 10, 8 * 20 + 10, 10_000)
+                .is_some()
+        );
     }
 
     #[test]
