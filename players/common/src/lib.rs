@@ -782,6 +782,26 @@ impl Walkers {
         }
     }
 
+    /// Walker `i` is hit `hit` metres per second hard the way `way` (x, z, length 1), by a car:
+    /// below `stumble::THROW` it falls over as `knock` has it; harder, it is thrown through the
+    /// air, tumbling and flailing, lands, bounces, lies limp a while and gets up.
+    pub fn throw(&mut self, i: usize, way: [f32; 2], hit: f32) {
+        if hit < stumble::THROW {
+            self.knock(i, way, 2.0 + hit * 0.3);
+            return;
+        }
+        if let Mode::OwnWay(o) = &mut self.mode {
+            let (_, far, flies, lasts) = stumble::throw(hit);
+            o.crowd.knock_over(i, way, far, flies, lasts);
+            if self.falls.len() < o.crowd.walkers.len() {
+                self.falls
+                    .resize(o.crowd.walkers.len(), stumble::Stumble::default());
+            }
+            self.falls[i] = stumble::Stumble::default();
+            self.falls[i].thrown(way, hit);
+        }
+    }
+
     /// Whether walker `i` is down just now (it catches no one then).
     pub fn is_down(&self, i: usize) -> bool {
         match &self.mode {
@@ -877,8 +897,12 @@ impl Walkers {
                     .zip(&before)
                     .enumerate()
                 {
-                    // Legs do not walk while it lies (or slides) on the ground.
+                    // Legs do not walk while it lies (or slides) on the ground; thrown through
+                    // the air its arms and legs flail.
                     if o.crowd.is_down(i) {
+                        if self.falls.get(i).is_some_and(|f| f.flying()) {
+                            *c = (*c + dt * 2.5) % dur.max(1e-3);
+                        }
                         continue;
                     }
                     let went = (w.pos[0] - b[0]).hypot(w.pos[1] - b[1]).min(most);
@@ -1301,6 +1325,42 @@ mod tests {
             ws.update(f as f32 / 30.0, 1.0 / 30.0);
         }
         assert!(!ws.is_down(0) && up(&ws).y > 0.99);
+    }
+
+    #[test]
+    fn a_walker_hit_by_a_fast_car_is_thrown_and_gets_up() {
+        let mut ws = Walkers::own_way(&walker(), ground(0.0), &[[30.0, 30.0]], 1.5);
+        let at = |ws: &Walkers| {
+            let mut inst = Vec::new();
+            ws.instances(0, &mut inst);
+            let m = Mat4::from_cols_slice(&inst[..16]);
+            (
+                m.w_axis.truncate(),
+                m.transform_vector3(Vec3::Y).normalize(),
+            )
+        };
+        ws.update(0.0, 1.0 / 30.0);
+        let (start, _) = at(&ws);
+        ws.throw(0, [1.0, 0.0], 20.0);
+        assert!(ws.is_down(0));
+        let (mut high, mut over, mut moved) = (0.0f32, false, 0.0f32);
+        for f in 0..300 {
+            ws.update(f as f32 / 30.0, 1.0 / 30.0);
+            let (p, u) = at(&ws);
+            high = high.max(p.y - start.y);
+            over |= u.y < -0.5;
+            moved = moved.max(p.x - start.x);
+        }
+        assert!(high > 1.0 && over && moved > 8.0, "{high} {over} {moved}");
+        assert!(!ws.is_down(0));
+        let (p, u) = at(&ws);
+        assert!(u.y > 0.99 && (p.y - start.y).abs() < 0.05, "{p} {u}");
+        // A slow car only knocks one over.
+        ws.throw(0, [1.0, 0.0], 4.0);
+        for f in 0..10 {
+            ws.update(f as f32 / 30.0, 1.0 / 30.0);
+        }
+        assert!(at(&ws).0.y - start.y < 0.3);
     }
 
     #[test]
