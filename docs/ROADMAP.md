@@ -47,6 +47,20 @@ Coast, forest, village, city centre, each with tags, so a description picks the 
 
 - done (2026-12-17): walkers that look different, game controllers, pausing
 
+**Now first, in this order** (asked for on 2026-12-18; these come before everything below,
+including what is left of A–I and items 5–8):
+
+J. **Menus**: a start screen and a settings menu in the game itself, so nothing has to be changed
+   in the address.
+K. **Bringing things in**: real picture textures (photos), ready-made 3D models downloaded from
+   elsewhere, and one's own sound files; now patterns and sounds are made by the engine.
+L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code
+   language that can do anything, as in the big engines.
+M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
+   hinges, a chain); a ragdoll whose trunk bends too.
+N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
+   motion blur; sharper shadows near the camera.
+
 What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
 for on 2026-12-17; these come before everything below):
 
