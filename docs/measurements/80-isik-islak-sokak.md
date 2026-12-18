@@ -20,7 +20,7 @@ The second part of roadmap item 6. Both players (WebGL2 and wgpu) draw the same.
 
 ## Measured
 
-Unit tests unchanged and passing (188 in the crates run). Both players built with no warnings.
+Unit tests unchanged and passing (148 in rr-play, rr-format and rr-factory). Both players built with no warnings.
 
 In the browser (Chromium, "mahalle"), `80-isik-islak-sokak.png`: the same place dry and in rain,
 WebGL2 above and wgpu below.
