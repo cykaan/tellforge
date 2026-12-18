@@ -460,6 +460,8 @@ vec3 waves(vec3 p) {
     return normalize(vec3(dx, 1.0, dz));
 }
 uniform float night;
+// How wet the streets are (the rain's strength, 0 without rain).
+uniform float wet;
 // Light from the nearest street lamps (none by day: their strengths are 0).
 vec3 lamplight(vec3 n) {
     vec3 sum = vec3(0.0);
@@ -495,10 +497,28 @@ void main() {
     float d = max(dot(n, sun), 0.0);
     float lit = d > 0.0 ? sunlit() : 0.0;
     vec3 around = mix(ground, sky_top, n.y * 0.5 + 0.5) * 0.55;
+    // In the shade the open sky lights a little more, bluer; and light bouncing off the sunlit
+    // ground reaches what faces sideways or down.
+    around *= mix(1.18, 1.0, d * lit);
+    around += ground * sun_colour * max(sun.y, 0.0) * 0.32 * clamp(0.5 - n.y * 0.5, 0.0, 1.0);
     vec3 base = v_color;
     if (v_map > 0.5 && detail > 0.5) base *= surface(v_world, n, length(v_world - eye), v_color);
     if (detail > 0.5) base = materials(base, v_world, n, v_mat, px);
     vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n));
+    vec3 to_eye = normalize(eye - v_world);
+    // A soft sheen of the sun on everything.
+    c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 20.0) * 0.05 * lit;
+    // Wet streets in the rain: the ground and roads darker, with the sky and the sun in them, and
+    // puddles that are almost mirrors.
+    bool floor_like = n.y > 0.8 && (v_mat == 1.0 || v_mat == 2.0 || near_colour(v_color, vec3(0.2, 0.2, 0.22)));
+    if (wet > 0.0 && floor_like && !water) {
+        float puddle = smoothstep(0.56, 0.62, noise3(v_world * vec3(0.22, 0.0, 0.22)));
+        float fres = pow(1.0 - max(dot(n, to_eye), 0.0), 4.0);
+        float w = wet * (0.55 + 0.45 * puddle);
+        c *= mix(1.0, 0.6, w);
+        c = mix(c, sky_horizon * 0.75, w * (0.04 + 0.5 * fres) * (0.25 + 0.75 * puddle));
+        c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 60.0) * w * lit * 0.8;
+    }
     // Glass: the sky in it, more at a low look, and the sun's glint.
     if (v_mat > 7.5 && detail > 0.5) {
         vec3 to_eye = normalize(eye - v_world);
@@ -1191,6 +1211,13 @@ impl App {
         gl.uniform1f(
             Some(&place(&prog, "night")?),
             if cfg.night { 1.0 } else { 0.0 },
+        );
+        gl.uniform1f(
+            Some(&place(&prog, "wet")?),
+            match cfg.weather {
+                Some((rr_play::effects::Weather::Rain, amount)) => amount.clamp(0.0, 1.0),
+                _ => 0.0,
+            },
         );
         gl.uniform1f(
             Some(&place(&prog, "detail")?),

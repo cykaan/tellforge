@@ -227,8 +227,11 @@ Then, as before (the first three bring "make the game you want" closest):
      patches and thin cracks, grass grain, stains on plaster, clumps in leaves, streaks on bark,
      the sky and the sun in glass. Patterns fade where a pixel is too big for them, so nothing
      shimmers. `#plain` in the address turns them off. See measurement 79.
-   - next: better light (light bouncing off the ground, a softer sky light in shade, sharper
-     shadows near the camera), road markings, wet streets in rain.
+   - done (2026-12-18): light bouncing off the sunlit ground onto what faces sideways or down, a
+     little more and bluer sky light in the shade, a soft sheen of the sun on everything, and wet
+     streets in the rain (darker ground and roads, puddles with the sky and the sun in them). See
+     measurement 80.
+   - next: road markings, sharper shadows near the camera, snow lying on the ground.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
 

@@ -376,6 +376,7 @@ struct Globals {
     ground: vec4<f32>,
     sun_colour: vec4<f32>,
     lamp_colour: vec4<f32>,  // w: 1 at night
+    extra: vec4<f32>,        // x: how wet the streets are (the rain's strength)
     lamps: array<vec4<f32>, 12>, // where the nearest lamps' light is, w: how strong
 };
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -554,13 +555,29 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
     if (water) { n = waves(i.world); }
     let d = max(dot(n, g.sun.xyz), 0.0);
     let lit = sunlit(i.light) * step(0.0001, d);
-    let around = mix(g.ground.xyz, g.sky_top.xyz, n.y * 0.5 + 0.5) * 0.55;
+    // In the shade the open sky lights a little more, bluer; and light bouncing off the sunlit
+    // ground reaches what faces sideways or down.
+    let around = mix(g.ground.xyz, g.sky_top.xyz, n.y * 0.5 + 0.5) * 0.55 * mix(1.18, 1.0, d * lit)
+        + g.ground.xyz * g.sun_colour.xyz * max(g.sun.y, 0.0) * 0.32 * clamp(0.5 - n.y * 0.5, 0.0, 1.0);
     var base = i.color;
     if (i.map > 0.5 && g.ground.w > 0.5) {
         base = base * surface(i.world, n, length(i.world - g.eye.xyz), i.color);
     }
     if (g.ground.w > 0.5) { base = materials(base, i.world, n, i.mat, px); }
     var c = base * (around + d * lit * g.sun_colour.xyz + lamplight(n, i.world));
+    let to_eye0 = normalize(g.eye.xyz - i.world);
+    c = c + g.sun_colour.xyz * pow(max(dot(reflect(-g.sun.xyz, n), to_eye0), 0.0), 20.0) * 0.05 * lit;
+    // Wet streets in the rain (see the WebGL player's shader).
+    let wet = g.extra.x;
+    let floor_like = n.y > 0.8 && (i.mat == 1.0 || i.mat == 2.0 || near_colour(i.color, vec3<f32>(0.2, 0.2, 0.22)));
+    if (wet > 0.0 && floor_like && !water) {
+        let puddle = smoothstep(0.56, 0.62, noise3(i.world * vec3<f32>(0.22, 0.0, 0.22)));
+        let fres = pow(1.0 - max(dot(n, to_eye0), 0.0), 4.0);
+        let w = wet * (0.55 + 0.45 * puddle);
+        c = c * mix(1.0, 0.6, w);
+        c = mix(c, g.sky_horizon.xyz * 0.75, w * (0.04 + 0.5 * fres) * (0.25 + 0.75 * puddle));
+        c = c + g.sun_colour.xyz * pow(max(dot(reflect(-g.sun.xyz, n), to_eye0), 0.0), 60.0) * w * lit * 0.8;
+    }
     // Glass: the sky in it, more at a low look, and the sun's glint.
     if (i.mat > 7.5 && g.ground.w > 0.5) {
         let to_eye = normalize(g.eye.xyz - i.world);
@@ -1164,7 +1181,7 @@ impl App {
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
-            size: 496,
+            size: 512,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -3124,6 +3141,7 @@ impl App {
             rr_play::lamps::LIGHT,
             if self.night { 1.0 } else { 0.0 },
         ));
+        g.extend([self.rain.clamp(0.0, 1.0), 0.0, 0.0, 0.0]);
         match (&self.lamps, self.night) {
             (Some((lamps, ..)), true) => g.extend(lamps.nearest(at).as_flattened()),
             _ => g.extend([0.0; 48]),
