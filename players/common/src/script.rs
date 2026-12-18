@@ -162,6 +162,8 @@ pub enum Do {
     Ask(String, Vec<String>),
     /// Blow up a thing: an explosion where it is, and it is gone.
     Explode(String),
+    /// Play a sound brought in by the person (its name in the game's `sounds`); the page plays it.
+    Play(String),
 }
 
 /// The number a choice is kept in.
@@ -270,6 +272,9 @@ const TAKEN: &[&str] = &[
     "aç",
     "показати",
     "відкрити",
+    "play",
+    "çal",
+    "звук",
     "explode",
     "patlat",
     "підірвати",
@@ -405,6 +410,13 @@ fn action(s: &str) -> Result<Do, String> {
         "lives" | "can" | "життя" => Do::Lives(signed(rest)? as i32),
         "time" | "süre" | "час" => Do::Time(signed(rest)?),
         "say" | "söyle" | "yaz" | "сказати" | "напис" => Do::Say(rest.to_string()),
+        // A sound's name is one word, the one it was brought in under.
+        "play" | "çal" | "звук" | "відтворити" => {
+            match rest.split_whitespace().next() {
+                Some(n) => Do::Play(n.to_string()),
+                None => return Err(format!("{w}: which sound?")),
+            }
+        }
         "ask" | "sor" | "запитати" | "спитати" => {
             let mut p = rest.split('/').map(str::trim);
             let q = p.next().unwrap_or_default().to_string();
@@ -1049,6 +1061,8 @@ pub fn apply(
             Do::Ask(q, a) => said.push(format!("\u{2}ask {q}\u{1f}{}", a.join("\u{1f}"))),
             Do::Chasers(n) => walkers.add_chasers(*n),
             Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
+            // The page plays the sound.
+            Do::Play(n) => said.push(format!("\u{3}play {n}")),
             Do::Show(_) | Do::Hide(_) | Do::Explode(_) | Do::Number(..) | Do::Wait(_) => {}
         }
     }
@@ -1092,6 +1106,27 @@ mod tests {
         rule after 5 => söyle Acele et
         rule yakalandı => can -1
     ";
+
+    #[test]
+    fn a_rule_plays_a_sound_of_ones_own() {
+        let s = Script::parse(
+            "
+            thing kapı zone 0 0 20 shown
+            rule ulaştı kapı => çal gıcırtı; söyle Açıldı
+            rule after 2 => play bell
+            rule after 3 => звук дзвін
+            ",
+        )
+        .unwrap();
+        assert_eq!(
+            s.rules[0].then,
+            [Do::Play("gıcırtı".into()), Do::Say("Açıldı".into())]
+        );
+        assert_eq!(s.rules[1].then, [Do::Play("bell".into())]);
+        assert_eq!(s.rules[2].then, [Do::Play("дзвін".into())]);
+        // Which sound must be said.
+        assert!(Script::parse("rule after 1 => çal").is_err());
+    }
 
     #[test]
     fn a_rule_blows_a_thing_up_once_where_it_stands() {
