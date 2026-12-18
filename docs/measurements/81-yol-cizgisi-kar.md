@@ -27,7 +27,7 @@ The third part of roadmap item 6. Both players (WebGL2 and wgpu) draw the same.
 
 ## Measured
 
-Unit tests, 189 in all, all passing. The new one: on a 60 × 40 m piece of ground, with a road 8 m
+Unit tests, 187 in all, all passing. The new one: on a 60 × 40 m piece of ground, with a road 8 m
 wide and a lane 3 m wide across it:
 - the road gets 7 to 9 dashes over 28 m, all on its middle, 3 to 4 m apart, along it;
 - the narrow lane gets none away from the crossing.
