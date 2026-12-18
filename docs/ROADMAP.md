@@ -52,6 +52,11 @@ including what is left of A–I and items 5–8):
 
 J. **Menus**: a start screen and a settings menu in the game itself, so nothing has to be changed
    in the address.
+   - done (2026-12-18): a start screen (the game's name, its level, how to move, "▶ Oyna" or "▶
+     Kaldığın yerden devam et", "⚙ Ayarlar") and a settings window (walkers, view, shadows,
+     weather, day or night, panels, edges) from the start screen, the pause screen and a ⚙
+     button; how games look on this device is kept for the next ones. See measurement 82.
+   - next: the language and sound in the settings; a main menu listing a recipe's games.
 K. **Bringing things in**: real picture textures (photos), ready-made 3D models downloaded from
    elsewhere, and one's own sound files; now patterns and sounds are made by the engine.
 L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code

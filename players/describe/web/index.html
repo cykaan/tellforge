@@ -213,7 +213,7 @@ const keepSeries = (id, name, list) => {
   } catch (e) { return false; }
 };
 const playSeries = (id, list) => {
-  location.href = list[0].base + '/index.html?lang=' + lang + '&series=' + encodeURIComponent(id) + '&level=0&p=' + encodeURIComponent(JSON.stringify(list[0].plan));
+  location.href = list[0].base + '/index.html?lang=' + lang + '&go=1&series=' + encodeURIComponent(id) + '&level=0&p=' + encodeURIComponent(JSON.stringify(list[0].plan));
 };
 const render = t => {
   levels = null;
@@ -326,7 +326,7 @@ const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games'
 const store = g => { try { localStorage.setItem('rr-games', JSON.stringify(g)); return true; } catch (e) { return false; } };
 const BASES = ['mahalle', 'tepe', 'harabe', 'alan'];
 const open = (g, edit) => {
-  location.href = g.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify({ ...g.plan, saved: g.id, edit }));
+  location.href = g.base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify({ ...g.plan, saved: g.id, edit }));
 };
 let deleting = null;
 // Saved games chosen to be played as levels, in the order they were chosen.
@@ -386,7 +386,7 @@ mine();
 // The editor: the same game, its map seen from above, things and the start placed by tapping.
 $('place').onclick = () => {
   if (!plan) return;
-  location.href = plan.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
+  location.href = plan.base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
 };
 $('go').onclick = () => {
   if (levels) {
@@ -394,7 +394,7 @@ $('go').onclick = () => {
     if (keepSeries('told', levels[0].name, list)) return playSeries('told', list);
   }
   if (!plan) return;
-  location.href = plan.base + '/index.html?lang=' + lang + '&p=' + encodeURIComponent(JSON.stringify(plan.settings));
+  location.href = plan.base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify(plan.settings));
 };
 </script>
 </body></html>
