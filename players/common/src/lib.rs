@@ -10,6 +10,7 @@ use glam::{Mat4, Quat, Vec3};
 pub mod barrels;
 pub mod built;
 pub mod debris;
+pub mod debug;
 pub mod describe;
 pub mod edit;
 pub mod effects;
@@ -652,6 +653,20 @@ impl Walkers {
             going: Vec::new(),
             chaser_look: None,
             bodies: Vec::new(),
+        }
+    }
+
+    /// Each chaser, for a look inside (see `debug`): where it is, what it is about, and the way
+    /// still ahead of it.
+    pub fn chaser_views(&self) -> Vec<([f32; 2], rr_nav::ChaserView, Vec<[f32; 2]>)> {
+        match &self.mode {
+            Mode::Fixed(_) => Vec::new(),
+            Mode::OwnWay(o) => (0..o.crowd.chasers.min(o.crowd.walkers.len()))
+                .filter_map(|i| {
+                    let w = &o.crowd.walkers[i];
+                    Some((w.pos, o.crowd.chaser_view(i)?, w.way_ahead().to_vec()))
+                })
+                .collect(),
         }
     }
 
