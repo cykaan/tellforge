@@ -115,6 +115,8 @@ E. **Smarter enemies**: hiding, planning, fighting together in groups.
    - done (2026-12-18): chasers hear shots, crashes, engines and running feet and come to look;
      with three or more after it, the farthest run ahead to cut the prey off; one that gives up
      lies in wait where it is. See measurement 67.
+   - done (2026-12-18): a "?" over a chaser that comes to look and a "!" over one that sees the
+     character. See measurement 68.
    - next: chasers that take cover behind things (needs things to shoot back with).
 F. **Sound**: sound that comes from where its source is, music.
 G. **Effects**: fire, smoke, explosions.
