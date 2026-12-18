@@ -30,6 +30,9 @@
 //! - **Repeating rules:** `every 30` (`her 30`, `кожні 30`) happens every 30 seconds; `every
 //!   knocked` (`her devirdi`, `кожен збито`) each time a walker is knocked down.
 //!
+//! - **Waiting:** `wait 5` (`bekle 5`, `чекати 5`) among a rule's actions puts off the ones after
+//!   it by 5 seconds: `took anahtar => say Koş!; bekle 5; gizle kapı`.
+//!
 //! Every other rule happens once.
 
 use glam::{Mat4, Quat, Vec3};
@@ -149,6 +152,8 @@ pub enum Do {
     Locked(String, String),
     /// A number of the game's own: add to it (`true`) or set it (`false`).
     Number(String, bool, f32),
+    /// Wait this many seconds before the actions after it.
+    Wait(f32),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -181,6 +186,8 @@ pub struct Script {
     knocked: u32,
     /// The game's own numbers, in the order the rules name them (all start at 0).
     pub numbers: Vec<(String, f32)>,
+    /// Actions put off by `wait`: when (seconds into the game) and what.
+    later: Vec<(f32, Vec<Do>)>,
     /// The things taken, in the order they were taken: the character's bag.
     pub bag: Vec<String>,
 }
@@ -276,6 +283,10 @@ const TAKEN: &[&str] = &[
     "кожен",
     "через",
     "збито",
+    "wait",
+    "bekle",
+    "чекати",
+    "почекати",
 ];
 
 /// A name a number can have: one word of letters, digits or `_`, not a word the rules use.
@@ -377,6 +388,13 @@ fn action(s: &str) -> Result<Do, String> {
         "show" | "göster" | "aç" | "показати" | "відкрити" => Do::Show(name()?),
         "hide" | "gizle" | "kapat" | "сховати" | "закрити" => Do::Hide(name()?),
         "chasers" | "kovalayan" | "переслідувачі" => Do::Chasers(signed(rest)? as i32),
+        "wait" | "bekle" | "чекати" | "почекати" => {
+            let n = signed(rest)?;
+            if !(0.0..=3600.0).contains(&n) {
+                return Err(format!("wait: 0 to 3600 seconds, not {rest}"));
+            }
+            Do::Wait(n)
+        }
         // A number of the game's own: "puan +1", "puan = 0".
         _ => match (number_name(w), rest.strip_prefix('=')) {
             (Some(n), Some(v)) => Do::Number(n, false, signed(v)?),
@@ -599,19 +617,15 @@ impl Script {
             }
             r.fired = !r.when.repeats();
             for _ in 0..times.min(20) {
-                for d in &r.then {
-                    match d {
-                        // Numbers change at once, so the rules after this one see them.
-                        Do::Number(n, add, v) => {
-                            if let Some(k) = self.numbers.iter_mut().find(|k| k.0 == *n) {
-                                k.1 = if *add { k.1 + v } else { *v };
-                            }
-                        }
-                        Do::Say(t) => out.push(Do::Say(fill(t, &self.numbers))),
-                        d => out.push(d.clone()),
-                    }
-                }
+                run(&r.then, self.clock, &mut self.numbers, &mut self.later, out);
             }
+        }
+        // What was put off and is due now.
+        let clock = self.clock;
+        let (due, wait): (Vec<_>, Vec<_>) = self.later.drain(..).partition(|(t, _)| *t <= clock);
+        self.later = wait;
+        for (_, d) in due {
+            run(&d, clock, &mut self.numbers, &mut self.later, out);
         }
         // Showing and hiding happen here; the rest is for the game.
         for d in out.iter() {
@@ -785,6 +799,34 @@ impl Script {
     }
 }
 
+/// Does a rule's actions: numbers change at once (so the rules after it see them), lines are
+/// filled in, and everything after a `wait` is put off.
+fn run(
+    then: &[Do],
+    clock: f32,
+    numbers: &mut [(String, f32)],
+    later: &mut Vec<(f32, Vec<Do>)>,
+    out: &mut Vec<Do>,
+) {
+    for (i, d) in then.iter().enumerate() {
+        match d {
+            Do::Number(n, add, v) => {
+                if let Some(k) = numbers.iter_mut().find(|k| k.0 == *n) {
+                    k.1 = if *add { k.1 + v } else { *v };
+                }
+            }
+            Do::Say(t) => out.push(Do::Say(fill(t, numbers))),
+            Do::Wait(s) => {
+                if i + 1 < then.len() {
+                    later.push((clock + s, then[i + 1..].to_vec()));
+                }
+                return;
+            }
+            d => out.push(d.clone()),
+        }
+    }
+}
+
 /// What happened this step, for the rules to read.
 struct Ctx<'a> {
     took: &'a [String],
@@ -860,7 +902,7 @@ pub fn apply(
             Do::Say(t) => said.push(t.clone()),
             Do::Chasers(n) => walkers.add_chasers(*n),
             Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
-            Do::Show(_) | Do::Hide(_) | Do::Number(..) => {}
+            Do::Show(_) | Do::Hide(_) | Do::Number(..) | Do::Wait(_) => {}
         }
     }
     said
@@ -1123,6 +1165,28 @@ mod tests {
         assert!(Script::parse("rule ve puan > 1 => kazan").is_err());
         assert!(Script::parse("rule кожні 5 => рахунок +1").is_ok());
         assert!(Script::parse("rule every knocked => score +1\nrule score = 4 => win").is_ok());
+    }
+
+    #[test]
+    fn waiting_puts_off_what_comes_after() {
+        let mut s = Script::parse(
+            "thing anahtar item 0 0 0 shown\nthing kapı zone 50 0 0 shown\n\
+             rule aldı anahtar => söyle Koş!; bekle 5; gizle kapı; puan +1; bekle 2; söyle Geç kaldın",
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::ZERO, &Seen::default(), &mut out);
+        assert_eq!(out, [Do::Say("Koş!".into())]);
+        assert!(s.things[1].shown);
+        s.step(4.0, Vec3::new(20.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert!(out.is_empty() && s.things[1].shown, "not yet");
+        s.step(1.0, Vec3::new(20.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert!(!s.things[1].shown, "5 s later the door is gone");
+        assert_eq!(s.numbers[0].1, 1.0);
+        s.step(2.1, Vec3::new(20.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert_eq!(out, [Do::Say("Geç kaldın".into())]);
+        assert!(Script::parse("rule after 1 => wait -2; win").is_err());
+        assert!(Script::parse("rule after 1 => чекати 3; перемога").is_ok());
     }
 
     #[test]

@@ -79,7 +79,9 @@ B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): 
      checked as the game reads it
    - step 2 (done 2026-12-18): numbers told in plain words on the "anlat" page, in three
      languages ("her robot devirdiğimde 1 puan, 10 puanda kazanayım")
-   - next: rules that wait ("5 saniye sonra kapıyı kapat"); choices in a talk
+   - step 3 (done 2026-12-18): rules that wait (`bekle 5`; "10 saniye sonra kapı kapansın"),
+     things going away in told games
+   - next: choices in a talk
 C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.

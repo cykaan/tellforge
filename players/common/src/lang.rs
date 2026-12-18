@@ -310,6 +310,14 @@ const EN: &[(&str, &str, Kind)] = &[
     ("after", "", Kind::When),
     ("if", "", Kind::When),
     ("soon", "", Kind::Drop),
+    // Waiting, and things going away.
+    ("later", "sonra", Kind::Plain),
+    ("close", "kapan", Kind::Plain),
+    ("closes", "kapan", Kind::Plain),
+    ("shut", "kapan", Kind::Plain),
+    ("shuts", "kapan", Kind::Plain),
+    ("disappear", "kaybol", Kind::Plain),
+    ("vanish", "kaybol", Kind::Plain),
     // Numbers of the game's own: points, gold, money, stars; and what changes them.
     ("every", "her", Kind::Plain),
     ("each", "her", Kind::Plain),
@@ -590,6 +598,10 @@ const EN_DROP: &[&str] = &[
 /// says in Turkish, its kind. Longer beginnings come first where two would both fit.
 const UK: &[(&str, &str, Kind)] = &[
     ("луг", "çayır", Kind::Plain),
+    // Waiting, and things going away.
+    ("зачин", "kapan", Kind::Plain),
+    ("закри", "kapan", Kind::Plain),
+    ("зник", "kaybol", Kind::Plain),
     // Numbers of the game's own.
     ("кожн", "her", Kind::Plain),
     ("очк", "puan", Kind::Plain),
@@ -774,6 +786,7 @@ const UK: &[(&str, &str, Kind)] = &[
     ("взяти", "al", Kind::Take),
     ("візьми", "al", Kind::Take),
     ("візьму", "al", Kind::Take),
+    ("візьмеш", "al", Kind::Take),
     ("бере", "al", Kind::Take),
     ("підібра", "al", Kind::Take),
     ("підбер", "al", Kind::Take),
@@ -955,6 +968,7 @@ const UK: &[(&str, &str, Kind)] = &[
 /// Ukrainian words that must be the whole word (short ones, or ones whose beginning other words
 /// share), checked before `UK`.
 const UK_EXACT: &[(&str, &str, Kind)] = &[
+    ("через", "sonra", Kind::Plain),
     ("поле", "çayır", Kind::Plain),
     ("полі", "çayır", Kind::Plain),
     ("галявина", "çayır", Kind::Plain),
