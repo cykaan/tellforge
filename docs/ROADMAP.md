@@ -128,6 +128,12 @@ F. **Sound**: sound that comes from where its source is, music.
      or a house come muffled. See measurement 69.
    - next: echo in streets and rooms, more voices for walkers.
 G. **Effects**: fire, smoke, explosions.
+   - done (2026-12-18): a hurt car smokes from its engine; one done for (or on its roof) smokes
+     black, catches fire after 4 s and blows up after 12 s (not with the character in it). The
+     explosion throws people near it, knocks the character down, scatters metal, is heard 60 m
+     off and leaves the car black and smouldering. See measurement 70.
+   - next: fire and explosions in the rules ("patlat", a barrel that blows up), smoke from
+     chimneys.
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
    bodies).
 I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.

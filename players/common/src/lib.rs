@@ -547,6 +547,9 @@ pub const SHOT_HEARD: f32 = 40.0;
 pub const CRASH_HEARD: f32 = 35.0;
 pub const ENGINE_HEARD: f32 = 14.0;
 pub const STEPS_HEARD: f32 = 9.0;
+pub const BLAST_HEARD: f32 = 60.0;
+/// An explosion throws people within this many metres, harder the nearer.
+pub const BLAST_REACH: f32 = 7.0;
 /// Faster than this (metres per second) on foot is running, and heard.
 pub const RUN_HEARD: f32 = 3.5;
 
