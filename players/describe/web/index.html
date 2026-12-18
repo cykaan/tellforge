@@ -322,6 +322,52 @@ const giveFile = async (filename, text) => {
   setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   return 'saved';
 };
+// Models and sounds brought in travel inside a game's file (.rustreal.json, "assets"): taken
+// from this browser's store when it is saved as a file, put back in when it is opened, packed
+// with gzip and written as base64. The same in the game page and the "anlat" page.
+const assetStore = () => new Promise((ok, no) => {
+  const r = indexedDB.open('rustreal', 2);
+  r.onupgradeneeded = () => { for (const n of ['models', 'sounds']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
+  r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+});
+const assetGet = async (kind, id) => { const db = await assetStore(); return new Promise((ok, no) => { const r = db.transaction(kind).objectStore(kind).get(id); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
+const assetPut = async (kind, id, data) => { const db = await assetStore(); return new Promise((ok, no) => { const t = db.transaction(kind, 'readwrite'); t.objectStore(kind).put(data, id); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); };
+const pack = async buf => {
+  const u = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+  let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const unpack = async s => {
+  const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i);
+  return new Response(new Blob([u]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+};
+const assetsOf = async plan => {
+  const out = { models: {}, sounds: {} };
+  for (const m of (plan && plan.models) || []) {
+    try {
+      const d = m && m.id && await assetGet('models', m.id);
+      if (d) out.models[m.id] = d.tris ? { tris: await pack(d.tris), pics: await Promise.all((d.pics || []).map(pack)) } : { tris: await pack(d) };
+    } catch (e) {}
+  }
+  for (const s of (plan && plan.sounds) || []) {
+    try { const d = s && s.id && await assetGet('sounds', s.id); if (d) out.sounds[s.id] = await pack(d); } catch (e) {}
+  }
+  return out;
+};
+// Back into this browser's store; gives how many were put back.
+const assetsIn = async a => {
+  let n = 0;
+  for (const [id, m] of Object.entries((a && a.models) || {})) {
+    try {
+      const tris = await unpack(m.tris);
+      await assetPut('models', id, m.pics && m.pics.length ? { tris, pics: await Promise.all(m.pics.map(unpack)) } : tris); n++;
+    } catch (e) {}
+  }
+  for (const [id, s] of Object.entries((a && a.sounds) || {})) {
+    try { await assetPut('sounds', id, await unpack(s)); n++; } catch (e) {}
+  }
+  return n;
+};
 const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
 const store = g => { try { localStorage.setItem('rr-games', JSON.stringify(g)); return true; } catch (e) { return false; } };
 const BASES = ['mahalle', 'tepe', 'harabe', 'alan'];
@@ -359,7 +405,7 @@ function mine() {
       btn(t().edit, () => open(g, true)),
       btn(t().file, async () => {
         const r = await giveFile((g.name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.rustreal.json',
-          JSON.stringify({ rustreal: 1, name: g.name, base: g.base, plan: g.plan }));
+          JSON.stringify({ rustreal: 1, name: g.name, base: g.base, plan: g.plan, assets: await assetsOf(g.plan) }));
         if (r === 'failed') $('msg').textContent = t().noFile;
       }),
       btn(deleting === g.id ? t().sure(g.name) : t().del, () => {
@@ -377,6 +423,7 @@ $('openFile').querySelector('input').onchange = async e => {
     const g = JSON.parse(await f.text());
     if (!g || g.rustreal !== 1 || !BASES.includes(g.base) || typeof g.plan !== 'object') throw 0;
     const game = { id: 'g' + Date.now().toString(36), name: String(g.name || f.name).slice(0, 80), base: g.base, when: Date.now(), plan: g.plan };
+    await assetsIn(g.assets);
     store([game, ...saved()]);
     $('msg').textContent = t().opened(game.name);
     mine();

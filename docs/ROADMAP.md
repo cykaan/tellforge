@@ -68,7 +68,10 @@ K. **Bringing things in**: real picture textures (photos), ready-made 3D models 
      See measurement 84.
    - done (2026-12-18): a model's pictures drawn as real textures, sharp up close, in both
      players (at most 8 pictures a game, 4 a model). See measurement 85.
-   - next: models, sounds and pictures carried in a game's file so they travel with it.
+   - done (2026-12-18): models, their pictures and sounds carried in a game's file
+     (.rustreal.json) and put back in when it is opened in another browser. See measurement 86.
+     Links (the game in the address) still carry only the plan, so a game with its own models
+     or sounds is sent as a file.
 L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code
    language that can do anything, as in the big engines.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
