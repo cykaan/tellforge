@@ -125,6 +125,12 @@ impl Rig {
 
     /// World matrices of every node, `t` seconds after the start.
     pub fn pose(&mut self, t: f32, out: &mut Vec<Mat4>) {
+        self.pose_still(t, 0.0, out);
+    }
+
+    /// As [`Rig::pose`], taken `still` (0 to 1) of the way back to the rest pose: one who walks
+    /// easing into standing when it stops.
+    pub fn pose_still(&mut self, t: f32, still: f32, out: &mut Vec<Mat4>) {
         self.now.clone_from(&self.rest);
         if !self.steps.is_empty() && self.seconds > 0.0 {
             let (round, t) = if self.again {
@@ -147,6 +153,12 @@ impl Rig {
                 self.before.clone_from(&self.rest);
                 self.clips[last.clip].at(last.seconds + into, &mut self.before);
                 self.ease(into / blend);
+            }
+        }
+        if still > 0.0 {
+            let x = still.min(1.0);
+            for (a, r) in self.now.iter_mut().zip(&self.rest) {
+                *a = (a.0.lerp(r.0, x), a.1.slerp(r.1, x), a.2.lerp(r.2, x));
             }
         }
         self.world(out);
@@ -308,6 +320,16 @@ mod tests {
         near(at(&mut r, 3.0), 0.5, 0.0);
         near(at(&mut r, 3.9), 1.0, 0.0); // done: stays at its end
         near(at(&mut r, 4.25), 0.0, 0.25); // from the top
+    }
+
+    #[test]
+    fn easing_into_standing_goes_back_to_rest() {
+        let mut r = rig(&[(0, 2.5)], true, 0.0);
+        let mut out = Vec::new();
+        for (still, y) in [(0.0, 0.5), (0.5, 0.25), (1.0, 0.0)] {
+            r.pose_still(0.5, still, &mut out);
+            near(out[1].w_axis.truncate(), 0.0, y);
+        }
     }
 
     #[test]

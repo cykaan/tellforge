@@ -100,6 +100,11 @@ C. **Physics**: cars that skid and roll, things that break and fall apart, bodie
      where it joins (gravity, the jolts of the hit and the landing, joints that bend only so far,
      limbs that stay on the ground). See measurement 62. Item C is done.
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
+   - done (2026-12-18): walkers ease into standing when they stop and back into their walk when
+     they go; their feet stay on sloping ground (the body goes down to the lower foot, the
+     other leg bends at the knee). See measurement 63.
+   - next: the character's own feet on slopes, and moves for walking, running and turning
+     blended by speed.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
 F. **Sound**: sound that comes from where its source is, music.
 G. **Effects**: fire, smoke, explosions.
