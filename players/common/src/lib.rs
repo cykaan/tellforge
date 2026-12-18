@@ -218,6 +218,24 @@ impl Moving {
         }
     }
 
+    /// Whether it goes round and round (a mill), or plays once and stays (a door).
+    pub fn looped(&self) -> bool {
+        if self.model.show.steps.is_empty() {
+            self.model.clips.first().is_none_or(|c| c.looped)
+        } else {
+            self.model.show.again
+        }
+    }
+
+    /// How long it plays, seconds.
+    pub fn length(&self) -> f32 {
+        if self.model.show.steps.is_empty() {
+            self.model.clips.first().map_or(0.0, |c| c.seconds)
+        } else {
+            self.rig.seconds()
+        }
+    }
+
     /// The model `t` seconds in, baked into `out` (cleared first): its show, or else its first
     /// clip (round and round if it loops, else it stays at its end: a door opened stays open).
     pub fn at(&mut self, t: f32, out: &mut Vec<f32>) {
