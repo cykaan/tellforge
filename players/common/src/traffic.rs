@@ -88,6 +88,11 @@ pub struct Ride {
     pub wrecked: bool,
     /// Metres gone since the last skid mark.
     marked: f32,
+    /// How hurt it is (the hits it took, metres per second, added up; on its roof it is done
+    /// for), seconds it has burnt, and whether it has blown up.
+    pub damage: f32,
+    pub burnt: f32,
+    pub blown: bool,
 }
 
 impl Ride {
@@ -622,7 +627,7 @@ fn ride_step(
     let right = [-co, s];
     let mut f = r.vel[0] * fwd[0] + r.vel[1] * fwd[1];
     let mut side = r.vel[0] * right[0] + r.vel[1] * right[1];
-    let on_wheels = !r.air && !r.rolling() && !r.wrecked;
+    let on_wheels = !r.air && !r.rolling() && !r.wrecked && !r.blown;
     let mut braking = false;
     if on_wheels {
         let top = if fast { DRIVE_FAST } else { DRIVE_TOP };
@@ -800,8 +805,23 @@ fn ride_step(
         }
     }
     c.speed = r.vel[0] * c.yaw.sin() + r.vel[1] * c.yaw.cos();
+    // Hard knocks hurt it; on its roof it is done for.
+    if hit > 4.0 {
+        r.damage += hit;
+    }
+    if r.wrecked {
+        r.damage = r.damage.max(WRECKED);
+    }
     hit
 }
+
+/// How hurt a car must be to smoke, and to catch fire; on its roof it counts as this hurt.
+pub const SMOKES: f32 = 20.0;
+pub const BURNS: f32 = 60.0;
+const WRECKED: f32 = 100.0;
+/// A car that burns smokes this long, burns this long more, then blows up (seconds).
+pub const CATCHES: f32 = 4.0;
+pub const BLOWS: f32 = 12.0;
 
 /// The car starts rolling over, the way it slides (`side`, to the right above 0): it hops up.
 fn start_roll(r: &mut Ride, side: f32) {

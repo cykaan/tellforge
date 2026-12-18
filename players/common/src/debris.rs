@@ -14,7 +14,7 @@ const SINKS: f32 = 2.0;
 const FALL: f32 = 9.8;
 
 /// What bits are made of: their colour (above 1 glows).
-pub const KINDS: [[f32; 3]; 8] = [
+pub const KINDS: [[f32; 3]; 12] = [
     [0.12, 0.12, 0.13], // dark metal (a lamp's post)
     [0.75, 0.88, 0.95], // glass
     [2.0, 1.7, 1.2],    // a lamp's glowing head
@@ -24,6 +24,11 @@ pub const KINDS: [[f32; 3]; 8] = [
     [0.75, 0.75, 0.72],
     [0.06, 0.06, 0.07],
     crate::built::WALL, // a wall built in the editor
+    // Fire and smoke (puffs, not bits): flame, embers, thick smoke, thin smoke.
+    [3.2, 1.5, 0.35],
+    [2.4, 0.55, 0.1],
+    [0.2, 0.2, 0.21],
+    [0.5, 0.5, 0.51],
 ];
 pub const METAL: usize = 0;
 pub const GLASS: usize = 1;
@@ -31,6 +36,26 @@ pub const LAMP: usize = 2;
 /// The first of the car paints: paint `p` is `PAINT + p`.
 pub const PAINT: usize = 3;
 pub const WALL: usize = PAINT + crate::traffic::PAINTS;
+pub const FLAME: usize = WALL + 1;
+pub const EMBER: usize = WALL + 2;
+pub const SMOKE: usize = WALL + 3;
+pub const HAZE: usize = WALL + 4;
+/// At most this many puffs of fire and smoke at once (new ones wait for room).
+pub const PUFFS: usize = 200;
+
+/// A puff of fire or smoke: it rises (fire faster), slows, grows and fades (it is drawn smaller
+/// as it goes), and is gone when its time is up.
+#[derive(Clone, Copy, Debug)]
+struct Puff {
+    pos: Vec3,
+    vel: Vec3,
+    size: f32,
+    grow: f32,
+    life: f32,
+    age: f32,
+    turn: Quat,
+    kind: usize,
+}
 
 #[derive(Clone, Copy, Debug)]
 struct Bit {
@@ -50,6 +75,9 @@ struct Bit {
 #[derive(Default)]
 pub struct Debris {
     bits: Vec<Bit>,
+    puffs: Vec<Puff>,
+    /// Puffs owed to fires and smoke (they come out a few each frame).
+    owed: f32,
     next: usize,
     seed: u32,
 }
@@ -85,6 +113,110 @@ impl Debris {
                 self.next = (self.next + 1) % MOST;
             }
         }
+    }
+
+    /// One puff of `kind` at `at`, rising at `up`, of `size` growing by `grow` a second, for
+    /// `life` seconds.
+    fn puff(&mut self, at: Vec3, up: f32, size: f32, grow: f32, life: f32, kind: usize) {
+        if self.puffs.len() >= PUFFS {
+            return;
+        }
+        let r = Vec3::new(self.rand() - 0.5, self.rand() * 0.5, self.rand() - 0.5);
+        let turn = Quat::from_euler(
+            glam::EulerRot::YXZ,
+            self.rand() * 6.3,
+            self.rand(),
+            self.rand(),
+        );
+        let (a, b) = (self.rand(), self.rand());
+        self.puffs.push(Puff {
+            pos: at + Vec3::new(r.x, 0.0, r.z) * size,
+            vel: Vec3::new(r.x * 0.8, up * (0.7 + r.y), r.z * 0.8),
+            size: size * (0.7 + a * 0.6),
+            grow,
+            life: life * (0.7 + b * 0.6),
+            age: 0.0,
+            turn,
+            kind,
+        });
+    }
+
+    /// Fire at `at` for `dt` seconds, `strength` 0 to 1 (a car's engine to a car ablaze): flames
+    /// and embers licking up, thick smoke over them.
+    pub fn fire(&mut self, at: Vec3, strength: f32, dt: f32) {
+        let k = strength.clamp(0.0, 1.0);
+        self.owed += dt * 40.0 * k;
+        while self.owed >= 1.0 {
+            self.owed -= 1.0;
+            let roll = self.rand();
+            if roll < 0.65 {
+                self.puff(at, 2.4, 0.35 + 0.4 * k, -0.2, 0.55, FLAME);
+            } else if roll < 0.8 {
+                self.puff(at + Vec3::Y * 0.2, 3.5, 0.12, -0.05, 0.9, EMBER);
+            } else {
+                self.puff(
+                    at + Vec3::Y * (0.8 + k),
+                    1.8,
+                    0.3 + 0.2 * k,
+                    0.45,
+                    2.0,
+                    SMOKE,
+                );
+            }
+        }
+    }
+
+    /// Smoke at `at` for `dt` seconds, `strength` 0 to 1: thin grey from a hurt engine (low)
+    /// to black from something burnt out (high).
+    pub fn smoke(&mut self, at: Vec3, strength: f32, dt: f32) {
+        let k = strength.clamp(0.0, 1.0);
+        self.owed += dt * (4.0 + 10.0 * k);
+        while self.owed >= 1.0 {
+            self.owed -= 1.0;
+            let kind = if self.rand() < k { SMOKE } else { HAZE };
+            self.puff(at, 1.2, 0.2 + 0.2 * k, 0.45, 2.0, kind);
+        }
+    }
+
+    /// An explosion at `at`, `size` metres across: a flash of flame balls thrown out every way,
+    /// embers, a cloud of black smoke rising after, and bits of metal.
+    pub fn explode(&mut self, at: Vec3, size: f32) {
+        for _ in 0..34 {
+            let d = Vec3::new(self.rand() - 0.5, self.rand() * 0.8, self.rand() - 0.5)
+                .normalize_or(Vec3::Y);
+            let speed = size * (2.0 + 3.0 * self.rand());
+            if self.puffs.len() >= PUFFS {
+                break;
+            }
+            let turn = Quat::from_rotation_y(self.rand() * 6.3);
+            let (a, b) = (self.rand(), self.rand());
+            self.puffs.push(Puff {
+                pos: at + d * size * 0.2,
+                vel: d * speed,
+                size: size * (0.25 + 0.2 * a),
+                grow: size * 0.4,
+                life: 0.5 + 0.4 * b,
+                age: 0.0,
+                turn,
+                kind: FLAME,
+            });
+        }
+        for _ in 0..12 {
+            let up = 4.0 + 4.0 * self.rand();
+            self.puff(at + Vec3::Y * 0.5, up, 0.15, 0.0, 1.4, EMBER);
+        }
+        for _ in 0..16 {
+            let up = 1.5 + 2.0 * self.rand();
+            self.puff(
+                at + Vec3::Y * size * 0.3,
+                up,
+                size * 0.22,
+                size * 0.22,
+                3.5,
+                SMOKE,
+            );
+        }
+        self.burst(at + Vec3::Y * 0.5, Vec3::ZERO, 14, METAL, 0.18, size * 2.5);
     }
 
     /// A number from 0 to 1, the same every run.
@@ -130,11 +262,32 @@ impl Debris {
             }
         }
         self.bits.retain(|b| b.still < LIES + SINKS);
+        for p in &mut self.puffs {
+            p.age += dt;
+            // Fire rises fast and dies quickly; smoke drifts up and spreads; all slow down.
+            let lift = if p.kind == SMOKE || p.kind == HAZE {
+                0.6
+            } else {
+                2.0
+            };
+            p.vel.y += lift * dt;
+            p.vel *= (-dt * 1.6).exp();
+            p.pos += p.vel * dt;
+            p.size = (p.size + p.grow * dt).max(0.02);
+        }
+        self.puffs.retain(|p| p.age < p.life);
         self.next %= self.bits.len().max(1);
     }
 
     /// The bits of `kind` as matrices (16 floats each), appended to `out`.
     pub fn instances(&self, kind: usize, out: &mut Vec<f32>) {
+        for p in self.puffs.iter().filter(|p| p.kind == kind) {
+            // Smaller and smaller towards its end: so it fades.
+            let k = p.age / p.life;
+            let s = p.size * (1.0 - k * k).max(0.0);
+            let m = Mat4::from_scale_rotation_translation(Vec3::splat(s), p.turn, p.pos);
+            out.extend(m.to_cols_array());
+        }
         for b in self.bits.iter().filter(|b| b.kind == kind) {
             let m = Mat4::from_scale_rotation_translation(b.size, b.turn, b.pos);
             out.extend(m.to_cols_array());
@@ -143,6 +296,7 @@ impl Debris {
 
     pub fn count(&self, kind: usize) -> usize {
         self.bits.iter().filter(|b| b.kind == kind).count()
+            + self.puffs.iter().filter(|p| p.kind == kind).count()
     }
 
     /// How many bits there are in all, and how many are still moving.
@@ -205,6 +359,60 @@ pub fn car_breaks(
     (knocked, crashed)
 }
 
+/// Hurt cars smoke, burn and blow up, `dt` seconds on: one hurt enough smokes thin grey from its
+/// engine; one hurt more (or on its roof) smokes black, after `CATCHES` s catches fire and after
+/// `BLOWS` s blows up (not while `driven` is it: it waits for the character to get out). Burnt out
+/// it is black and smoulders. Returns where cars blew up.
+pub fn burning(
+    t: &mut crate::traffic::Traffic,
+    debris: &mut Debris,
+    driven: Option<usize>,
+    dt: f32,
+) -> Vec<Vec3> {
+    use crate::traffic::{BLOWS, BURNS, CATCHES, SMOKES};
+    let mut blew = Vec::new();
+    for (k, c) in t.cars.iter_mut().enumerate() {
+        let r = &mut c.ride;
+        if r.damage < SMOKES {
+            continue;
+        }
+        let (s, co) = c.yaw.sin_cos();
+        let engine = Vec3::new(c.pos[0] + s * 1.4, c.y + 0.9, c.pos[1] + co * 1.4);
+        let middle = Vec3::new(c.pos[0], c.y + 0.8, c.pos[1]);
+        if r.blown {
+            debris.smoke(middle, 0.8, dt);
+            continue;
+        }
+        if r.damage < BURNS {
+            debris.smoke(engine, 0.1, dt);
+            continue;
+        }
+        r.burnt += dt;
+        if r.burnt < CATCHES {
+            debris.smoke(engine, 0.6, dt);
+        } else if r.burnt < BLOWS || driven == Some(k) {
+            let grown = ((r.burnt - CATCHES) / 3.0).min(1.0);
+            debris.fire(engine, 0.3 + 0.7 * grown, dt);
+            if grown >= 1.0 {
+                debris.fire(middle, 0.6, dt);
+            }
+            // With the character in it, it burns on but waits to blow up till it is out.
+            if driven == Some(k) {
+                r.burnt = r.burnt.min(BLOWS - 0.01);
+            }
+        } else {
+            r.blown = true;
+            // Burnt black, and thrown up a little.
+            c.paint = 3;
+            r.air = true;
+            r.vy = 3.5;
+            debris.explode(middle, 3.0);
+            blew.push(middle);
+        }
+    }
+    blew
+}
+
 /// A box of 1 m each way, centred, for each kind (vertices as the players take them: position,
 /// normal, colour).
 pub fn meshes() -> Vec<Vec<f32>> {
@@ -264,6 +472,78 @@ mod tests {
         assert_eq!(KINDS[WALL], crate::built::WALL);
         for (p, c) in crate::traffic::COLOURS.iter().enumerate() {
             assert_eq!(KINDS[PAINT + p], *c);
+        }
+    }
+
+    #[test]
+    fn fire_and_smoke_rise_and_fade_and_an_explosion_bursts() {
+        let mut d = Debris::default();
+        let at = Vec3::new(10.0, 0.0, 10.0);
+        for _ in 0..60 {
+            d.fire(at, 1.0, 1.0 / 60.0);
+            d.step(1.0 / 60.0, None);
+        }
+        assert!(
+            d.count(FLAME) > 5 && d.count(SMOKE) > 3,
+            "{} {}",
+            d.count(FLAME),
+            d.count(SMOKE)
+        );
+        let mut out = Vec::new();
+        d.instances(SMOKE, &mut out);
+        // Smoke rises above the fire.
+        let high = out.chunks(16).map(|m| m[13]).fold(0.0f32, f32::max);
+        assert!(high > 1.5, "{high}");
+        // Left alone it all fades away.
+        for _ in 0..300 {
+            d.step(1.0 / 60.0, None);
+        }
+        assert_eq!(d.count(FLAME) + d.count(SMOKE) + d.count(EMBER), 0);
+        // An explosion: flame balls out every way, smoke, metal; never more puffs than PUFFS.
+        d.explode(at, 3.0);
+        assert!(d.count(FLAME) > 20 && d.count(METAL) == 14);
+        for _ in 0..20 {
+            d.explode(at, 3.0);
+        }
+        assert!(d.puffs.len() <= PUFFS);
+    }
+
+    #[test]
+    fn a_wrecked_car_smokes_burns_and_blows_up_once_the_driver_is_out() {
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 40,
+            h: 40,
+            max_step: 0.4,
+            heights: vec![0.0; 1600],
+        };
+        let mut t = crate::traffic::Traffic::new(&g, &[0u8; 200], 0, 3);
+        let mut car = crate::traffic::Car::parked([20.0, 20.0], 0.0, 0);
+        car.ride.damage = 30.0;
+        t.cars.push(car);
+        let mut d = Debris::default();
+        // Hurt a little: it only smokes thin.
+        for _ in 0..120 {
+            assert!(burning(&mut t, &mut d, None, 1.0 / 60.0).is_empty());
+            d.step(1.0 / 60.0, None);
+        }
+        assert!(d.count(HAZE) > 0 && d.count(FLAME) == 0);
+        // Done for: smoke, then fire; with the character in it, it does not blow up.
+        t.cars[0].ride.damage = 100.0;
+        let mut fire = false;
+        for _ in 0..(20 * 30) {
+            assert!(burning(&mut t, &mut d, Some(0), 1.0 / 30.0).is_empty());
+            d.step(1.0 / 30.0, None);
+            fire |= d.count(FLAME) > 0;
+        }
+        assert!(fire && !t.cars[0].ride.blown);
+        // Out of it: it blows up, once, and is black.
+        let blew = burning(&mut t, &mut d, None, 1.0 / 30.0);
+        assert_eq!(blew.len(), 1);
+        assert!(t.cars[0].ride.blown && t.cars[0].paint == 3);
+        for _ in 0..60 {
+            assert!(burning(&mut t, &mut d, None, 1.0 / 30.0).is_empty());
         }
     }
 

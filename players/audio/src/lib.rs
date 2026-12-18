@@ -631,6 +631,20 @@ impl Audio {
         let _ = e.level.gain().set_target_at_time(loud, t, 0.15);
     }
 
+    /// An explosion at `p`: a crack, a long deep roar and crackling after; heard far.
+    pub fn boom(&mut self, p: [f32; 3]) {
+        let t = self.ctx.current_time();
+        let Some(to) = self.at(p, 25.0) else { return };
+        let _ = self.burst(t, BiquadFilterType::Highpass, 1200.0, 0.7, 0.6, 0.12, &to);
+        let _ = self.burst(t, BiquadFilterType::Lowpass, 300.0, 0.7, 1.0, 1.6, &to);
+        let _ = self.knock(t, 75.0, 24.0, 0.9, 1.2, &to);
+        for k in 0..8 {
+            let at = t + 0.3 + f64::from(k) * 0.12 + f64::from(self.rand()) * 0.1;
+            let f = 800.0 + self.rand() * 1500.0;
+            let _ = self.burst(at, BiquadFilterType::Bandpass, f, 4.0, 0.12, 0.06, &to);
+        }
+    }
+
     /// A shot `after` seconds from now: a sharp crack and a low boom under it.
     pub fn bang(&mut self, after: f64) {
         let t = self.ctx.current_time() + after;

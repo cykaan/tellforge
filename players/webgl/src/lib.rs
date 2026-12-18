@@ -2655,6 +2655,43 @@ impl App {
                 }
             }
         }
+        // Hurt cars smoke, burn and blow up: an explosion throws people near it, knocks the
+        // character down, and is heard far.
+        let blew = match &mut self.traffic {
+            Some((t, _)) => rr_play::debris::burning(t, &mut self.debris.0, self.driving, dt),
+            None => Vec::new(),
+        };
+        for at in blew {
+            log(&format!("rr-boom {:.1} {:.1}", at.x, at.z));
+            let c = [at.x, at.z];
+            for (i, p) in self.others.clone().iter().enumerate() {
+                let d = (p[0] - c[0]).hypot(p[1] - c[1]);
+                if d < rr_play::BLAST_REACH {
+                    let way = if d > 1e-3 {
+                        [(p[0] - c[0]) / d, (p[1] - c[1]) / d]
+                    } else {
+                        [1.0, 0.0]
+                    };
+                    self.walkers
+                        .throw(i, way, 6.0 + 14.0 * (1.0 - d / rr_play::BLAST_REACH));
+                }
+            }
+            if let Some((hero, ..)) = &self.hero {
+                let d = (hero.pos[0] - c[0]).hypot(hero.pos[1] - c[1]);
+                if d < rr_play::BLAST_REACH * 0.7 && self.driving.is_none() {
+                    let way = if d > 1e-3 {
+                        [(hero.pos[0] - c[0]) / d, (hero.pos[1] - c[1]) / d]
+                    } else {
+                        [1.0, 0.0]
+                    };
+                    self.stumble.fall(way);
+                }
+            }
+            self.walkers.noise(c, rr_play::BLAST_HEARD);
+            if let Some(a) = &mut self.audio {
+                a.boom(at.to_array());
+            }
+        }
         // Broken bits fly and settle; lamps knocked over fall.
         self.debris.0.step(dt, self.walkers.ground());
         if let Some((l, _)) = &mut self.lamps {
