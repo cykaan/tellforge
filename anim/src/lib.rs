@@ -184,6 +184,35 @@ impl Rig {
         self.world(out);
     }
 
+    /// World matrices of several clips mixed: each `(clip, t, weight)` at its own time, by its
+    /// share of the weights (walking and running at once, by speed). `ease` as in [`Rig::play`].
+    pub fn blend(&mut self, layers: &[(usize, f32, f32)], ease: f32, out: &mut Vec<Mat4>) {
+        self.now.clone_from(&self.rest);
+        let mut so_far = 0.0f32;
+        let mut layer = Vec::new();
+        for &(clip, t, w) in layers {
+            if w <= 0.0 || clip >= self.clips.len() {
+                continue;
+            }
+            so_far += w;
+            if so_far == w {
+                self.clips[clip].at(t, &mut self.now);
+                continue;
+            }
+            layer.clone_from(&self.rest);
+            self.clips[clip].at(t, &mut layer);
+            // Each new one takes its share of what is mixed so far.
+            let x = w / so_far;
+            for (a, b) in self.now.iter_mut().zip(&layer) {
+                *a = (a.0.lerp(b.0, x), a.1.slerp(b.1, x), a.2.lerp(b.2, x));
+            }
+        }
+        if ease < 1.0 {
+            self.ease(ease);
+        }
+        self.world(out);
+    }
+
     /// Takes the pose part of the way from the one before.
     fn ease(&mut self, x: f32) {
         let x = x.clamp(0.0, 1.0);
@@ -330,6 +359,19 @@ mod tests {
             r.pose_still(0.5, still, &mut out);
             near(out[1].w_axis.truncate(), 0.0, y);
         }
+    }
+
+    #[test]
+    fn clips_mix_by_their_weights() {
+        let mut r = rig(&[(0, 1.0)], true, 0.0);
+        let mut out = Vec::new();
+        // Clip 0 at 0.5 s is 0.5 up; clip 1 at 0.5 s is 0.5 along x.
+        r.blend(&[(0, 0.5, 1.0), (1, 0.5, 0.0)], 1.0, &mut out);
+        near(out[1].w_axis.truncate(), 0.0, 0.5);
+        r.blend(&[(0, 0.5, 1.0), (1, 0.5, 1.0)], 1.0, &mut out);
+        near(out[1].w_axis.truncate(), 0.25, 0.25);
+        r.blend(&[(0, 0.5, 1.0), (1, 0.5, 3.0)], 1.0, &mut out);
+        near(out[1].w_axis.truncate(), 0.375, 0.125);
     }
 
     #[test]
