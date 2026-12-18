@@ -1162,8 +1162,9 @@ fn story(
         let rest: Vec<usize> = idx.iter().copied().filter(|&i| i >= from).collect();
         let show_word = |x: &Word| is(x, &["aç", "görün", "göster", "belir", "ortaya"]);
         let hide_word = |x: &Word| is(x, &["kapan", "kaybol", "gizlen", "silin", "yok"]);
+        let blow_word = |x: &Word| is(x, &["patla", "infilak"]);
         let shows = rest.iter().any(|&i| show_word(&w[i]));
-        let hides = rest.iter().any(|&i| hide_word(&w[i]));
+        let hides = rest.iter().any(|&i| hide_word(&w[i]) || blow_word(&w[i]));
         if shows || hides {
             for &(i, n, _) in &named {
                 if i < from || Some(n.to_string()) == cond {
@@ -1175,10 +1176,12 @@ fn story(
                     .copied()
                     .filter(|&j| j > i)
                     .chain(rest.iter().copied().filter(|&j| j < i).rev())
-                    .find(|&j| show_word(&w[j]) || hide_word(&w[j]));
+                    .find(|&j| show_word(&w[j]) || hide_word(&w[j]) || blow_word(&w[j]));
                 let Some(v) = verb else { continue };
                 used[v] = true;
-                if show_word(&w[v]) {
+                if blow_word(&w[v]) {
+                    then.push((i, format!("patlat {n}")));
+                } else if show_word(&w[v]) {
                     then.push((i, format!("göster {n}")));
                     if let Some(t) = things.iter_mut().find(|t| t.name == n) {
                         t.hidden = true;
@@ -2031,6 +2034,14 @@ fn told_do(d: &str, l: Lang) -> String {
             Lang::En => format!("{n} s later"),
             Lang::Uk => format!("через {n} с"),
         },
+        Some(("patlat", n)) => {
+            let n = thing_name(n, l);
+            match l {
+                Lang::Tr => format!("{n} patlar"),
+                Lang::En => format!("the {n} blows up"),
+                Lang::Uk => format!("вибухає: {n}"),
+            }
+        }
         Some(("gizle", n)) => {
             let n = thing_name(n, l);
             match l {
@@ -3296,6 +3307,20 @@ mod tests {
             "{:?}",
             p.rules
         );
+    }
+
+    #[test]
+    fn rules_that_blow_things_up() {
+        let p = describe("Anahtarı alınca kapı patlasın. Kapıya varınca kazanayım.");
+        let r = p.rules.iter().find(|r| r.when == "aldı anahtar").unwrap();
+        assert_eq!(r.then, ["patlat kapı"], "{:?}", p.unknown);
+        assert!(p.summary().join("\n").contains("kapı patlar"));
+        let (p, _) = describe_in(
+            "When I take the key the door explodes. Reach the door to win.",
+            Some(Lang::En),
+        );
+        let r = p.rules.iter().find(|r| r.when == "aldı anahtar").unwrap();
+        assert_eq!(r.then, ["patlat kapı"], "{:?}", p.unknown);
     }
 
     #[test]

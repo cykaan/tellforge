@@ -636,6 +636,8 @@ struct App {
     /// Which cells could be walked on before anything was built: the walkers' and the
     /// character's (to open again where a built wall is broken through).
     built_open: (Vec<bool>, Vec<bool>),
+    /// Barrels lit (shot, run into, near a blast) and about to go up.
+    fuses: rr_play::barrels::Fuses,
     /// Where the character was last frame, and seconds till its feet or engine are heard again.
     noise_at: (Option<[f32; 2]>, f32),
     /// How alert each chaser was last frame (to call out when that rises).
@@ -1592,6 +1594,7 @@ impl App {
             lamps,
             debris: (rr_play::debris::Debris::default(), debris_parts),
             built_open: (Vec::new(), Vec::new()),
+            fuses: rr_play::barrels::Fuses::default(),
             noise_at: (None, 0.0),
             alerted: Vec::new(),
             game,
@@ -2040,6 +2043,90 @@ impl App {
         }
     }
 
+    /// An explosion at `at`: drawn (`size` as `Debris::explode` takes it; 0 when it already
+    /// is), throwing the people near it, knocking the character down, heard far, setting off the
+    /// barrels near it and setting cars near it on fire.
+    fn blast(&mut self, at: Vec3, size: f32) {
+        if size > 0.0 {
+            self.debris.0.explode(at, size);
+        }
+        log(&format!("rr-boom {:.1} {:.1}", at.x, at.z));
+        let c = [at.x, at.z];
+        for (i, p) in self.others.clone().iter().enumerate() {
+            let d = (p[0] - c[0]).hypot(p[1] - c[1]);
+            if d < rr_play::BLAST_REACH {
+                let way = if d > 1e-3 {
+                    [(p[0] - c[0]) / d, (p[1] - c[1]) / d]
+                } else {
+                    [1.0, 0.0]
+                };
+                self.walkers
+                    .throw(i, way, 6.0 + 14.0 * (1.0 - d / rr_play::BLAST_REACH));
+            }
+        }
+        if let Some((hero, ..)) = &self.hero {
+            let d = (hero.pos[0] - c[0]).hypot(hero.pos[1] - c[1]);
+            if d < rr_play::BLAST_REACH * 0.7 && self.driving.is_none() {
+                let way = if d > 1e-3 {
+                    [(hero.pos[0] - c[0]) / d, (hero.pos[1] - c[1]) / d]
+                } else {
+                    [1.0, 0.0]
+                };
+                self.stumble.fall(way);
+            }
+        }
+        self.walkers.noise(c, rr_play::BLAST_HEARD);
+        if let Some(a) = &mut self.audio {
+            a.boom(at.to_array());
+        }
+        rr_play::barrels::blast_reaches(
+            &self.built,
+            self.traffic.as_mut().map(|t| &mut t.0),
+            at,
+            &mut self.fuses,
+        );
+    }
+
+    /// The barrel at `at` goes up: gone from the map (its ground open again), its bits flying,
+    /// and an explosion where it stood.
+    fn barrel_up(&mut self, at: Vec3) {
+        if !rr_play::barrels::remove(&mut self.built, at) {
+            return;
+        }
+        log(&format!("rr-barrel {:.1} {:.1}", at.x, at.z));
+        self.built_blocked = self.built.len();
+        self.reopen_near([at.x, at.z], 1.2);
+        let mid = at + Vec3::Y * 0.6;
+        self.debris
+            .0
+            .burst(mid, Vec3::Y * 2.0, 18, rr_play::debris::METAL, 0.16, 6.0);
+        self.apply_built();
+        self.blast(mid, rr_play::barrels::SIZE);
+    }
+
+    /// The ground within `half` metres (each way) of `mid` walked on again where nothing built
+    /// stands any more. How many cells opened.
+    fn reopen_near(&mut self, mid: [f32; 2], half: f32) -> usize {
+        let still = |water: bool, all: &[rr_play::built::Piece]| -> Vec<[f32; 4]> {
+            all.iter()
+                .filter(|p| water || !rr_play::built::is_water(p))
+                .flat_map(|p| p.rects_among(all))
+                .collect()
+        };
+        let (lo, hi) = (
+            [mid[0] - half, mid[1] - half],
+            [mid[0] + half, mid[1] + half],
+        );
+        let mut opened = 0;
+        if let Some(g) = self.walkers.ground_mut() {
+            opened += g.reopen(lo, hi, &self.built_open.0, &still(true, &self.built));
+        }
+        if let Some((_, ground, _)) = &mut self.hero {
+            opened += ground.reopen(lo, hi, &self.built_open.1, &still(false, &self.built));
+        }
+        opened
+    }
+
     /// Built wall `k` is broken through near `at` by the car: a hole a car wide, its bits flying
     /// along `vel`, the way through it open to the walkers and the character.
     fn break_wall(&mut self, k: usize, at: [f32; 2], vel: [f32; 2]) {
@@ -2050,20 +2137,7 @@ impl App {
         self.built.remove(k);
         self.built.extend(left);
         self.built_blocked = self.built.len();
-        let still = |water: bool, all: &[rr_play::built::Piece]| -> Vec<[f32; 4]> {
-            all.iter()
-                .filter(|p| water || !rr_play::built::is_water(p))
-                .flat_map(|p| p.rects_among(all))
-                .collect()
-        };
-        let (lo, hi) = ([mid[0] - 2.6, mid[1] - 2.6], [mid[0] + 2.6, mid[1] + 2.6]);
-        let mut opened = 0;
-        if let Some(g) = self.walkers.ground_mut() {
-            opened += g.reopen(lo, hi, &self.built_open.0, &still(true, &self.built));
-        }
-        if let Some((_, ground, _)) = &mut self.hero {
-            opened += ground.reopen(lo, hi, &self.built_open.1, &still(false, &self.built));
-        }
+        let opened = self.reopen_near(mid, 2.6);
         let at3 = Vec3::new(mid[0], wall.a.y + wall.height * 0.4, mid[1]);
         let v = Vec3::new(vel[0], 0.0, vel[1]) * 0.6;
         self.debris
@@ -2349,6 +2423,12 @@ impl App {
                 let (gas, steer) = rr_play::traffic::whole(input.ahead, input.right);
                 let before = t.cars[i].ride.vel;
                 let bumped = t.drive(i, dt, gas, steer, input.run, ground);
+                // Into a barrel, hard enough: it goes up.
+                if bumped.max(t.cars[i].speed.abs()) >= rr_play::barrels::CAR_SETS_OFF {
+                    for b in rr_play::barrels::by_car(&self.built, &t.cars[i]) {
+                        self.fuses.light(b, rr_play::barrels::CAR_FUSE);
+                    }
+                }
                 // Hard into a wall built in the editor: it breaks through.
                 if bumped > WALL_BREAKS {
                     let c = &t.cars[i];
@@ -2507,6 +2587,14 @@ impl App {
                             }
                         };
                         self.streak = Some((from, to, 0.18));
+                        // A barrel in its way goes up (a little past where it stops: the barrel
+                        // itself stops it).
+                        let past = to + (to - from).with_y(0.0).normalize_or_zero() * 0.9;
+                        if let Some(b) =
+                            rr_play::barrels::shot(&self.built, [from.x, from.z], [past.x, past.z])
+                        {
+                            self.fuses.light(b, rr_play::barrels::SHOT_FUSE);
+                        }
                         log(&format!("rr-shot {}", hits.len()));
                         // Heard far off: chasers come to look.
                         self.walkers.noise(hero.pos, rr_play::SHOT_HEARD);
@@ -2624,36 +2712,22 @@ impl App {
             Some((t, _)) => rr_play::debris::burning(t, &mut self.debris.0, self.driving, dt),
             None => Vec::new(),
         };
-        for at in blew {
-            log(&format!("rr-boom {:.1} {:.1}", at.x, at.z));
-            let c = [at.x, at.z];
-            for (i, p) in self.others.clone().iter().enumerate() {
-                let d = (p[0] - c[0]).hypot(p[1] - c[1]);
-                if d < rr_play::BLAST_REACH {
-                    let way = if d > 1e-3 {
-                        [(p[0] - c[0]) / d, (p[1] - c[1]) / d]
-                    } else {
-                        [1.0, 0.0]
-                    };
-                    self.walkers
-                        .throw(i, way, 6.0 + 14.0 * (1.0 - d / rr_play::BLAST_REACH));
-                }
+        let mut blew: Vec<(Vec3, f32)> = blew.into_iter().map(|at| (at, 0.0)).collect();
+        // What the rules blow up, and the cars running into barrels.
+        if let Some((sc, ..)) = &mut self.script {
+            blew.extend(sc.blasts().into_iter().map(|at| (at + Vec3::Y * 0.6, 2.5)));
+        }
+        if let Some((t, _)) = &self.traffic {
+            for b in rr_play::barrels::run_into(&self.built, t) {
+                self.fuses.light(b, rr_play::barrels::CAR_FUSE);
             }
-            if let Some((hero, ..)) = &self.hero {
-                let d = (hero.pos[0] - c[0]).hypot(hero.pos[1] - c[1]);
-                if d < rr_play::BLAST_REACH * 0.7 && self.driving.is_none() {
-                    let way = if d > 1e-3 {
-                        [(hero.pos[0] - c[0]) / d, (hero.pos[1] - c[1]) / d]
-                    } else {
-                        [1.0, 0.0]
-                    };
-                    self.stumble.fall(way);
-                }
-            }
-            self.walkers.noise(c, rr_play::BLAST_HEARD);
-            if let Some(a) = &mut self.audio {
-                a.boom(at.to_array());
-            }
+        }
+        for (at, size) in blew {
+            self.blast(at, size);
+        }
+        // Barrels whose fuse has burnt down go up, perhaps lighting more.
+        for at in self.fuses.step(dt) {
+            self.barrel_up(at);
         }
         // Broken bits fly and settle; lamps knocked over fall.
         self.debris.0.step(dt, self.walkers.ground());
