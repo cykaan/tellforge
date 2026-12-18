@@ -147,7 +147,10 @@ H. **Ready-made content**: many more models and bodies to choose from (now 21 th
    - done (2026-12-18): four figures — skeleton, knight, pirate, ninja — each both a chasers'
      body and a character to play (with the hero's moves and a weapon of its own), told in three
      languages ("şövalye olarak oynayayım, 4 korsan kovalasın"). See measurement 73.
-   - next: more maps' furniture (benches, fences, market stalls, vehicles), animals to ride.
+   - done (2026-12-18): street furniture in the editor — bench, market stall (both can be
+     turned), fence (two taps; a car breaks through it as through a wall) and litter bin. See
+     measurement 74.
+   - later: vehicles to place, animals to ride, furniture told in words ("pazar yeri olsun").
 I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.
 
 Then, as before (the first three bring "make the game you want" closest):
