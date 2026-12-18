@@ -1005,6 +1005,14 @@ impl Run<'_> {
         if let Some(b) = built_in(n) {
             return self.built_in(b, args);
         }
+        // Stopping the game here: the host is told which line.
+        if matches!(n, "dur" | "stop" | "стоп") {
+            let line = Value::Num(self.line as f64);
+            return match self.host.call(n, &[line]) {
+                Some(r) => r.or_else(|m| self.err(m)),
+                None => Ok(Value::None),
+            };
+        }
         if matches!(n, "bekle" | "wait" | "чекати") {
             return self.err(format!("{n}( ) yerine: sonra 2 {{ … }}"));
         }

@@ -178,7 +178,14 @@ pub enum Do {
     Make(String, Kind, Vec3),
     /// Put the character here (the code's `ışınla`); the player does it.
     Teleport(Vec3),
+    /// Send walker number this (from 0) there, x z (the code's `yürüt`).
+    Send(usize, [f32; 2]),
+    /// The code stopped the game at this line of it (`dur()`); the player pauses and shows it.
+    Stop(usize),
 }
+
+/// The code's own writing (`yaz`) kept for the debug panel: at most this many lines.
+pub const LOG: usize = 200;
 
 /// At most this many things made by the code in a game (the players keep room for them).
 pub const MADE: usize = 64;
@@ -207,6 +214,8 @@ pub struct Seen {
     pub gems_taken: bool,
     /// The keys held down now (see `key_name`).
     pub keys: Vec<String>,
+    /// Where the walkers are (x, y, z), for the game's own code.
+    pub walkers: Vec<[f32; 3]>,
 }
 
 /// The game's own things and rules.
@@ -232,6 +241,10 @@ pub struct Script {
     keys_before: Vec<String>,
     /// How many things the game's own lines name (those after them were made by the code).
     declared: usize,
+    /// What the code wrote (`yaz`), with when, for the debug panel.
+    pub log: Vec<String>,
+    /// The code's names as last shown (see `code_view`), none before the first time.
+    viewed: Option<String>,
 }
 
 /// What a task asks.
@@ -738,6 +751,8 @@ impl Script {
             clock: self.clock,
             keys: &seen.keys,
             screen: &mut self.screen,
+            walkers: &seen.walkers,
+            log: &mut self.log,
         };
         // The code's start, once, before any rule; then what it put off and is due.
         code.run(None, &mut self.numbers, out);
@@ -977,6 +992,41 @@ impl Script {
         Ok(())
     }
 
+    /// What the debug panel shows of the code: its names and their values, the rules' numbers,
+    /// and the last lines it wrote; `None` when nothing changed since it was last asked (or there
+    /// is no code).
+    pub fn code_view(&mut self) -> Option<String> {
+        let p = self.code.as_ref()?;
+        let mut s = String::new();
+        for (n, v) in &p.globals {
+            let v = v.source();
+            let v = if v.chars().count() > 60 {
+                format!("{}…", v.chars().take(60).collect::<String>())
+            } else {
+                v
+            };
+            s.push_str(&format!("{n} = {v}\n"));
+        }
+        for (n, v) in self.numbers.iter().filter(|k| k.0 != ANSWER) {
+            s.push_str(&format!(
+                "{n} = {} (kural)\n",
+                fill(&format!("{{{n}}}"), &[(n.clone(), *v)])
+            ));
+        }
+        if !self.log.is_empty() {
+            s.push_str("— yaz —\n");
+            for l in self.log.iter().rev().take(12).rev() {
+                s.push_str(l);
+                s.push('\n');
+            }
+        }
+        if self.viewed.as_ref() == Some(&s) {
+            return None;
+        }
+        self.viewed = Some(s.clone());
+        Some(s)
+    }
+
     /// Where the rules blew things up since this was last asked.
     pub fn blasts(&mut self) -> Vec<Vec3> {
         std::mem::take(&mut self.blasts)
@@ -1203,6 +1253,8 @@ struct Code<'a> {
     clock: f32,
     keys: &'a [String],
     screen: &'a mut Vec<(String, String)>,
+    walkers: &'a [[f32; 3]],
+    log: &'a mut Vec<String>,
 }
 
 impl Code<'_> {
@@ -1216,6 +1268,8 @@ impl Code<'_> {
             clock: self.clock,
             keys: self.keys,
             screen: self.screen,
+            walkers: self.walkers,
+            log: self.log,
         }
     }
 
@@ -1280,6 +1334,12 @@ pub const GAME_CALLS: &[&[&str]] = &[
     &["teleport", "ışınla", "телепорт"],
     &["items", "eşyalar", "предмети"],
     &["places", "yerler", "місця"],
+    &["walkers", "yayalar", "перехожі"],
+    &["walker", "yaya", "перехожий"],
+    &["nearest_walker", "en_yakın_yaya", "найближчий"],
+    &["send", "yürüt", "відправити"],
+    &["print", "yaz", "друк"],
+    &["stop", "dur", "стоп"],
 ];
 
 struct Engine<'a> {
@@ -1291,6 +1351,8 @@ struct Engine<'a> {
     clock: f32,
     keys: &'a [String],
     screen: &'a mut Vec<(String, String)>,
+    walkers: &'a [[f32; 3]],
+    log: &'a mut Vec<String>,
 }
 
 /// The numbers of a place given to the code's functions: as numbers, or as one list.
@@ -1415,6 +1477,55 @@ impl crate::code::Host for Engine<'_> {
                 [x, z] => named(Ok(Do::Teleport(Vec3::new(x as f32, self.me.y, z as f32)))),
                 _ => return Some(Err(format!("{name}(x, y, z)"))),
             },
+            "walkers" => {
+                return Some(Ok(Value::List(
+                    self.walkers
+                        .iter()
+                        .map(|w| place_value(Vec3::from(*w)))
+                        .collect(),
+                )));
+            }
+            "walker" => {
+                let k = num(0).unwrap_or(0.0) as usize;
+                return Some(Ok(k
+                    .checked_sub(1)
+                    .and_then(|i| self.walkers.get(i))
+                    .map_or(Value::None, |w| place_value(Vec3::from(*w)))));
+            }
+            "nearest_walker" => {
+                let me = self.me;
+                let near = self.walkers.iter().enumerate().min_by(|a, b| {
+                    let d = |w: &[f32; 3]| (w[0] - me.x).hypot(w[2] - me.z);
+                    d(a.1).total_cmp(&d(b.1))
+                });
+                return Some(Ok(
+                    near.map_or(Value::None, |(i, _)| Value::Num((i + 1) as f64))
+                ));
+            }
+            "send" => {
+                let k = match num(0) {
+                    Ok(k) if k >= 1.0 && (k as usize) <= self.walkers.len() => k as usize - 1,
+                    _ => {
+                        return Some(Err(format!(
+                            "{name}: 1 ile {} arası bir yaya",
+                            self.walkers.len()
+                        )));
+                    }
+                };
+                match nums(&args[1.min(args.len())..])[..] {
+                    [x, z] | [x, _, z] => named(Ok(Do::Send(k, [x as f32, z as f32]))),
+                    _ => return Some(Err(format!("{name}(yaya, x, z)"))),
+                }
+            }
+            "print" => {
+                let line = args.iter().map(Value::shown).collect::<Vec<_>>().join(" ");
+                self.log.push(format!("{:.1} sn: {line}", self.clock));
+                if self.log.len() > LOG {
+                    self.log.remove(0);
+                }
+                return Some(Ok(Value::None));
+            }
+            "stop" => named(Ok(Do::Stop(num(0).unwrap_or(0.0) as usize))),
             "items" | "places" => {
                 let kind = if what == "items" {
                     Kind::Item
@@ -1547,7 +1658,11 @@ pub fn apply(
             | Do::Code(_)
             | Do::Move(..)
             | Do::Make(..)
-            | Do::Teleport(_) => {}
+            | Do::Teleport(_)
+            | Do::Stop(_) => {}
+            Do::Send(i, to) => {
+                walkers.send(*i, *to);
+            }
         }
     }
     said
@@ -1772,6 +1887,39 @@ mod tests {
                 .unwrap();
         many.step(0.1, Vec3::ZERO, &seen, &mut out);
         assert_eq!(many.things.len(), MADE);
+    }
+
+    #[test]
+    fn code_sends_walkers_writes_a_log_and_stops_the_game() {
+        let text = "
+            kod
+            olay her 1 {
+                k = en_yakın_yaya()
+                yaz(\"en yakın\", k, yaya(k))
+                yürüt(k, 10, 20)
+                eğer uzunluk(yayalar()) == 3 { dur() }
+            }
+        ";
+        let mut s = Script::parse(text).unwrap();
+        let seen = Seen {
+            walkers: vec![[9.0, 0.0, 0.0], [1.0, 0.5, 1.0], [5.0, 0.0, 5.0]],
+            ..Seen::default()
+        };
+        let mut out = Vec::new();
+        assert!(s.code_view().is_some());
+        assert!(s.code_view().is_none(), "nothing new");
+        s.step(1.0, Vec3::ZERO, &seen, &mut out);
+        assert_eq!(out, [Do::Send(1, [10.0, 20.0]), Do::Stop(5)]);
+        let view = s.code_view().unwrap();
+        assert!(view.contains("k = 2"), "{view}");
+        assert!(view.contains("1.0 sn: en yakın 2 [1, 0.5, 1]"), "{view}");
+        // A walker that is not there.
+        let mut s = Script::parse("kod\nyürüt(4, 0, 0)").unwrap();
+        s.step(1.0, Vec3::ZERO, &seen, &mut out);
+        assert!(
+            matches!(&out[..], [Do::Say(e)] if e.contains("1 ile 3")),
+            "{out:?}"
+        );
     }
 
     #[test]

@@ -1328,6 +1328,35 @@ impl Crowd {
     }
 
     /// A new place within `range` and the way there.
+    /// Sends walker `i` to `to` (the nearest place near it that it can stand on) by the shortest
+    /// way; from there it walks about again. False when there is no way, or no such walker.
+    pub fn send(&mut self, g: &NavGrid, i: usize, to: [f32; 2]) -> bool {
+        let Some(w) = self.walkers.get(i) else {
+            return false;
+        };
+        let here = w.pos;
+        let Some(start) = g.cell_of(here).filter(|c| g.walkable(*c)) else {
+            return false;
+        };
+        let Some(goal) = g
+            .cell_of(to)
+            .filter(|c| g.walkable(*c))
+            .or_else(|| g.nearest_walkable(to, 12))
+        else {
+            return false;
+        };
+        let far = dist(here, to) + 40.0;
+        let limit = ((far / g.cell) as usize).pow(2) * 6;
+        match self.finder.path(g, start, goal, limit) {
+            Some(cells) => {
+                self.walkers[i].way = straighten(g, &cells);
+                self.walkers[i].next = 0;
+                true
+            }
+            None => false,
+        }
+    }
+
     fn plan(&mut self, g: &NavGrid, i: usize) {
         let here = self.walkers[i].pos;
         let Some(start) = g.cell_of(here).filter(|c| g.walkable(*c)) else {
@@ -1667,6 +1696,27 @@ mod tests {
             max_step: 0.5,
             heights,
         }
+    }
+
+    #[test]
+    fn a_walker_sent_somewhere_goes_round_the_house_to_get_there() {
+        let g = with_a_house();
+        let mut c = Crowd::new(&g, &[[30.0, 30.0]], 1.4, 5);
+        // The other side of the house: round it, not through it.
+        assert!(c.send(&g, 0, [50.5, 30.5]));
+        assert!(!c.send(&g, 3, [50.5, 30.5]), "no such walker");
+        let mut nearest = f32::MAX;
+        // About 50 m round the house's end, at 1.4 m a second.
+        for _ in 0..1200 {
+            c.step(&g, 0.05);
+            let p = c.walkers[0].pos;
+            assert!(
+                !(38.5..42.5).contains(&p[0]) || !(10.5..50.5).contains(&p[1]),
+                "through the wall at {p:?}"
+            );
+            nearest = nearest.min(dist(p, [50.5, 30.5]));
+        }
+        assert!(nearest < 1.0, "got within {nearest} m");
     }
 
     #[test]

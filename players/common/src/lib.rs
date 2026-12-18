@@ -1169,6 +1169,26 @@ impl Walkers {
         }
     }
 
+    /// Sends walker `i` somewhere (x, z) by the shortest way (see `rr_nav::Crowd::send`); false
+    /// when it cannot go there, or the walkers do not find their own way.
+    pub fn send(&mut self, i: usize, to: [f32; 2]) -> bool {
+        match &mut self.mode {
+            Mode::OwnWay(o) => o.crowd.send(&o.ground, i, to),
+            Mode::Fixed(_) => false,
+        }
+    }
+
+    /// Where every walker stands, with the height of the ground there (x, y, z).
+    pub fn places3(&self, out: &mut Vec<[f32; 3]>) {
+        out.clear();
+        match &self.mode {
+            Mode::Fixed(p) => out.extend(p.iter().map(|p| p.to_array())),
+            Mode::OwnWay(o) => {
+                out.extend(o.crowd.walkers.iter().map(|w| [w.pos[0], w.y, w.pos[1]]))
+            }
+        }
+    }
+
     /// Where every walker stands (x, z).
     pub fn places(&self, out: &mut Vec<[f32; 2]>) {
         out.clear();
