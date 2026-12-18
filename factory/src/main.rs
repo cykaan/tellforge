@@ -675,6 +675,10 @@ fn who_is(w: &str) -> String {
         (&["soldier", "soldiers", "солдат", "солдати"], "asker"),
         (&["ghost", "ghosts", "привид", "привиди"], "hayalet"),
         (&["bandit", "bandits", "бандит", "бандити"], "haydut"),
+        (&["skeleton", "skeletons", "скелет", "скелети"], "iskelet"),
+        (&["knight", "knights", "лицар", "лицарі"], "şövalye"),
+        (&["pirate", "pirates", "пірат", "пірати"], "korsan"),
+        (&["ninja", "ninjas", "ніндзя"], "ninja"),
         (&["dog", "dogs", "собака", "собаки", "пес"], "köpek"),
         (&["cat", "cats", "кіт", "кішка", "коти"], "kedi"),
         (&["rabbit", "bunny", "кролик", "заєць"], "tavşan"),
@@ -894,7 +898,7 @@ fn load(path: &Path) -> Result<Recipe, String> {
     for (name, file) in &r.bodies {
         if rr_play::chaser_look(name).is_none() && !rr_play::ANIMALS.contains(&name.as_str()) {
             return Err(format!(
-                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet, haydut, köpek or kedi"
+                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, köpek or kedi"
             ));
         }
         if !dir.join(file).is_file() {
@@ -934,7 +938,7 @@ fn load(path: &Path) -> Result<Recipe, String> {
             && rr_play::chaser_look(l).is_none()
         {
             return Err(format!(
-                "crowd: chaser_look is zombi, polis, asker, hayalet or haydut, not {l:?}"
+                "crowd: chaser_look is zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan or ninja, not {l:?}"
             ));
         }
         if c.chasers > 0 && r.player.is_none() {

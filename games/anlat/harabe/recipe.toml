@@ -87,6 +87,10 @@ hayalet = "../../bodies/hayalet.kimilti"
 haydut = "../../bodies/haydut.kimilti"
 "köpek" = "../../bodies/kopek.kimilti"
 kedi = "../../bodies/kedi.kimilti"
+iskelet = "../../bodies/iskelet.kimilti"
+"şövalye" = "../../bodies/sovalye.kimilti"
+korsan = "../../bodies/korsan.kimilti"
+ninja = "../../bodies/ninja.kimilti"
 
 # Others to play as, told on the anlat page ("tavşan olarak oynayayım") or chosen in its editor.
 [characters."tavşan"]
@@ -115,3 +119,31 @@ run = "koş"
 actions = ["zıpla 2", "tekme", "selam"]
 walk_speed = 0.8   # its front feet touch the ground too: speeds given
 run_speed = 3.3
+
+[characters.iskelet]
+model = "../../karakterler/iskelet.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+
+[characters."şövalye"]
+model = "../../karakterler/sovalye.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+
+[characters.korsan]
+model = "../../karakterler/korsan.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+
+[characters.ninja]
+model = "../../karakterler/ninja.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]

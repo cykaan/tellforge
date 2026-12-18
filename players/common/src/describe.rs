@@ -1437,22 +1437,39 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         }
     }
     // What chases, said anywhere: how the chasers look.
-    p.chaser_look = w.iter().find_map(|x| {
-        [
-            ("zombi", "zombi"),
-            ("canavar", "zombi"),
-            ("yaratık", "zombi"),
-            ("polis", "polis"),
-            ("asker", "asker"),
-            ("hayalet", "hayalet"),
-            ("haydut", "haydut"),
-            ("katil", "haydut"),
-            ("düşman", "haydut"),
-        ]
+    // Not one told as the one played ("şövalye olarak oynayayım").
+    let played = |i: usize| {
+        w.get(i + 1).is_some_and(|n| {
+            is(n, &["olarak", "olayım", "olsam", "olup", "oyna"])
+                || eq(n, &["ol", "olalım", "olayim"])
+        })
+    };
+    let figure = |x: &Word| is(x, &["iskelet", "şövalye", "sovalye", "korsan", "ninja"]);
+    p.chaser_look = w
         .iter()
-        .find(|(stem, _)| x.text.starts_with(&fold(stem)))
-        .map(|(_, look)| *look)
-    });
+        .enumerate()
+        .filter(|&(i, x)| !(played(i) && figure(x)))
+        .find_map(|(_, x)| {
+            [
+                ("zombi", "zombi"),
+                ("canavar", "zombi"),
+                ("yaratık", "zombi"),
+                ("polis", "polis"),
+                ("asker", "asker"),
+                ("hayalet", "hayalet"),
+                ("haydut", "haydut"),
+                ("katil", "haydut"),
+                ("düşman", "haydut"),
+                ("iskelet", "iskelet"),
+                ("şövalye", "şövalye"),
+                ("sovalye", "şövalye"),
+                ("korsan", "korsan"),
+                ("ninja", "ninja"),
+            ]
+            .iter()
+            .find(|(stem, _)| x.text.starts_with(&fold(stem)))
+            .map(|(_, look)| *look)
+        });
     let (things, rules) = story(&w, &mut used, lines);
     let ruled = !things.is_empty() || !rules.is_empty();
     p.things = things;
@@ -1603,10 +1620,25 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         } else if is(
             word,
             &[
-                "zombi", "canavar", "düşman", "polis", "hayalet", "yaratık", "asker", "haydut",
-                "katil", "kovala",
+                "zombi",
+                "canavar",
+                "düşman",
+                "polis",
+                "hayalet",
+                "yaratık",
+                "asker",
+                "haydut",
+                "katil",
+                "kovala",
+                "iskelet",
+                "şövalye",
+                "sovalye",
+                "korsan",
+                "ninja",
             ],
-        ) {
+        ) && !(played(i)
+            && is(word, &["iskelet", "şövalye", "sovalye", "korsan", "ninja"]))
+        {
             if !not {
                 threat = true;
                 p.chasers = match much(&w, i, &mut used) {
@@ -1775,6 +1807,14 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
                 Some("kedi")
             } else if is(word, &["insan", "adam"]) {
                 Some("insan")
+            } else if is(word, &["iskelet"]) {
+                Some("iskelet")
+            } else if is(word, &["şövalye", "sovalye"]) {
+                Some("şövalye")
+            } else if is(word, &["korsan"]) {
+                Some("korsan")
+            } else if is(word, &["ninja"]) {
+                Some("ninja")
             } else {
                 None
             };
@@ -2299,6 +2339,27 @@ impl Plan {
                     " (bandits with bandanas over their faces)",
                     " (бандити з хустками на обличчях)",
                 ),
+                Some("iskelet") => look(
+                    " (kara göz çukurlu, kemik sallayan iskeletler)",
+                    " (skeletons with dark eye sockets, swinging bones)",
+                    " (скелети з темними очницями, що махають кістками)",
+                ),
+                Some("şövalye") => look(
+                    " (gümüş zırhlı, kırmızı sorguçlu şövalyeler)",
+                    " (knights in silver armour with red plumes)",
+                    " (лицарі в срібних обладунках з червоними плюмажами)",
+                ),
+                Some("korsan") => look(
+                    " (göz bantlı, üç köşe şapkalı korsanlar)",
+                    " (pirates with eye patches and tricorn hats)",
+                    " (пірати з пов'язками на оці й трикутними капелюхами)",
+                ),
+                Some("ninja") => look(
+                    " (baştan ayağa siyahlı, kırmızı kuşaklı ninjalar)",
+                    " (ninjas all in black with red sashes)",
+                    " (ніндзя, вбрані в чорне, з червоними поясами)",
+                ),
+
                 _ => "",
             };
             out.push(match l {
@@ -2320,9 +2381,26 @@ impl Plan {
             let icon = match who {
                 "tavşan" => "🐇",
                 "köpek" => "🐕",
+                "iskelet" => "🦴",
+                "şövalye" => "🛡",
+                "korsan" => "🏴‍☠️",
+                "ninja" => "🥷",
                 _ => "🐈",
             };
+            let figure = crate::FIGURES.contains(&who);
             out.push(match l {
+                Lang::Tr if figure => format!(
+                    "{icon} {} olarak oynuyorsun: kılıç sallar, tekme atar, takla atar, ateş eder",
+                    title(who)
+                ),
+                Lang::En if figure => format!(
+                    "{icon} You play as the {}: it swings its weapon, kicks, rolls and shoots",
+                    thing_name(who, l)
+                ),
+                Lang::Uk if figure => format!(
+                    "{icon} Ти граєш як {}: б'є зброєю, копає, перекидається, стріляє",
+                    thing_name(who, l)
+                ),
                 Lang::Tr => format!(
                     "{icon} {} olarak oynuyorsun: zıplar, tekme atar, selam verir",
                     title(who)
@@ -3327,6 +3405,33 @@ mod tests {
             "{:?}",
             p.rules
         );
+    }
+
+    #[test]
+    fn new_figures_chase_or_are_played() {
+        let d = describe("gece 6 iskelet kovalasın, 5 taş topla");
+        assert_eq!((d.chasers, d.chaser_look), (6, Some("iskelet")));
+        assert!(d.summary().join("\n").contains("iskeletler"));
+        // Played, not chasing; the chasers are what else is said.
+        let d = describe("şövalye olarak oynayayım, 4 korsan kovalasın, 5 taş topla");
+        assert_eq!(d.play_as, Some("şövalye"));
+        assert_eq!((d.chasers, d.chaser_look), (4, Some("korsan")));
+        assert!(d.summary().join("\n").contains("kılıç sallar"));
+        let d = describe("ninja olarak oyna");
+        assert_eq!((d.play_as, d.chasers), (Some("ninja"), 0));
+        let (d, _) = describe_in(
+            "Play as a knight, 5 skeletons chase me, collect 5 gems",
+            Some(Lang::En),
+        );
+        assert_eq!(
+            (d.play_as, d.chaser_look),
+            (Some("şövalye"), Some("iskelet"))
+        );
+        let (d, _) = describe_in("Граю за ніндзя, 3 пірати женуться за мною", Some(Lang::Uk));
+        assert_eq!((d.play_as, d.chaser_look), (Some("ninja"), Some("korsan")));
+        for f in crate::FIGURES {
+            assert!(crate::chaser_look(f).is_some(), "{f}");
+        }
     }
 
     #[test]
