@@ -85,6 +85,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #end b{font-size:34px}
 #end span{color:#d6deea}
 #end button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
+#end button[hidden]{display:none}
+#end #next-level{background:#2f8f4e;border-color:#2f8f4e}
 /* The editor: a panel of what can be placed, marks over the map where things are. */
 #edit{position:fixed;left:0;right:0;bottom:0;padding:12px max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-bottom));background:rgba(10,16,28,.88);color:#fff;display:grid;gap:8px;z-index:2}
 #edit[hidden]{display:none}
@@ -136,7 +138,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="prof" hidden aria-live="off"><pre id="prof-text"></pre><canvas id="prof-graph" width="480" height="120"></canvas><button id="prof-copy" type="button"></button></div>
 <div id="say" hidden role="status" aria-live="polite"></div>
 <div id="board" hidden role="button" tabindex="0" aria-expanded="false"><b></b><ul></ul><div class="bag"></div></div>
-<div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
+<div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button><button id="next-level" type="button" hidden></button></div>
 <div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button><button id="save-game" type="button"></button><span id="save-said" aria-live="polite"></span></div>
 <div id="resume" hidden role="dialog"><span id="resume-text"></span><button id="resume-go" type="button"></button><button id="resume-new" type="button"></button></div>
 <button id="hold" hidden aria-label="Duraklat">Dur</button>
@@ -188,6 +190,23 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const progress = () => { try { return JSON.parse(localStorage.getItem(progressKey()) || 'null'); } catch (e) { return null; } };
   const keepProgress = text => { try { localStorage.setItem(progressKey(), JSON.stringify({ text, when: Date.now() })); return true; } catch (e) { return false; } };
   const forgetProgress = () => { try { localStorage.removeItem(progressKey()); } catch (e) {} };
+  // Levels: games played one after another (window.localStorage "rr-series", made on the "anlat"
+  // page). This game is level `level` of series `series` when the address says so.
+  const Q = new URLSearchParams(location.search);
+  const series = (() => {
+    const id = Q.get('series'), at = +Q.get('level');
+    if (!id) return null;
+    try {
+      const all = JSON.parse(localStorage.getItem('rr-series') || '[]');
+      const s = Array.isArray(all) && all.find(x => x && x.id === id);
+      return s && Array.isArray(s.levels) && at >= 0 && at < s.levels.length ? { ...s, at } : null;
+    } catch (e) { return null; }
+  })();
+  // The address of level `i` of the series.
+  const levelUrl = i => {
+    const l = series.levels[i];
+    return '../' + l.base + '/index.html?lang=' + (Q.get('lang') || '') + '&series=' + encodeURIComponent(series.id) + '&level=' + i + '&p=' + encodeURIComponent(JSON.stringify(l.plan));
+  };
   const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
   const NAMES = {
     'anahtar': ['key', 'ключ'], 'sandık': ['chest', 'скриня'], 'kristal': ['crystal', 'кристал'], 'iksir': ['potion', 'зілля'],
@@ -259,6 +278,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe', 'Ağaç', 'Kaya', 'Gölet', 'Nehir', 'Çukur', 'Varil', 'Bank', 'Tezgâh', 'Çit', 'Çöp kutusu'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill', 'Tree', 'Rock', 'Pond', 'River', 'Pit', 'Barrel', 'Bench', 'Stall', 'Fence', 'Bin'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб', 'Дерево', 'Камінь', 'Ставок', 'Річку', 'Яму', 'Бочку', 'Лавку', 'Ятку', 'Паркан', 'Смітник'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
     piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб'), pick3('ağaç', 'tree', 'дерево'), pick3('kaya', 'rock', 'камінь'), pick3('gölet', 'pond', 'ставок'), pick3('nehir', 'river', 'річка'), pick3('çukur', 'pit', 'яма'), pick3('varil', 'barrel', 'бочка'), pick3('bank', 'bench', 'лавка'), pick3('tezgâh', 'stall', 'ятка'), pick3('çit', 'fence', 'паркан'), pick3('çöp kutusu', 'bin', 'смітник')][k],
     saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
+    level: (i, n) => pick3(`Bölüm ${i}/${n}`, `Level ${i}/${n}`, `Рівень ${i}/${n}`),
+    nextLevel: (i, n) => pick3(`▶ Sonraki bölüm (${i}/${n})`, `▶ Next level (${i}/${n})`, `▶ Наступний рівень (${i}/${n})`),
+    allDone: pick3('🏆 Bütün bölümler bitti!', '🏆 Every level done!', '🏆 Усі рівні пройдено!'),
     again: pick3('Tekrar oyna', 'Play again', 'Грати знову'),
     paused: pick3('Duraklatıldı', 'Paused', 'Пауза'),
     pausedHow: pick3('Esc, P ya da kolda Start ile de devam edersin', 'Esc, P or Start on a controller go on too', 'Продовжити можна й клавішами Esc, P або Start на геймпаді'),
@@ -617,6 +639,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         talk(); board();
         // A race without a time limit: the time so far.
         if (race && left < 0) parts.push(`⏱ ${clock(played || 0)}`);
+        if (series) parts.unshift(`<span>📖 ${L.level(series.at + 1, series.levels.length)}</span>`);
         if (left >= 0) parts.push(`<span class="${left < 15 ? 'low' : ''}">⏱ ${clock(left)}</span>`);
         if (lives >= 0) parts.push(`❤️ ${lives}`);
         // Walkers after the character just now.
@@ -638,7 +661,17 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           end.querySelector('span').textContent = raced ? raced : reach || total === 0 || ruled
             ? (lives >= 0 ? `❤️ ${lives}` : '') + (reach && state === 1 && left >= 0 ? L.left(clock(left)) : '')
             : L.gemsOf(taken, total) + (state === 1 && left >= 0 ? L.left(clock(left)) : '');
-          end.hidden = false; end.querySelector('button').focus();
+          // In a series: won, on to the next level (or all are done).
+          if (series && state === 1) {
+            const n = series.levels.length, nx = series.at + 1;
+            if (nx < n) {
+              const b = $('next-level');
+              b.textContent = L.nextLevel(nx + 1, n); b.hidden = false;
+              b.onclick = () => { location.href = levelUrl(nx); };
+            } else end.querySelector('b').textContent = L.allDone;
+          }
+          end.hidden = false;
+          ($('next-level').hidden ? end.querySelector('button') : $('next-level')).focus();
         }
       }
       requestAnimationFrame(tick);
