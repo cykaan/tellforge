@@ -277,6 +277,23 @@ impl NavGrid {
         })
     }
 
+    /// How far from `a` towards `b` one sees before something hides the way (a house, a wall):
+    /// `b` itself if nothing does.
+    pub fn sight_to(&self, a: [f32; 2], b: [f32; 2]) -> [f32; 2] {
+        let d = (b[0] - a[0]).hypot(b[1] - a[1]);
+        let n = (d / (self.cell * 0.5)).ceil().max(1.0) as usize;
+        let mut last = a;
+        for s in 1..=n {
+            let t = s as f32 / n as f32;
+            let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+            if !self.cell_of(p).is_some_and(|c| self.walkable(c)) {
+                return last;
+            }
+            last = p;
+        }
+        b
+    }
+
     /// True when a walker can go straight from `a` to `b`: every cell on the way is walkable and
     /// no step between them is too high.
     pub fn line_clear(&self, a: [f32; 2], b: [f32; 2]) -> bool {
@@ -1630,6 +1647,10 @@ mod tests {
     fn behind_a_house_the_prey_is_hidden_till_someone_sees_it_and_calls() {
         let g = with_a_house();
         assert!(!g.sees([30.0, 30.0], [50.0, 30.0]) && g.sees([30.0, 60.0], [50.0, 60.0]));
+        // One sees up to the house's side.
+        let to = g.sight_to([30.0, 30.0], [50.0, 30.0]);
+        assert!(to[0] > 36.9 && to[0] < 38.0, "{to:?}");
+        assert_eq!(g.sight_to([30.0, 60.0], [50.0, 60.0]), [50.0, 60.0]);
         // A chaser 20 m from the prey with the house in between: it does not see it.
         let mut c = Crowd::new(&g, &[[30.0, 30.0], [30.0, 70.0]], 1.4, 5);
         c.chasers = 2;

@@ -117,8 +117,16 @@ E. **Smarter enemies**: hiding, planning, fighting together in groups.
      lies in wait where it is. See measurement 67.
    - done (2026-12-18): a "?" over a chaser that comes to look and a "!" over one that sees the
      character. See measurement 68.
+   - done (2026-12-18): a shot no longer hits through a house or a wall (measurement 69).
    - next: chasers that take cover behind things (needs things to shoot back with).
 F. **Sound**: sound that comes from where its source is, music.
+   - already there before this list: sounds placed where they happen (louder near, from their
+     side), the sound of the place (wind, a town's hum, rain) and music made on the spot (day,
+     night, faster when hunted).
+   - done (2026-12-18): the driven car's engine; crashes, breaking and tyres heard from where
+     they happen; chasers call out ("hey!" seeing, "hm?" coming to look); sounds behind a wall
+     or a house come muffled. See measurement 69.
+   - next: echo in streets and rooms, more voices for walkers.
 G. **Effects**: fire, smoke, explosions.
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
    bodies).
