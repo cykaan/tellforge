@@ -456,6 +456,22 @@ impl Audio {
         );
     }
 
+    /// Tyres squealing in a slide, as hard as `hard` (0 to 1): a short whine over hiss.
+    pub fn screech(&mut self, hard: f32) {
+        let t = self.ctx.current_time();
+        let out: AudioNode = self.out.clone().into();
+        let _ = self.burst(
+            t,
+            BiquadFilterType::Bandpass,
+            1900.0,
+            9.0,
+            0.25 * hard,
+            0.22,
+            &out,
+        );
+        let _ = self.knock(t, 1500.0, 1380.0, 0.05 * hard, 0.2, &out);
+    }
+
     /// A shot `after` seconds from now: a sharp crack and a low boom under it.
     pub fn bang(&mut self, after: f64) {
         let t = self.ctx.current_time() + after;

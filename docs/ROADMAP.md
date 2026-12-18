@@ -84,6 +84,11 @@ B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): 
    - step 4 (done 2026-12-18): choices in a talk (`sor … / Evet / Hayır`, the pick kept in
      `cevap`), told in words too
 C. **Physics**: cars that skid and roll, things that break and fall apart, bodies that fall limp.
+   - done (2026-12-18): a driven car slides in a hard turn (skid marks, tyres squeal), rolls over
+     when it slides too hard or trips sideways on something, lands on its wheels or its roof (then
+     it no longer drives), flies over a crest and bounces off walls; it leans in turns and tips
+     on slopes. See measurement 58.
+   - next: bodies that fall limp when hit hard (thrown by a car), then things that break.
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
 F. **Sound**: sound that comes from where its source is, music.
