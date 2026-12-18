@@ -564,6 +564,8 @@ struct App {
     start: f64,
     frames: u32,
     since: f64,
+    /// Frames played (not counting paused ones), for the debugger.
+    ticks: u64,
     ready: bool,
     near: bool,
     shadows: bool,
@@ -1225,7 +1227,7 @@ impl App {
                 inst: upload(
                     &gl,
                     GL::ARRAY_BUFFER,
-                    &vec![0.0; rr_play::debris::MOST * 16],
+                    &vec![0.0; rr_play::debris::ROOM * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
             });
@@ -1451,6 +1453,7 @@ impl App {
             start: now(),
             frames: 0,
             since: now(),
+            ticks: 0,
             ready: false,
             near: cfg.near,
             shadows: cfg.shadows,
@@ -2309,6 +2312,27 @@ impl App {
         self.tally.set([d + 1, t + triangles]);
     }
 
+    /// The debugger's look inside (`rr_play::debug`), while the page has it on: marks over the
+    /// picture round the character, and the numbers in `window.RR_DEBUG`.
+    fn debug_view(&mut self) {
+        let marks = &mut self.debris.0.marks;
+        let Some((hero, ground, _)) = &self.hero else {
+            marks.clear();
+            return;
+        };
+        if !rr_play::debug::on() {
+            marks.clear();
+            return;
+        }
+        let chasers = self.walkers.chaser_views();
+        rr_play::debug::marks(ground, hero.pos, hero.y, &chasers, marks);
+        let n = rr_play::debug::numbers(self.ticks, hero.pos, hero.y, &chasers);
+        if let Some(w) = web_sys::window() {
+            let _ =
+                js_sys::Reflect::set(&w, &"RR_DEBUG".into(), &js_sys::Float64Array::from(&n[..]));
+        }
+    }
+
     /// Once a second: where the time went, in the log (`rr-prof`) and for the page's panel
     /// (`window.RR_PROF`: fps; milliseconds a frame for each stage of `prof::STAGES`; draws and
     /// triangles a frame; walkers drawn, near, posed; the slowest frame and its stages;
@@ -2373,12 +2397,20 @@ impl App {
         use rr_play::light;
         let now_ms = now();
         let paused = rr_play::paused();
-        // Paused, time stands still (the picture is still drawn).
-        let dt = if paused {
+        // Paused, time stands still (the picture is still drawn), unless the page asks for one
+        // frame (the debugger's "one frame"): then a sixtieth of a second goes by.
+        let stepping = paused && rr_play::debug::step_asked();
+        let paused = paused && !stepping;
+        let dt = if stepping {
+            1.0 / 60.0
+        } else if paused {
             0.0
         } else {
             ((now_ms - self.last) / 1000.0) as f32
         };
+        if !paused {
+            self.ticks += 1;
+        }
         self.last = now_ms;
         self.prof.start(now_ms);
         self.walkers
@@ -2833,6 +2865,7 @@ impl App {
         self.play_rules(dt);
         self.block_solids();
         self.read_built();
+        self.debug_view();
         self.prof.lap(Stage::Rules, now());
         #[cfg(feature = "physics")]
         if let Some(b) = &mut self.boxes {

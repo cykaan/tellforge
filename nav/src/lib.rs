@@ -691,6 +691,11 @@ pub struct Walker {
 }
 
 impl Walker {
+    /// The rest of the way it is walking: the corners still ahead of it.
+    pub fn way_ahead(&self) -> &[[f32; 2]] {
+        self.way.get(self.next..).unwrap_or(&[])
+    }
+
     /// Puts it somewhere else at once (out of ground that was taken away under it); it picks a
     /// new way from there.
     pub fn put(&mut self, pos: [f32; 2], y: f32) {
@@ -737,6 +742,15 @@ pub struct Crowd {
     finder: Finder,
     seed: u64,
     turn: usize,
+}
+
+/// What a chaser is about (see `Crowd::chaser_view`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ChaserView {
+    pub hunting: bool,
+    pub known: Option<([f32; 2], f32)>,
+    pub waiting: f32,
+    pub down: bool,
 }
 
 /// Chasers come after their prey when it is this near (metres); farther away they walk about.
@@ -1099,6 +1113,18 @@ impl Crowd {
             Some((_, age)) if age < 1.0 => 2,
             _ => 1,
         }
+    }
+
+    /// What chaser `i` is about, for a look inside (the players' debug view): after the prey or
+    /// not, where it last knew the prey to be and how many seconds ago, and how long it still
+    /// lies in wait. None for one that is not a chaser.
+    pub fn chaser_view(&self, i: usize) -> Option<ChaserView> {
+        (i < self.chasers.min(self.walkers.len())).then(|| ChaserView {
+            hunting: self.hunting(i),
+            known: self.known.get(i).copied().flatten(),
+            waiting: self.waiting.get(i).copied().unwrap_or(0.0).max(0.0),
+            down: self.is_down(i),
+        })
     }
 
     /// Whether walker `i` is after the prey just now.

@@ -14,7 +14,7 @@ const SINKS: f32 = 2.0;
 const FALL: f32 = 9.8;
 
 /// What bits are made of: their colour (above 1 glows).
-pub const KINDS: [[f32; 3]; 12] = [
+pub const KINDS: [[f32; 3]; 17] = [
     [0.12, 0.12, 0.13], // dark metal (a lamp's post)
     [0.75, 0.88, 0.95], // glass
     [2.0, 1.7, 1.2],    // a lamp's glowing head
@@ -29,6 +29,13 @@ pub const KINDS: [[f32; 3]; 12] = [
     [2.4, 0.55, 0.1],
     [0.2, 0.2, 0.21],
     [0.5, 0.5, 0.51],
+    // The debug view's marks (see `debug`), glowing so they show: blocked ground, a chaser's way,
+    // its sight of the prey, where it last knew the prey to be, one lying in wait.
+    [1.4, 0.12, 0.1],
+    [1.7, 1.45, 0.1],
+    [0.15, 1.6, 1.7],
+    [1.5, 0.2, 1.5],
+    [0.25, 0.45, 1.8],
 ];
 pub const METAL: usize = 0;
 pub const GLASS: usize = 1;
@@ -42,6 +49,12 @@ pub const SMOKE: usize = WALL + 3;
 pub const HAZE: usize = WALL + 4;
 /// At most this many puffs of fire and smoke at once (new ones wait for room).
 pub const PUFFS: usize = 200;
+/// The first of the debug view's kinds (see `debug`).
+pub const MARK: usize = HAZE + 1;
+/// At most this many debug marks of each kind.
+pub const MARKS: usize = 1200;
+/// How many of one kind the players make room for: bits, puffs and marks together.
+pub const ROOM: usize = MOST + PUFFS + MARKS;
 
 /// A puff of fire or smoke: it rises (fire faster), slows, grows and fades (it is drawn smaller
 /// as it goes), and is gone when its time is up.
@@ -80,6 +93,8 @@ pub struct Debris {
     owed: f32,
     next: usize,
     seed: u32,
+    /// The debug view's marks for this frame (see `debug`): where, and of which kind.
+    pub marks: Vec<(Mat4, usize)>,
 }
 
 impl Debris {
@@ -292,11 +307,20 @@ impl Debris {
             let m = Mat4::from_scale_rotation_translation(b.size, b.turn, b.pos);
             out.extend(m.to_cols_array());
         }
+        for (m, _) in self.marks.iter().filter(|(_, k)| *k == kind).take(MARKS) {
+            out.extend(m.to_cols_array());
+        }
     }
 
     pub fn count(&self, kind: usize) -> usize {
         self.bits.iter().filter(|b| b.kind == kind).count()
             + self.puffs.iter().filter(|p| p.kind == kind).count()
+            + self
+                .marks
+                .iter()
+                .filter(|(_, k)| *k == kind)
+                .take(MARKS)
+                .count()
     }
 
     /// How many bits and puffs there are.

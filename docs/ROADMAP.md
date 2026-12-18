@@ -156,9 +156,13 @@ I. **Tools to find faults**: a profiler (where the time goes in a frame) and a d
      effects, cars, physics, rules, sound, upload, draw calls), catches the slowest frame of each
      second and what made it slow, counts stutters, counts what is in the game, draws the last
      240 frames as a graph and copies a report to send. See measurement 75.
-   - next: a debugger — pause and step one frame at a time, and see what the game sees: the
-     ground that can be walked, where chasers are going and what they can see, what blocks
-     the way.
+   - done (2026-12-18): a debugger ("🐞 Hata ayıkla", or "#debug" in the address): stop the
+     game and go on one frame at a time ("." or a button), see what the game sees drawn over
+     the picture (blocked ground's edges near the character, each chaser's way, who sees the
+     character, where a searching chaser last knew it to be, who lies in wait), and read the
+     frame, the character's place and each chaser's state. See measurement 76.
+   - later: the same look inside for cars and the rules (which rule fired when), and
+     recording a few seconds to play back.
 
 Then, as before (the first three bring "make the game you want" closest):
 

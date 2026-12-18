@@ -98,6 +98,10 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 .editing #hud{display:none}
 #prof{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 64px);padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.78);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:2}
 #prof[hidden]{display:none}
+#debug{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 118px);max-width:330px;padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.8);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;z-index:2}
+#debug[hidden]{display:none}
+#debug pre{margin:0;font:inherit;white-space:pre-wrap}
+#debug button{margin:6px 6px 0 0;font:inherit;color:#e8eef7;background:#24324a;border:1px solid #3b4d6b;border-radius:6px;padding:3px 8px;cursor:pointer}
 #prof pre{margin:0;font:inherit;white-space:pre}
 #prof canvas{position:static;display:block;margin-top:6px;width:240px;height:60px}
 #prof button{pointer-events:auto;margin-top:6px;font:inherit;color:#e8eef7;background:#24324a;border:1px solid #3b4d6b;border-radius:6px;padding:3px 8px;cursor:pointer}
@@ -122,6 +126,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 </div>
 <div id="goal" hidden role="status"></div>
 <div id="credits" hidden></div>
+<div id="debug" hidden aria-live="off"><pre id="debug-text"></pre><button id="debug-run" type="button"></button><button id="debug-step" type="button"></button></div>
 <div id="prof" hidden aria-live="off"><pre id="prof-text"></pre><canvas id="prof-graph" width="480" height="120"></canvas><button id="prof-copy" type="button"></button></div>
 <div id="say" hidden role="status" aria-live="polite"></div>
 <div id="board" hidden role="button" tabindex="0" aria-expanded="false"><b></b><ul></ul><div class="bag"></div></div>
@@ -277,6 +282,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     shadowsOff: pick3('Gölge: kapalı', 'Shadows: off', 'Тіні: вимк.'), shadowsOn: pick3('Gölge: açık', 'Shadows: on', 'Тіні: увімк.'),
     weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('açık', 'clear', 'ясно'), rain: pick3('yağmur', 'rain', 'дощ'), snow: pick3('kar', 'snow', 'сніг') })[w],
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
+    debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
     profOn: pick3('Ölçüm: açık', 'Timings: on', 'Заміри: увімк.'), profOff: pick3('Ölçüm: kapalı', 'Timings: off', 'Заміри: вимк.'),
     smooth: pick3('Kenar: yumuşak', 'Edges: smooth', 'Краї: гладкі'), sharp: pick3('Kenar: keskin', 'Edges: sharp', 'Краї: різкі'),
     player: pick3('Oynatıcı: ', 'Player: ', 'Програвач: '),
@@ -440,6 +446,42 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     (navigator.clipboard ? navigator.clipboard.writeText(text).then(done, save) : save());
   };
   setInterval(prof, 500);
+  // The debugger: what the game sees, drawn over the picture by the player (window.RR_DEBUG_ON)
+  // and told here from window.RR_DEBUG; and stopping the game to go on one frame at a time
+  // (window.RR_STEP), without the pause screen in the way. "#debug" in the address turns it on.
+  let debugOn = h.includes('debug');
+  const STATE = [pick3('dolaşıyor', 'roaming', 'блукає'), pick3('görüyor', 'sees you', 'бачить'), pick3('arıyor', 'searching', 'шукає'),
+    pick3('pusuda', 'lying in wait', 'чатує'), pick3('yerde', 'knocked down', 'збитий')];
+  const debugText = () => {
+    const r = window.RR_DEBUG;
+    if (!r || r.length < 5) return pick3('Karakter yok: bu oyunda hata ayıklanacak bir şey görünmüyor.', 'No character: nothing to look into here.', 'Немає персонажа: тут нічого дивитися.');
+    const [frame, x, y, z, n] = r, f = v => v.toFixed(1);
+    const stopped = window.RR_PAUSE ? pick3(' · ⏸ durdu', ' · ⏸ stopped', ' · ⏸ зупинено') : '';
+    let t = pick3(`kare ${frame}${stopped}\nkarakter x ${f(x)} y ${f(y)} z ${f(z)}\n`, `frame ${frame}${stopped}\ncharacter x ${f(x)} y ${f(y)} z ${f(z)}\n`, `кадр ${frame}${stopped}\nперсонаж x ${f(x)} y ${f(y)} z ${f(z)}\n`);
+    t += pick3(`kovalayan ${n}`, `chasers ${n}`, `переслідувачів ${n}`) + (n ? ':' : '') + '\n';
+    for (let i = 0; i < Math.min(n, 8); i++) {
+      const [d, st, age] = r.slice(5 + i * 3, 8 + i * 3);
+      const ago = st === 2 && age >= 0 ? pick3(` (${f(age)} sn önce bildi)`, ` (knew ${f(age)} s ago)`, ` (знав ${f(age)} с тому)`) : '';
+      t += `  ${i + 1}. ${f(d).padStart(5)} m · ${STATE[st]}${ago}\n`;
+    }
+    if (n > 8) t += `  … +${n - 8}\n`;
+    return t + pick3('\nkırmızı: yol kapalı · sarı: gittiği yol · camgöbeği: seni görüyor · mor: seni en son bildiği yer · mavi: pusuda',
+      '\nred: blocked · yellow: its way · cyan: sees you · purple: where it last knew you were · blue: lying in wait',
+      '\nчервоне: прохід закрито · жовте: його шлях · блакитне: бачить тебе · фіолетове: де востаннє знав, що ти є · синє: чатує');
+  };
+  const debugShow = () => {
+    window.RR_DEBUG_ON = debugOn;
+    $('debug').hidden = !debugOn;
+    if (!debugOn) return;
+    $('debug-text').textContent = debugText();
+    $('debug-run').textContent = window.RR_PAUSE ? pick3('▶ Sürdür', '▶ Go on', '▶ Далі') : pick3('⏸ Durdur', '⏸ Stop', '⏸ Стоп');
+    $('debug-step').textContent = pick3('⏭ Bir kare (.)', '⏭ One frame (.)', '⏭ Один кадр (.)');
+    $('debug-step').disabled = !window.RR_PAUSE;
+  };
+  $('debug-run').onclick = () => { window.RR_PAUSE = !window.RR_PAUSE; debugShow(); };
+  $('debug-step').onclick = () => { window.RR_STEP = true; setTimeout(debugShow, 50); };
+  addEventListener('keydown', e => { if (debugOn && e.code === 'Period' && window.RR_PAUSE) { window.RR_STEP = true; setTimeout(debugShow, 50); } });
+  setInterval(debugShow, 250);
   const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : ''); location.reload(); };
   const hint = matchMedia('(pointer:fine)').matches
     ? L.hintFine
@@ -1283,6 +1325,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const pb = document.createElement('button');
     const pt = () => { pb.textContent = profOn ? L.profOn : L.profOff; };
     pt(); pb.onclick = () => { profOn = !profOn; pt(); prof(); }; $('btns').append(pb);
+    // The debugger: on and off.
+    const db = document.createElement('button');
+    const dt = () => { db.textContent = debugOn ? L.debugOn : L.debugOff; };
+    dt(); db.onclick = () => { debugOn = !debugOn; dt(); debugShow(); }; $('btns').append(db);
     // Smooth edges: on unless the recipe or the page turns them off.
     const smooth = c.smooth !== false && !rough;
     const eb = document.createElement('button');
