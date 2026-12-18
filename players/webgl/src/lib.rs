@@ -586,6 +586,8 @@ struct App {
     /// Night, and the street lamps with their mesh.
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Part)>,
+    /// Bits of things broken (a lamp's glass, a car's paint), with a box mesh for each kind.
+    debris: (rr_play::debris::Debris, Vec<Part>),
     /// The game's rules and the gems' mesh, and what happened in the last step.
     /// Cars on the roads, and their meshes (one for each paint).
     traffic: Option<(rr_play::traffic::Traffic, Vec<Part>)>,
@@ -1187,6 +1189,20 @@ impl App {
         } else {
             None
         };
+        let mut debris_parts = Vec::new();
+        for v in rr_play::debris::meshes() {
+            debris_parts.push(Part {
+                node: 0,
+                count: (v.len() / 9) as i32,
+                vbuf: upload(&gl, GL::ARRAY_BUFFER, &v, GL::STATIC_DRAW)?,
+                inst: upload(
+                    &gl,
+                    GL::ARRAY_BUFFER,
+                    &vec![0.0; rr_play::debris::MOST * 16],
+                    GL::DYNAMIC_DRAW,
+                )?,
+            });
+        }
         let rain = match cfg.weather {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
@@ -1425,6 +1441,7 @@ impl App {
             rain,
             night: cfg.night,
             lamps,
+            debris: (rr_play::debris::Debris::default(), debris_parts),
             game,
             marks,
             mark_count: 0,
@@ -1479,6 +1496,31 @@ impl App {
                     &js_sys::Float32Array::from(&m[..]),
                 );
             }
+        }
+        for (kind, part) in self.debris.1.iter().enumerate() {
+            self.mats.clear();
+            self.debris.0.instances(kind, &mut self.mats);
+            if !self.mats.is_empty() {
+                gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
+                gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                    GL::ARRAY_BUFFER,
+                    0,
+                    &js_sys::Float32Array::from(self.mats.as_slice()),
+                );
+            }
+        }
+        // Lamps knocked over move as they fall.
+        if let Some((lamps, part)) = &self.lamps
+            && lamps.any_down()
+        {
+            self.mats.clear();
+            lamps.instances(&mut self.mats);
+            gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
+            gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(self.mats.as_slice()),
+            );
         }
         if let Some((t, meshes)) = &self.traffic {
             for (paint, mesh) in meshes.iter().enumerate() {
@@ -1679,6 +1721,14 @@ impl App {
             bind(gl, &part.vbuf, Some(&part.inst));
             self.drew(part.count as u64 * lamps.places.len() as u64 / 3);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, lamps.places.len() as i32);
+        }
+        for (kind, part) in self.debris.1.iter().enumerate() {
+            let n = self.debris.0.count(kind);
+            if n > 0 {
+                bind(gl, &part.vbuf, Some(&part.inst));
+                self.drew(part.count as u64 * n as u64 / 3);
+                gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n as i32);
+            }
         }
         // Rain, snow and dust cast no shadow.
         if !shadow {
@@ -2240,6 +2290,21 @@ impl App {
             } else if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
                 let (gas, steer) = rr_play::traffic::whole(input.ahead, input.right);
                 let bumped = t.drive(i, dt, gas, steer, input.run, ground);
+                // What it breaks: lamps in its way, its own paint and lights in a crash.
+                let began = t.cars[i].ride.rolling() && !self.rolled.0;
+                let (knocked, crashed) = rr_play::debris::car_breaks(
+                    &mut t.cars[i],
+                    self.lamps.as_mut().map(|l| &mut l.0),
+                    &mut self.debris.0,
+                    bumped,
+                    began,
+                );
+                if knocked > 0 || crashed {
+                    log(&format!("rr-smash {knocked} {}", u8::from(crashed)));
+                    if let Some(a) = &mut self.audio {
+                        a.smash(if crashed { 1.0 } else { 0.6 });
+                    }
+                }
                 let c = &t.cars[i];
                 // Tyres squeal in a slide; rolling over and landing on the roof are heard (and
                 // told, for tests).
@@ -2407,6 +2472,11 @@ impl App {
                 self.hero_was = Some(hero.pos);
                 hero_guest = Some((hero.pos, vel));
             }
+        }
+        // Broken bits fly and settle; lamps knocked over fall.
+        self.debris.0.step(dt, self.walkers.ground());
+        if let Some((l, _)) = &mut self.lamps {
+            l.step(dt);
         }
         // The cars drive, stopping for the people (and the character) in their way; the walkers
         // make way for the character and the cars.
