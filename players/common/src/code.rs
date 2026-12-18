@@ -32,6 +32,12 @@
 //!   time.
 //! - **The rest:** what is outside functions and events runs once, when the game starts. The
 //!   numbers the rules name (`puan`) are the same numbers in the code, both ways.
+//! - **Later:** `sonra 2 { … }` runs the block 2 seconds later, with the names it had then
+//!   (`bekle` is not in the code: it would stop everything).
+//! - **The game's own** (from the [`Host`], see `script::GAME_CALLS`): saying, showing, winning;
+//!   `ekran("Altın", altın)` puts a line on the screen; `tuş("e")` is whether a key is held,
+//!   and `olay tuş e { … }` runs when it goes down; `konum("kutu")` and `konumum()` give places
+//!   as `[x, y, z]`, `taşı("kutu", x, y, z)` moves a thing.
 //! - **Safety:** a run doing too much (a loop that never ends) is stopped, as is a function
 //!   calling itself too deep. An event that went wrong says so on the screen and does not run
 //!   again.
@@ -144,6 +150,7 @@ enum Kw {
     False,
     Nothing,
     On,
+    After,
 }
 
 /// The words of the language, in Turkish, English and Ukrainian.
@@ -165,6 +172,7 @@ pub const KEYWORDS: &[(&str, &str)] = &[
     ("yok", "none"),
     ("olay", "on"),
     ("when", "on"),
+    ("sonra", "after"),
     ("якщо", "if"),
     ("інакше", "else"),
     ("поки", "while"),
@@ -182,6 +190,7 @@ pub const KEYWORDS: &[(&str, &str)] = &[
     ("нічого", "none"),
     ("подія", "on"),
     ("коли", "on"),
+    ("потім", "after"),
 ];
 
 fn keyword(w: &str) -> Option<Kw> {
@@ -206,6 +215,7 @@ fn keyword(w: &str) -> Option<Kw> {
         "false" => Kw::False,
         "none" => Kw::Nothing,
         "on" => Kw::On,
+        "after" => Kw::After,
         _ => return None,
     })
 }
@@ -368,6 +378,8 @@ enum Stmt {
     Return(Option<Expr>),
     Break,
     Continue,
+    /// `sonra N { … }`: the block, N seconds later.
+    After(Expr, Block),
 }
 
 type Block = Vec<(Stmt, usize)>;
@@ -394,6 +406,8 @@ pub struct Program {
     /// Events that went wrong once, not run again.
     broken: Vec<bool>,
     seed: u64,
+    /// Blocks put off by `sonra`: seconds still to wait, the block, the names it had then.
+    later: Vec<(f64, Block, Frame)>,
 }
 
 struct Parser {
@@ -516,6 +530,10 @@ impl Parser {
             Tok::Kw(Kw::Break) => {
                 self.at += 1;
                 Ok(Stmt::Break)
+            }
+            Tok::Kw(Kw::After) => {
+                self.at += 1;
+                Ok(Stmt::After(self.expr()?, self.block()?))
             }
             Tok::Kw(Kw::Continue) => {
                 self.at += 1;
@@ -663,6 +681,8 @@ impl Parser {
 pub const BUDGET: u32 = 200_000;
 /// How deep functions may call functions.
 pub const DEPTH: u32 = 60;
+/// How many `sonra` blocks may wait at once.
+pub const LATER: usize = 500;
 
 enum Flow {
     Next,
@@ -673,6 +693,7 @@ enum Flow {
 
 struct Run<'a> {
     funcs: &'a [Func],
+    later: &'a mut Vec<(f64, Block, Frame)>,
     globals: &'a mut Vec<(String, Value)>,
     host: &'a mut dyn Host,
     seed: &'a mut u64,
@@ -817,6 +838,15 @@ impl Run<'_> {
             }
             Stmt::Break => return Ok(Flow::Break),
             Stmt::Continue => return Ok(Flow::Continue),
+            Stmt::After(e, b) => {
+                let Value::Num(t) = self.eval(e, frame)? else {
+                    return self.err("sonra: kaç saniye sonra?");
+                };
+                if self.later.len() >= LATER {
+                    return self.err(format!("sonra: en çok {LATER} iş bekleyebilir"));
+                }
+                self.later.push((t.max(0.0), b.clone(), frame.clone()));
+            }
         }
         Ok(Flow::Next)
     }
@@ -969,6 +999,9 @@ impl Run<'_> {
         }
         if let Some(b) = built_in(n) {
             return self.built_in(b, args);
+        }
+        if matches!(n, "bekle" | "wait" | "чекати") {
+            return self.err(format!("{n}( ) yerine: sonra 2 {{ … }}"));
         }
         match self.host.call(n, &args) {
             Some(r) => r.or_else(|m| self.err(m)),
@@ -1134,6 +1167,7 @@ impl Program {
         };
         let mut r = Run {
             funcs: &self.funcs,
+            later: &mut self.later,
             globals: &mut self.globals,
             host,
             seed: &mut self.seed,
@@ -1163,6 +1197,44 @@ impl Program {
             self.broken[k] = true;
         }
         r
+    }
+
+    /// The game went on `dt` seconds: the `sonra` blocks due now run, in the order they were
+    /// put off. What goes wrong is given (the first thing), and the rest still run.
+    pub fn wait(&mut self, dt: f64, host: &mut dyn Host) -> Result<(), String> {
+        if self.later.is_empty() {
+            return Ok(());
+        }
+        let mut due = Vec::new();
+        for l in &mut self.later {
+            l.0 -= dt;
+        }
+        let mut k = 0;
+        while k < self.later.len() {
+            if self.later[k].0 <= 0.0 {
+                due.push(self.later.remove(k));
+            } else {
+                k += 1;
+            }
+        }
+        let mut first = Ok(());
+        for (_, b, mut frame) in due {
+            let mut r = Run {
+                funcs: &self.funcs,
+                later: &mut self.later,
+                globals: &mut self.globals,
+                host,
+                seed: &mut self.seed,
+                budget: BUDGET,
+                depth: 0,
+                line: 0,
+            };
+            let r = r.block(&b, &mut frame);
+            if first.is_ok() {
+                first = r.map(|_| ());
+            }
+        }
+        first
     }
 
     /// Where the code stands, as lines of a saved game: whether it has started, and its names'
@@ -1217,8 +1289,10 @@ fn constant(src: &str) -> Result<Value, String> {
     let mut seed = 1;
     let mut globals = Vec::new();
     let mut host = None_;
+    let mut later = Vec::new();
     let mut r = Run {
         funcs: &[],
+        later: &mut later,
         globals: &mut globals,
         host: &mut host,
         seed: &mut seed,
@@ -1375,6 +1449,28 @@ mod tests {
         assert_eq!(q.globals, p.globals);
         assert!(!q.load_line("number\tx\t1").unwrap());
         assert!(q.load_line("codevar\tz\tfoo(1)").is_err());
+    }
+
+    #[test]
+    fn put_off_with_after() {
+        let (mut p, mut g) = run(r#"
+            fonk sırayla(ad) {
+                her i içinde aralık(3) {
+                    sonra i { söyle(ad, i) }
+                }
+            }
+            sırayla("a")
+            sonra 0.5 { söyle("yarım") }
+        "#);
+        assert!(g.said.is_empty());
+        p.wait(0.6, &mut g).unwrap();
+        assert_eq!(g.said, ["yarım"]);
+        p.wait(0.5, &mut g).unwrap();
+        p.wait(1.0, &mut g).unwrap();
+        p.wait(1.0, &mut g).unwrap();
+        assert_eq!(g.said, ["yarım", "a 1", "a 2", "a 3"]);
+        let mut p = Program::parse("bekle(2)", 1).unwrap();
+        assert!(p.start(&mut g).unwrap_err().contains("sonra 2"));
     }
 
     #[test]

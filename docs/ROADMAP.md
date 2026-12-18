@@ -78,8 +78,11 @@ L. **A real programming language**: besides the rules ("anahtarı alınca kapı 
      Turkish, English or Ukrainian: numbers, text, lists, if, loops, functions, events that are
      rules, the rules' numbers shared, the game's actions; a "💻 Kod" panel in the editor; kept
      in saved games. See measurement 87.
-   - next: waiting inside code (`bekle(2)`), the code's own numbers on the screen, things
-     moved and made by code, the player's keys read by code.
+   - step 2 (done 2026-12-19): `sonra 2 { … }` (later), `ekran(…)` (the code's own lines on
+     the screen), keys (`tuş("e")`, `olay tuş e { }`), places (`konum`, `konumum`) and things
+     moved (`taşı`); saved games keep the lines and where things are. See measurement 88.
+   - next: things made by code, walkers and the character steered by code, code's own
+     lists of things (all items, all places), a code editor with colours.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
    hinges, a chain); a ragdoll whose trunk bends too.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
