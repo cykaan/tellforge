@@ -462,6 +462,8 @@ vec3 waves(vec3 p) {
 uniform float night;
 // How wet the streets are (the rain's strength, 0 without rain).
 uniform float wet;
+// How hard it snows (0 without snow): snow lies on what faces up.
+uniform float snowy;
 // Light from the nearest street lamps (none by day: their strengths are 0).
 vec3 lamplight(vec3 n) {
     vec3 sum = vec3(0.0);
@@ -504,6 +506,13 @@ void main() {
     vec3 base = v_color;
     if (v_map > 0.5 && detail > 0.5) base *= surface(v_world, n, length(v_world - eye), v_color);
     if (detail > 0.5) base = materials(base, v_world, n, v_mat, px);
+    // Snow lying on what faces up, by how hard it snows: patchy, and thinner on roads (cars).
+    if (snowy > 0.0 && !water && n.y > 0.45) {
+        bool on_road = v_mat == 2.0 || near_colour(v_color, vec3(0.2, 0.2, 0.22));
+        float cover = snowy * smoothstep(0.45, 0.85, n.y) * (0.7 + 0.3 * noise3(v_world * 0.7));
+        base = mix(base, vec3(0.9, 0.92, 0.96), clamp(cover * (on_road ? 0.5 : 0.95), 0.0, 1.0));
+    }
+
     vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n));
     vec3 to_eye = normalize(eye - v_world);
     // A soft sheen of the sun on everything.
@@ -1001,12 +1010,25 @@ impl App {
             _ => Vec::new(),
         };
         // Cars, when the game has roads for them.
-        let traffic = match walkers.ground() {
-            Some(g) if cfg.cars > 0 => {
-                let bits = fetch("roads.bits").await.unwrap_or_default();
-                (bits.len() == (g.w * g.h).div_ceil(8))
-                    .then(|| rr_play::traffic::Traffic::new(g, &bits, cfg.cars, 0xca75))
+        // The roads: for cars, and for the white lines down the middle of the wide ones.
+        let road_bits = match walkers.ground() {
+            Some(g) => fetch("roads.bits")
+                .await
+                .ok()
+                .filter(|b| b.len() == (g.w * g.h).div_ceil(8))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let road_lines = match walkers.ground() {
+            Some(g) if !road_bits.is_empty() && cfg.detail => {
+                rr_play::markings::dashes(g, &road_bits)
             }
+            _ => Vec::new(),
+        };
+        let traffic = match walkers.ground() {
+            Some(g) if cfg.cars > 0 && !road_bits.is_empty() => Some(
+                rr_play::traffic::Traffic::new(g, &road_bits, cfg.cars, 0xca75),
+            ),
             _ => None,
         };
         let traffic = match traffic {
@@ -1211,6 +1233,13 @@ impl App {
         gl.uniform1f(
             Some(&place(&prog, "night")?),
             if cfg.night { 1.0 } else { 0.0 },
+        );
+        gl.uniform1f(
+            Some(&place(&prog, "snowy")?),
+            match cfg.weather {
+                Some((rr_play::effects::Weather::Snow, amount)) => amount.clamp(0.0, 1.0),
+                _ => 0.0,
+            },
         );
         gl.uniform1f(
             Some(&place(&prog, "wet")?),
@@ -1579,7 +1608,10 @@ impl App {
             rain,
             night: cfg.night,
             lamps,
-            debris: (rr_play::debris::Debris::default(), debris_parts),
+            debris: (
+                rr_play::debris::Debris::with_lines(road_lines),
+                debris_parts,
+            ),
             built_open: (Vec::new(), Vec::new()),
             fuses: rr_play::barrels::Fuses::default(),
             noise_at: (None, 0.0),

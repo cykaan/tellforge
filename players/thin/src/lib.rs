@@ -376,7 +376,7 @@ struct Globals {
     ground: vec4<f32>,
     sun_colour: vec4<f32>,
     lamp_colour: vec4<f32>,  // w: 1 at night
-    extra: vec4<f32>,        // x: how wet the streets are (the rain's strength)
+    extra: vec4<f32>,        // x: how wet the streets are (the rain's strength), y: how hard it snows
     lamps: array<vec4<f32>, 12>, // where the nearest lamps' light is, w: how strong
 };
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -564,6 +564,12 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
         base = base * surface(i.world, n, length(i.world - g.eye.xyz), i.color);
     }
     if (g.ground.w > 0.5) { base = materials(base, i.world, n, i.mat, px); }
+    // Snow lying on what faces up (see the WebGL player's shader).
+    if (g.extra.y > 0.0 && !water && n.y > 0.45) {
+        let on_road = i.mat == 2.0 || near_colour(i.color, vec3<f32>(0.2, 0.2, 0.22));
+        let cover = g.extra.y * smoothstep(0.45, 0.85, n.y) * (0.7 + 0.3 * noise3(i.world * 0.7));
+        base = mix(base, vec3<f32>(0.9, 0.92, 0.96), clamp(cover * select(0.95, 0.5, on_road), 0.0, 1.0));
+    }
     var c = base * (around + d * lit * g.sun_colour.xyz + lamplight(n, i.world));
     let to_eye0 = normalize(g.eye.xyz - i.world);
     c = c + g.sun_colour.xyz * pow(max(dot(reflect(-g.sun.xyz, n), to_eye0), 0.0), 20.0) * 0.05 * lit;
@@ -713,6 +719,8 @@ struct App {
     flakes: Effect,
     dust: Effect,
     rain: f32,
+    /// How hard it snows (snow lies on what faces up).
+    snow: f32,
     /// Night, and the street lamps with their mesh (corners, where each one stands).
     night: bool,
     detail: bool,
@@ -1034,12 +1042,25 @@ impl App {
             _ => Vec::new(),
         };
         // Cars, when the game has roads for them.
-        let traffic = match walkers.ground() {
-            Some(g) if cfg.cars > 0 => {
-                let bits = fetch("roads.bits").await.unwrap_or_default();
-                (bits.len() == (g.w * g.h).div_ceil(8))
-                    .then(|| rr_play::traffic::Traffic::new(g, &bits, cfg.cars, 0xca75))
+        // The roads: for cars, and for the white lines down the middle of the wide ones.
+        let road_bits = match walkers.ground() {
+            Some(g) => fetch("roads.bits")
+                .await
+                .ok()
+                .filter(|b| b.len() == (g.w * g.h).div_ceil(8))
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        let road_lines = match walkers.ground() {
+            Some(g) if !road_bits.is_empty() && cfg.detail => {
+                rr_play::markings::dashes(g, &road_bits)
             }
+            _ => Vec::new(),
+        };
+        let traffic = match walkers.ground() {
+            Some(g) if cfg.cars > 0 && !road_bits.is_empty() => Some(
+                rr_play::traffic::Traffic::new(g, &road_bits, cfg.cars, 0xca75),
+            ),
             _ => None,
         };
         // Where the first car starts (for tests that walk to it).
@@ -1495,6 +1516,10 @@ impl App {
             Some((rr_play::effects::Weather::Rain, amount)) => amount,
             _ => 0.0,
         };
+        let snow = match cfg.weather {
+            Some((rr_play::effects::Weather::Snow, amount)) => amount,
+            _ => 0.0,
+        };
         let heli = heli.map(|h| {
             let (b, r) = (rr_play::flight::body_mesh(), rr_play::flight::rotor_mesh());
             (
@@ -1679,10 +1704,14 @@ impl App {
             flakes,
             dust,
             rain,
+            snow,
             night: cfg.night,
             detail: cfg.detail,
             lamps,
-            debris: (rr_play::debris::Debris::default(), debris_parts),
+            debris: (
+                rr_play::debris::Debris::with_lines(road_lines),
+                debris_parts,
+            ),
             built_open: (Vec::new(), Vec::new()),
             fuses: rr_play::barrels::Fuses::default(),
             noise_at: (None, 0.0),
@@ -3141,7 +3170,12 @@ impl App {
             rr_play::lamps::LIGHT,
             if self.night { 1.0 } else { 0.0 },
         ));
-        g.extend([self.rain.clamp(0.0, 1.0), 0.0, 0.0, 0.0]);
+        g.extend([
+            self.rain.clamp(0.0, 1.0),
+            self.snow.clamp(0.0, 1.0),
+            0.0,
+            0.0,
+        ]);
         match (&self.lamps, self.night) {
             (Some((lamps, ..)), true) => g.extend(lamps.nearest(at).as_flattened()),
             _ => g.extend([0.0; 48]),
