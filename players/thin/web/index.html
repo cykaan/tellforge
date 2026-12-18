@@ -358,6 +358,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     gemSay: pick3('Taş: her dokunuşta bir taş. Hepsini toplayınca kazanılır.', 'Gem: one at each tap. Collect them all to win.', 'Камінець: один на кожен дотик. Збери всі — перемога.'),
     chaserSay: pick3('Kovalayan: her dokunuşta biri, seni yakına gelince kovalar.', 'Chaser: one at each tap; it chases you once you come near.', 'Переслідувач: один на кожен дотик; жене за тобою, коли ти поруч.'),
     addPlace: pick3('+ Yer', '+ Place', '+ Місце'), addThing: pick3('+ Eşya', '+ Thing', '+ Річ'),
+    addSound: pick3('🔊 Ses ekle', '🔊 Bring a sound', '🔊 Додати звук'),
+    soundAdded: (n, d) => pick3(`🔊 ${n} eklendi (${d.toFixed(1)} sn). Kurallar'da "o zaman" listesinden seç.`, `🔊 ${n} added (${d.toFixed(1)} s). Pick it in Rules, under "then".`, `🔊 ${n} додано (${d.toFixed(1)} с). Обери його в Правилах, у «тоді».`),
+    soundBad: pick3('Bu ses dosyası çalınamadı (mp3, wav, ogg ya da m4a seç).', 'That sound file could not be played (choose mp3, wav, ogg or m4a).', 'Цей звуковий файл не відтворено (обери mp3, wav, ogg чи m4a).'),
+    soundBig: pick3('Bu ses dosyası çok büyük (8 MB üstü).', 'That sound file is too big (over 8 MB).', 'Цей звуковий файл завеликий (понад 8 МБ).'),
     addModel: pick3('📦 Model ekle (.glb)', '📦 Bring a model (.glb)', '📦 Додати модель (.glb)'),
     modelReading: n => pick3(`${n} okunuyor…`, `Reading ${n}…`, `Читаю ${n}…`),
     modelBad: pick3('Bu dosya okunamadı: .glb biçiminde bir 3B model seç.', 'That file could not be read: choose a 3D model in .glb form.', 'Цей файл не прочитано: обери 3D-модель у форматі .glb.'),
@@ -401,6 +405,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       'kovalayan': pick3(`${n.replace('+', '')} robot kovalar`, `${n.replace('+', '')} robots chase`, `${n.replace('+', '')} роботів женуться`),
       'can': pick3('can ' + n, 'lives ' + n, 'життя ' + n), 'süre': pick3(`süre ${n} sn`, `time ${n} s`, `час ${n} с`),
       'söyle': '“' + n + '”',
+      'çal': pick3(`🔊 ${n} çalar`, `🔊 ${n} plays`, `🔊 звучить ${n}`),
     })[v],
     langs: pick3('Dil', 'Language', 'Мова'),
   };
@@ -615,6 +620,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         row.querySelector('button').focus();
         return;
       }
+      // A sound to play ("\u0003play name"): played, and on to the next line at once.
+      if (line.startsWith('\u0003play ')) { playSound(line.slice(6).trim()); next(); return; }
       // Said by the engine for the page to word: "\u0001locked kapı anahtar".
       const lock = /^\u0001locked (\S+) (\S+)$/.exec(line);
       if (lock) line = L.locked(N(lock[1]), N(lock[2]));
@@ -1035,12 +1042,30 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     return new Float32Array(out);
   };
   const idb = () => new Promise((ok, no) => {
-    const r = indexedDB.open('rustreal', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('models');
+    const r = indexedDB.open('rustreal', 2);
+    r.onupgradeneeded = () => { for (const n of ['models', 'sounds']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
   const modelPut = async (id, data) => { const db = await idb(); return new Promise((ok, no) => { const t = db.transaction('models', 'readwrite'); t.objectStore('models').put(data, id); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); };
   const modelGet = async id => { const db = await idb(); return new Promise((ok, no) => { const r = db.transaction('models').objectStore('models').get(id); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
+  // Sounds brought in (audio files), kept the same way; a game names them in its plan
+  // (`sounds: [{ name, id }]`) and its rules play them ("çal kapı_sesi").
+  const soundPut = async (id, data) => { const db = await idb(); return new Promise((ok, no) => { const t = db.transaction('sounds', 'readwrite'); t.objectStore('sounds').put(data, id); t.oncomplete = () => ok(); t.onerror = () => no(t.error); }); };
+  const soundGet = async id => { const db = await idb(); return new Promise((ok, no) => { const r = db.transaction('sounds').objectStore('sounds').get(id); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }); };
+  // Played through the game's own sound (its master volume), or the page's own when it has none.
+  const heardSounds = {};
+  let ownAudio = null;
+  const playSound = async name => {
+    const s0 = heardSounds[name];
+    if (!s0) return;
+    const ctx = window.RR_AUDIO || (ownAudio = ownAudio || new AudioContext());
+    if (ctx.state !== 'running') return;   // the sound is off
+    try {
+      if (!s0.buffer) s0.buffer = await ctx.decodeAudioData(s0.data.slice(0));
+      const src = ctx.createBufferSource(); src.buffer = s0.buffer;
+      src.connect(window.RR_MASTER || ctx.destination); src.start();
+    } catch (e) {}
+  };
   // The editor. `plan` is the told game; `player` the character's numbers (its start at 4 and 5).
   const editor = (plan, player, looks, who = []) => {
     document.body.classList.add('editing');
@@ -1216,6 +1241,33 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         choosing = kind; say(kind === 'zone' ? L.whichPlace : L.whichThing); tools();
       }));
       add('item'); add('zone');
+      // A sound of one's own (an audio file): kept in this browser, played once to hear it, then
+      // chosen in a rule ("🔊 ... çalar").
+      box.append(button(L.addSound + ((plan.sounds || []).length ? ' ' + plan.sounds.length : ''), () => {
+        const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*,.mp3,.wav,.ogg,.m4a'; inp.id = 'sound-file';
+        inp.style.display = 'none'; document.body.append(inp);
+        inp.onchange = async () => {
+          const file = inp.files && inp.files[0]; inp.remove();
+          if (!file) return;
+          if (file.size > 8 * 1024 * 1024) return say(L.soundBig);
+          try {
+            const data = await file.arrayBuffer();
+            // Heard once here: what does not decode is not kept.
+            const ctx = ownAudio = ownAudio || new AudioContext();
+            const buffer = await ctx.decodeAudioData(data.slice(0));
+            const taken = new Set((plan.sounds || []).map(x => x.name));
+            let name = file.name.replace(/\.[a-z0-9]+$/i, '').toLocaleLowerCase('tr').replace(/[^\p{L}\p{N}]+/gu, '_').replace(/^_+|_+$/g, '') || 'ses';
+            for (let k = 2; taken.has(name); k++) name = name.replace(/_\d+$/, '') + '_' + k;
+            const id = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+            await soundPut(id, data);
+            plan.sounds = [...(plan.sounds || []), { name, id }];
+            heardSounds[name] = { data, buffer };
+            if (ctx.state === 'running') { const src = ctx.createBufferSource(); src.buffer = buffer; src.connect(ctx.destination); src.start(); }
+            say(L.soundAdded(name, buffer.duration)); tools();
+          } catch (e) { say(L.soundBad); }
+        };
+        inp.click();
+      }));
       // A model of one's own (.glb): read, kept in this browser, then placed like a thing.
       box.append(button(L.addModel, () => {
         const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.glb,model/gltf-binary'; inp.id = 'model-file';
@@ -1282,6 +1334,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         ['kazan', L.did('kazan')], ['kaybet', L.did('kaybet')],
         ...things.map(t => ['göster ' + t.name, L.did('göster', t.name)]),
         ['kovalayan +5', L.did('kovalayan', '+5')], ['can +1', L.did('can', '+1')], ['süre +30', L.did('süre', '+30')],
+        ...(plan.sounds || []).map(x => ['çal ' + x.name, L.did('çal', x.name)]),
       ]);
       const text = document.createElement('input');
       text.placeholder = L.onScreen;
@@ -1612,6 +1665,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (!md || !md.name || !md.id) continue;
       c.looks = [...(c.looks || []).filter(n => n !== md.name), md.name];
       brought.push({ k: c.looks.length - 1, id: md.id });
+    }
+    for (const sd of Array.isArray(c.sounds) ? c.sounds : []) {
+      if (sd && sd.name && sd.id) soundGet(sd.id).then(d => { if (d) heardSounds[sd.name] = { data: d }; }).catch(() => {});
     }
     // Playing as someone else (a rabbit, a dog): their model, moves and speeds.
     const as = c.play_as && (c.characters || []).find(x => x.name === c.play_as);

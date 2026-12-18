@@ -63,8 +63,11 @@ K. **Bringing things in**: real picture textures (photos), ready-made 3D models 
      page (parts and their places, colours, and a picture texture taken onto small triangles),
      put on the ground and brought to a sensible size if far off, kept in this browser, then
      placed as a thing or a place. See measurement 83.
-   - next: one's own sound files played by the rules; pictures drawn as real textures (sharp up
-     close); models carried in a game's file so they travel with it.
+   - done (2026-12-18): one's own sound files ("🔊 Ses ekle" in the editor), kept in this browser
+     and played by the rules ("çal zil", "play bell", "звук дзвін") through the game's own sound.
+     See measurement 84.
+   - next: pictures drawn as real textures (sharp up close); models and sounds carried in a
+     game's file so they travel with it.
 L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code
    language that can do anything, as in the big engines.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
