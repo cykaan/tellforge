@@ -105,8 +105,9 @@ D. **Animation**: moves that blend into each other, feet set on steps and slopes
      other leg bends at the knee). See measurement 63.
    - done (2026-12-18): the character's own feet on slopes too, fitted where it is drawn (its
      moves themselves are untouched). See measurement 64.
-   - next: moves for walking, running and turning blended by speed (needs `hero.rs`, owned by
-     another session: asked first).
+   - done (2026-12-18, with Kaan's go-ahead to change `hero.rs`): the character's standing,
+     walking and running mixed by speed, in step, and a lean into turns. See measurement 66.
+     Item D is done for now.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
    - done (2026-12-18): chasers see only with nothing in between (hide behind a house or a
      wall), call the others near them, go to where the prey was last seen and look round there,

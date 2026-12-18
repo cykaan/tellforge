@@ -81,8 +81,21 @@ pub struct Hero {
     sky: Vec<u8>,
     /// Where an action that has just begun should face.
     aim: f32,
+    /// How far through a stride it is (0 to 1; walking and running keep in step), and how far
+    /// into standing still, seconds.
+    stride: f32,
+    idle: f32,
+    /// How far it leans into a turn (radians).
+    lean: f32,
     nodes: Vec<Mat4>,
 }
+
+/// Below this share of its walking speed it eases into standing.
+const STANDS: f32 = 0.6;
+/// How far it leans into a turn: radians for each radian a second it turns, at each metre a
+/// second it goes; and the most.
+const LEAN: f32 = 0.035;
+const LEAN_MOST: f32 = 0.3;
 
 /// The shorter way round from one angle to another.
 fn turn_to(from: f32, to: f32) -> f32 {
@@ -130,6 +143,9 @@ impl Hero {
             back: 6.0,
             sky,
             aim: 0.0,
+            stride: 0.0,
+            idle: 0.0,
+            lean: 0.0,
             nodes,
             rig,
         })
@@ -138,6 +154,7 @@ impl Hero {
     /// Moves it `dt` seconds on. `others` are people it cannot walk through.
     pub fn update(&mut self, dt: f32, input: &Input, ground: &NavGrid, others: &[[f32; 2]]) {
         let dt = dt.clamp(0.0, 0.1);
+        let yaw_before = self.yaw;
         self.look += input.turn;
         let far = input.right.hypot(input.ahead);
         let wants = far > 0.1;
@@ -166,34 +183,34 @@ impl Hero {
             self.yaw += turn_to(self.yaw, way).clamp(-most, most);
         }
 
-        // Steps in time with the ground; everything else at its own pace.
+        // Steps in time with the ground; everything else at its own pace. Standing, walking
+        // and running are mixed by speed: half-way between walking and running it is half of
+        // each, in step.
         let mut pace = 1.0;
         let mut go = self.speed;
         if acting {
             let length = self.rig.clip(self.clip).0.max(0.1);
             go += self.carry[self.clip - ACTS] / length;
         } else {
-            let clip = if self.speed < 0.3 {
-                STAND
-            } else if self.speed < (self.walk + self.run) / 2.0 {
-                WALK
-            } else {
-                RUN
-            };
-            if clip != self.clip {
-                // From walking to running in step: both begin with the same foot.
-                let part = |s: &Hero, c| s.rig.clip(c).0.max(0.01);
-                let steps = [WALK, RUN];
-                let at = (steps.contains(&clip) && steps.contains(&self.clip))
-                    .then(|| self.time / part(self, self.clip) * part(self, clip));
-                self.start(clip);
-                self.time = at.unwrap_or(0.0);
+            if self.clip >= ACTS {
+                // An action just ended: ease from it into going about.
+                self.start(STAND);
             }
-            pace = match clip {
-                WALK => self.speed / self.walk,
-                RUN => self.speed / self.run,
-                _ => 1.0,
+            let (stand, run) = self.mix();
+            self.clip = if stand > 0.5 {
+                STAND
+            } else if run > 0.5 {
+                RUN
+            } else {
+                WALK
             };
+            let len = |s: &Hero, c| s.rig.clip(c).0.max(0.01);
+            // One stride, metres: walking's and running's, mixed.
+            let stride =
+                self.walk * len(self, WALK) * (1.0 - run) + self.run * len(self, RUN) * run;
+            self.stride = (self.stride + dt * self.speed / stride.max(0.01)).fract();
+            self.idle += dt;
+            pace = 0.0;
         }
         self.time += dt * pace;
         self.since += dt;
@@ -221,14 +238,48 @@ impl Hero {
         self.follow(dt, ground);
 
         let ease = self.since / EASE;
-        self.rig.play(self.clip, self.time, ease, &mut self.nodes);
-        let place = Mat4::from_rotation_translation(
-            Quat::from_rotation_y(self.yaw - self.facing),
-            Vec3::new(self.pos[0], self.y, self.pos[1]),
-        ) * Mat4::from_translation(-self.centre);
+        if acting {
+            self.rig.play(self.clip, self.time, ease, &mut self.nodes);
+        } else {
+            let (stand, run) = self.mix();
+            let len = |s: &Hero, c| s.rig.clip(c).0;
+            let layers = [
+                (STAND, self.idle, stand),
+                (
+                    WALK,
+                    self.stride * len(self, WALK),
+                    (1.0 - stand) * (1.0 - run),
+                ),
+                (RUN, self.stride * len(self, RUN), (1.0 - stand) * run),
+            ];
+            self.rig.blend(&layers, ease, &mut self.nodes);
+        }
+        // Into a turn it leans, the faster the more.
+        let turning = if dt > 0.0 && !acting {
+            turn_to(yaw_before, self.yaw) / dt
+        } else {
+            0.0
+        };
+        let want = (-turning * self.speed * LEAN).clamp(-LEAN_MOST, LEAN_MOST);
+        self.lean += (want - self.lean) * (1.0 - (-8.0 * dt).exp());
+        let feet = Vec3::new(self.pos[0], self.y, self.pos[1]);
+        let forward = Vec3::new(self.yaw.sin(), 0.0, self.yaw.cos());
+        let place = Mat4::from_translation(feet)
+            * Mat4::from_axis_angle(forward, self.lean)
+            * Mat4::from_translation(-feet)
+            * Mat4::from_rotation_translation(Quat::from_rotation_y(self.yaw - self.facing), feet)
+            * Mat4::from_translation(-self.centre);
         for m in &mut self.nodes {
             *m = place * *m;
         }
+    }
+
+    /// How much it stands still (0 to 1) and, of its going, how much it runs (0 walking, 1
+    /// running): from its speed.
+    fn mix(&self) -> (f32, f32) {
+        let stand = (1.0 - self.speed / (self.walk * STANDS)).clamp(0.0, 1.0);
+        let run = ((self.speed - self.walk) / (self.run - self.walk).max(0.01)).clamp(0.0, 1.0);
+        (stand, run)
     }
 
     fn start(&mut self, clip: usize) {
@@ -578,6 +629,63 @@ mod tests {
             assert!((foot - last).length() < 0.35, "{i}: {last} {foot}");
             last = foot;
         }
+    }
+
+    #[test]
+    fn walking_eases_into_running_and_it_leans_into_turns() {
+        let (g, mut h) = (ground(), hero([20.0, 10.0]));
+        for _ in 0..60 {
+            h.update(1.0 / 60.0, &AHEAD, &g, &[]);
+        }
+        assert_eq!(h.clip, WALK);
+        // Speeding up to a run: half-way it is half of each, and the foot moves smoothly.
+        let run = Input { run: true, ..AHEAD };
+        // (Measured against how much the foot moves in a frame once it runs: no more than that.)
+        let mut last = h.node(1).w_axis.truncate();
+        let mut halfway = false;
+        let mut changing = 0.0f32;
+        for _ in 0..60 {
+            h.update(1.0 / 60.0, &run, &g, &[]);
+            let (_, r) = h.mix();
+            halfway |= (0.3..0.7).contains(&r);
+            let foot = h.node(1).w_axis.truncate();
+            changing = changing.max((foot - last).length());
+            last = foot;
+        }
+        assert!(halfway && h.clip == RUN);
+        let mut running = 0.0f32;
+        for _ in 0..60 {
+            h.update(1.0 / 60.0, &run, &g, &[]);
+            let foot = h.node(1).w_axis.truncate();
+            running = running.max((foot - last).length());
+            last = foot;
+        }
+        assert!(changing <= running * 1.05, "{changing} {running}");
+        // Going straight it stands up straight; turning, it leans in (towards the inside).
+        let up = |h: &Hero| (h.node(0).transform_vector3(Vec3::Y)).normalize();
+        assert!(up(&h).y > 0.999);
+        let round = Input {
+            right: 0.7,
+            ahead: 0.7,
+            run: true,
+            ..AHEAD
+        };
+        let mut most = 0.0f32;
+        for _ in 0..40 {
+            h.look = h.yaw;
+            h.update(1.0 / 60.0, &round, &g, &[]);
+            most = most.max(h.lean.abs());
+        }
+        assert!(most > 0.05 && most <= LEAN_MOST, "{most}");
+        // Turning right (towards -x when facing +z): the top leans right too.
+        let u = up(&h);
+        let right = Vec3::new(-h.yaw.cos(), 0.0, h.yaw.sin());
+        assert!(u.dot(right) > 0.03, "{u} {right}");
+        // Stopping, it stands straight again.
+        for _ in 0..90 {
+            h.update(1.0 / 60.0, &Input::default(), &g, &[]);
+        }
+        assert!(up(&h).y > 0.999 && h.clip == STAND);
     }
 
     #[test]
