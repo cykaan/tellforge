@@ -222,28 +222,28 @@ fn words(text: &str) -> Vec<Word> {
 /// каже "Стій!"".
 fn speaks(w: &str) -> bool {
     let w = w.to_lowercase();
-    [
-        "desin",
-        "der",
-        "diye",
-        "diyor",
-        "demeli",
-        "söyle",
-        "bağır",
-        "yazsın",
-        "say",
-        "shout",
-        "yell",
-        "said",
-        "tell",
-        "каж",
-        "скаж",
-        "крич",
-        "крикн",
-        "говор",
-    ]
-    .iter()
-    .any(|v| w.starts_with(v))
+    w == "der"
+        || [
+            "desin",
+            "diye",
+            "diyor",
+            "demeli",
+            "söyle",
+            "bağır",
+            "yazsın",
+            "say",
+            "shout",
+            "yell",
+            "said",
+            "tell",
+            "каж",
+            "скаж",
+            "крич",
+            "крикн",
+            "говор",
+        ]
+        .iter()
+        .any(|v| w.starts_with(v))
 }
 
 /// Lines in quotes, taken out of a told game before it is read: each becomes a word `qqN`, and
@@ -295,6 +295,35 @@ pub fn quotes(text: &str, turkish: bool) -> (String, Vec<(Option<String>, String
         let after = &inner[end + close(o).len_utf8()..];
         let mut before = &rest[..open];
         let mut tail = after;
+        // What follows the quote first: "diye sorsun" (a question), "ise" (an answer to pick).
+        let (mut asked, mut option) = (false, false);
+        if let Some((n, v)) = word_start(tail) {
+            let v = v.to_lowercase();
+            if v == "diye" {
+                if let Some((m, s)) = word_start(&tail[n..])
+                    && s.to_lowercase().starts_with("sor")
+                {
+                    asked = true;
+                    tail = &tail[n + m..];
+                }
+            } else if v.starts_with("sor") {
+                asked = true;
+                tail = &tail[n..];
+            } else if [
+                "ise",
+                "dersem",
+                "derse",
+                "seçersem",
+                "seçerse",
+                "denirse",
+                "dersen",
+            ]
+            .contains(&v.as_str())
+            {
+                option = true;
+                tail = &tail[n..];
+            }
+        }
         let mut who: Option<String> = None;
         // "polis: "Dur!"" and "the cop says "Stop!"".
         let b = before.trim_end();
@@ -347,14 +376,46 @@ pub fn quotes(text: &str, turkish: bool) -> (String, Vec<(Option<String>, String
             ]
             .contains(&w.to_lowercase().as_str())
         });
+        // A question someone asks ("diye sorsun", "asks"), and an answer to pick ("\"Evet\" ise",
+        // "if \"Yes\"", "якщо «Так»"): marked for the story as `qqN sorsun` and `qqN ise`.
+        let low = |s: &str| s.to_lowercase();
+        if let Some((i, v)) = word_end(before)
+            && [
+                "asks",
+                "ask",
+                "asked",
+                "запитує",
+                "питає",
+                "спитає",
+                "запитає",
+            ]
+            .contains(&low(&v).as_str())
+        {
+            asked = true;
+            before = &before[..i];
+        }
+        if let Some((i, v)) = word_end(before)
+            && ["if", "якщо"].contains(&low(&v).as_str())
+        {
+            option = true;
+            before = &before[..i];
+        }
         out.push_str(before);
         // A line ending its sentence ends its part too, said with a stop after it or not.
-        let stop = if said.ends_with(['.', '!', '?', '…']) {
+        let stop = if said.ends_with(['.', '!', '?', '…']) && !option {
             "."
         } else {
             ""
         };
-        out.push_str(&format!(" qq{}{stop} ", lines.len()));
+        // Kept in the word itself, so a translation passes it through untouched.
+        let mark = if option {
+            "ise"
+        } else if asked {
+            "sor"
+        } else {
+            ""
+        };
+        out.push_str(&format!(" qq{}{mark}{stop} ", lines.len()));
         if !said.is_empty() {
             lines.push((
                 who.map(|w| if turkish { title(&w) } else { capital(&w) }),
@@ -371,11 +432,12 @@ pub fn quotes(text: &str, turkish: bool) -> (String, Vec<(Option<String>, String
 
 /// The line a word stands for, if it is a `qqN` put in by `quotes`.
 fn quote_of(w: &Word) -> Option<usize> {
-    w.raw
+    let n = w
+        .raw
         .trim_start_matches(crate::lang::UNKNOWN)
-        .strip_prefix("qq")?
-        .parse()
-        .ok()
+        .strip_prefix("qq")?;
+    // "qq3", or with what it is marked as: "qq3sor" (a question), "qq3ise" (an answer).
+    n.trim_end_matches(char::is_alphabetic).parse().ok()
 }
 
 /// Whether two short runs of letters differ by at most one mistake (a letter changed, missing or
@@ -1013,7 +1075,35 @@ fn story(
             .copied()
             .find(|&i| (is_when(&w[i]) || eq(&w[i], &["sonra", "zaman"])) && !waits(i));
         let mut rule = None;
-        if let Some(k) = when {
+        // An answer to pick ("\"Evet\" ise kapı açılsın"): one more answer to the last question
+        // asked, and a rule for when it is picked.
+        let option = idx.iter().copied().find_map(|i| {
+            let q = quote_of(&w[i])?;
+            w[i].raw.ends_with("ise").then_some((i, q))
+        });
+        let mut option_from = None;
+        if let Some((qi, q)) = option {
+            let label = lines.get(q).map(|l| l.1.clone()).unwrap_or_default();
+            let asked = rules
+                .iter_mut()
+                .rev()
+                .find_map(|r| r.then.iter_mut().rev().find(|t| t.starts_with("sor ")));
+            if let Some(ask) = asked
+                && !label.is_empty()
+            {
+                ask.push_str(&format!(" / {label}"));
+                let k = ask.matches(" / ").count();
+                rules.push(ToldRule {
+                    when: format!("{} = {k}", crate::script::ANSWER),
+                    then: Vec::new(),
+                });
+                rule = Some(rules.len() - 1);
+                used[qi] = true;
+                option_from = Some(qi + 1);
+            }
+        }
+        if option_from.is_some() {
+        } else if let Some(k) = when {
             let before = named.iter().rev().find(|t| t.0 < k);
             if let Some(&(_, name, zone)) = before {
                 used[k] = true;
@@ -1064,7 +1154,7 @@ fn story(
         last = Some(r);
         // What happens: everything after the "when" in this part (all of it in a part that adds
         // to the last rule).
-        let from = when.map_or(0, |k| k + 1);
+        let from = option_from.unwrap_or_else(|| when.map_or(0, |k| k + 1));
         let cond = rules[r].when.split_once(' ').map(|c| c.1.to_string());
         // Each action with the word it was told at, so they keep the order told (a wait puts
         // off only what comes after it).
@@ -1149,11 +1239,14 @@ fn story(
                             .any(|t| t.name == n && t.person)
                             .then(|| title(n))
                     });
+                    // "… diye sorsun": a question, its answers told after it.
+                    let ask = x.raw.ends_with("sor");
+                    let verb = if ask { "sor" } else { "söyle" };
                     then.push((
                         i,
                         match who {
-                            Some(n) => format!("söyle {n}: {said}"),
-                            None => format!("söyle {said}"),
+                            Some(n) => format!("{verb} {n}: {said}"),
+                            None => format!("{verb} {said}"),
                         },
                     ));
                 }
@@ -1197,6 +1290,17 @@ fn story(
             then.pop();
         }
         rules[r].then.extend(then.into_iter().map(|t| t.1));
+    }
+    // A question told with fewer than two answers is only said; more than four, cut to four.
+    for t in rules.iter_mut().flat_map(|r| r.then.iter_mut()) {
+        if let Some(q) = t.strip_prefix("sor ") {
+            let parts: Vec<&str> = q.split(" / ").collect();
+            *t = match parts.len() {
+                0..=2 => format!("söyle {}", parts[0]),
+                3..=5 => t.clone(),
+                _ => format!("sor {}", parts[..5].join(" / ")),
+            };
+        }
     }
     // Someone to talk to with nothing said: they say "…".
     for r in &mut rules {
@@ -1896,6 +2000,32 @@ fn told_do(d: &str, l: Lang) -> String {
         };
     }
     match d.split_once(' ') {
+        Some(("sor", q)) => {
+            let mut p = q.split(" / ");
+            let question = p.next().unwrap_or_default();
+            let answers: Vec<&str> = p.collect();
+            let (who, said) = question
+                .split_once(": ")
+                .filter(|(n, _)| n.chars().count() <= 24)
+                .unwrap_or(("", question));
+            let open = match l {
+                Lang::Uk => "«",
+                _ => "“",
+            };
+            let close = match l {
+                Lang::Uk => "»",
+                _ => "”",
+            };
+            let asks = match (l, who.is_empty()) {
+                (Lang::Tr, true) => "sorulur".to_string(),
+                (Lang::Tr, false) => format!("{who} sorar"),
+                (Lang::En, true) => "you are asked".to_string(),
+                (Lang::En, false) => format!("{who} asks"),
+                (Lang::Uk, true) => "питання".to_string(),
+                (Lang::Uk, false) => format!("{who} питає"),
+            };
+            format!("{asks}: {open}{said}{close} ({})", answers.join(" / "))
+        }
         Some(("bekle", n)) => match l {
             Lang::Tr => format!("{n} saniye sonra"),
             Lang::En => format!("{n} s later"),
@@ -2284,16 +2414,35 @@ impl Plan {
                 .when
                 .strip_prefix("ulaştı ")
                 .filter(|n| self.things.iter().any(|t| &t.name == n && t.person));
-            let when = match talked {
-                Some(n) => {
-                    let n = thing_name(n, l);
-                    match l {
-                        Lang::Tr => format!("{n} ile konuşunca"),
-                        Lang::En => format!("on talking to the {n}"),
-                        Lang::Uk => format!("коли поговориш: {n}"),
+            // An answer picked: its words, from the question asked.
+            let picked = r
+                .when
+                .strip_prefix(&format!("{} = ", crate::script::ANSWER))
+                .and_then(|k| k.parse::<usize>().ok())
+                .and_then(|k| {
+                    self.rules
+                        .iter()
+                        .flat_map(|r| &r.then)
+                        .find_map(|t| t.strip_prefix("sor "))
+                        .and_then(|q| q.split(" / ").nth(k).map(str::to_string))
+                });
+            let when = match picked {
+                Some(a) => match l {
+                    Lang::Tr => format!("“{a}” seçilince"),
+                    Lang::En => format!("on picking “{a}”"),
+                    Lang::Uk => format!("якщо вибрати «{a}»"),
+                },
+                None => match talked {
+                    Some(n) => {
+                        let n = thing_name(n, l);
+                        match l {
+                            Lang::Tr => format!("{n} ile konuşunca"),
+                            Lang::En => format!("on talking to the {n}"),
+                            Lang::Uk => format!("коли поговориш: {n}"),
+                        }
                     }
-                }
-                None => told_when(&r.when, l),
+                    None => told_when(&r.when, l),
+                },
             };
             out.push(format!(
                 "{}: {} → {}",
@@ -3193,6 +3342,80 @@ mod tests {
             p.rules
                 .iter()
                 .any(|r| r.then.contains(&"bekle 10".to_string())),
+            "{:?} {:?}",
+            p.rules,
+            p.unknown
+        );
+    }
+
+    #[test]
+    fn a_question_with_answers_to_pick() {
+        let p = describe(
+            "Bekçiyle konuş, \"Bize yardım eder misin?\" diye sorsun. \"Evet\" ise kapı açılsın, \"Hayır\" ise zombiler kovalasın. Kapıya varınca kazanayım.",
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let talk = p.rules.iter().find(|r| r.when == "ulaştı bekçi").unwrap();
+        assert_eq!(
+            talk.then,
+            ["sor Bekçi: Bize yardım eder misin? / Evet / Hayır"]
+        );
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "cevap = 1" && r.then == ["göster kapı"]),
+            "{:?}",
+            p.rules
+        );
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "cevap = 2" && r.then == ["kovalayan +8"]),
+            "{:?}",
+            p.rules
+        );
+        let sum = p.summary().join("\n");
+        assert!(
+            sum.contains("Bekçi sorar: “Bize yardım eder misin?” (Evet / Hayır)"),
+            "{sum}"
+        );
+        assert!(
+            sum.contains("“Evet” seçilince → kapı ortaya çıkar"),
+            "{sum}"
+        );
+        // The players read it.
+        let set = p.settings();
+        let text = set
+            .split("\"script\":\"")
+            .nth(1)
+            .unwrap()
+            .split('"')
+            .next()
+            .unwrap();
+        crate::script::Script::parse(&text.replace("\\n", "\n")).unwrap();
+        // English and Ukrainian.
+        let (p, _) = describe_in(
+            "Talk to the guard, he asks \"Will you help?\". If \"Yes\" the door opens, if \"No\" zombies chase me.",
+            Some(Lang::En),
+        );
+        assert!(
+            p.rules
+                .iter()
+                .flat_map(|r| &r.then)
+                .any(|t| t == "sor Bekçi: Will you help? / Yes / No"),
+            "{:?} {:?}",
+            p.rules,
+            p.unknown
+        );
+        let (p, _) = describe_in(
+            "Поговори з охоронцем, він питає «Допоможеш?». Якщо «Так», двері відчиняться.",
+            Some(Lang::Uk),
+        );
+        // One answer only: it is only said.
+        assert!(
+            p.rules
+                .iter()
+                .flat_map(|r| &r.then)
+                .any(|t| t == "söyle Bekçi: Допоможеш?"),
             "{:?} {:?}",
             p.rules,
             p.unknown

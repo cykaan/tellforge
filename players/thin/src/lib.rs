@@ -1849,7 +1849,16 @@ impl App {
                 }
                 let _ = js_sys::Reflect::set(&w, &"RR_SAYS".into(), &queue);
             }
-            if let Some((sc, ..)) = &self.script {
+            if let Some((sc, ..)) = &mut self.script {
+                // An answer picked on the page, to the last question asked.
+                if let Some(n) = js_sys::Reflect::get(&w, &"RR_ANSWER".into())
+                    .ok()
+                    .and_then(|v| v.as_f64())
+                {
+                    let _ = js_sys::Reflect::set(&w, &"RR_ANSWER".into(), &JsValue::NULL);
+                    log(&format!("rr-answer {n}"));
+                    sc.answer(n as u32);
+                }
                 let board = sc.board();
                 if board != self.board {
                     let _ = js_sys::Reflect::set(&w, &"RR_BOARD".into(), &board.as_str().into());

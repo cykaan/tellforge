@@ -51,6 +51,9 @@ Inside the game things keep Turkish names (key is `anahtar`, door `kapı`: see `
 - **Together:** `took anahtar and score >= 3`: both at once.
 - **Again and again:** `every 30` every 30 seconds; `every knocked` each time a walker is
   knocked down.
+- **Waiting:** `say Run!; wait 5; hide kapı`: what comes after `wait 5` happens 5 seconds later.
+- **A question:** `ask Bekçi: Will you help? / Yes / No`: the player picks one on screen; it is
+  kept in the number `cevap` (1, 2, …): `cevap = 1 => show kapı`.
 
 ```toml
 [[rule]]

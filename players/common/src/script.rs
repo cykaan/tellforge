@@ -33,6 +33,10 @@
 //! - **Waiting:** `wait 5` (`bekle 5`, `чекати 5`) among a rule's actions puts off the ones after
 //!   it by 5 seconds: `took anahtar => say Koş!; bekle 5; gizle kapı`.
 //!
+//! - **Choices:** `ask Yardım eder misin? / Evet / Hayır` (`sor`, `запитати`) asks the player,
+//!   who picks one on the screen; the number `cevap` is then the one picked (1, 2, …; 0 until
+//!   then), for rules such as `cevap = 1 => göster kapı`.
+//!
 //! Every other rule happens once.
 
 use glam::{Mat4, Quat, Vec3};
@@ -154,7 +158,12 @@ pub enum Do {
     Number(String, bool, f32),
     /// Wait this many seconds before the actions after it.
     Wait(f32),
+    /// Ask the player: the question (perhaps "Name: question"), and two to four answers.
+    Ask(String, Vec<String>),
 }
+
+/// The number a choice is kept in.
+pub const ANSWER: &str = "cevap";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
@@ -287,6 +296,10 @@ const TAKEN: &[&str] = &[
     "bekle",
     "чекати",
     "почекати",
+    "ask",
+    "sor",
+    "запитати",
+    "спитати",
 ];
 
 /// A name a number can have: one word of letters, digits or `_`, not a word the rules use.
@@ -385,6 +398,20 @@ fn action(s: &str) -> Result<Do, String> {
         "lives" | "can" | "життя" => Do::Lives(signed(rest)? as i32),
         "time" | "süre" | "час" => Do::Time(signed(rest)?),
         "say" | "söyle" | "yaz" | "сказати" | "напис" => Do::Say(rest.to_string()),
+        "ask" | "sor" | "запитати" | "спитати" => {
+            let mut p = rest.split('/').map(str::trim);
+            let q = p.next().unwrap_or_default().to_string();
+            let answers: Vec<String> = p.map(str::to_string).collect();
+            if q.is_empty()
+                || !(2..=4).contains(&answers.len())
+                || answers.iter().any(String::is_empty)
+            {
+                return Err(format!(
+                    "ask: a question and 2 to 4 answers, \"question / answer / answer\": {rest:?}"
+                ));
+            }
+            Do::Ask(q, answers)
+        }
         "show" | "göster" | "aç" | "показати" | "відкрити" => Do::Show(name()?),
         "hide" | "gizle" | "kapat" | "сховати" | "закрити" => Do::Hide(name()?),
         "chasers" | "kovalayan" | "переслідувачі" => Do::Chasers(signed(rest)? as i32),
@@ -494,8 +521,10 @@ impl Script {
             r.when.names(&mut w);
             names.extend(w.into_iter().map(str::to_string));
             for d in &r.then {
-                if let Do::Number(n, ..) = d {
-                    names.push(n.clone());
+                match d {
+                    Do::Number(n, ..) => names.push(n.clone()),
+                    Do::Ask(..) => names.push(ANSWER.to_string()),
+                    _ => {}
                 }
             }
         }
@@ -687,9 +716,17 @@ impl Script {
 
     /// The bag and the task list as lines of text for the page, `b NAME` and `t take|reach|all
     /// 0|1 NAME`: the same text while nothing changes, so the page is told only on a change.
+    /// The player picked answer `n` (from 1) to the last question.
+    pub fn answer(&mut self, n: u32) {
+        match self.numbers.iter_mut().find(|k| k.0 == ANSWER) {
+            Some(k) => k.1 = n as f32,
+            None => self.numbers.push((ANSWER.to_string(), n as f32)),
+        }
+    }
+
     pub fn board(&self) -> String {
         let mut s = String::new();
-        for (k, v) in &self.numbers {
+        for (k, v) in self.numbers.iter().filter(|k| k.0 != ANSWER) {
             s.push_str(&format!(
                 "v {k} {}\n",
                 fill(&format!("{{{k}}}"), &[(k.clone(), *v)])
@@ -816,6 +853,13 @@ fn run(
                 }
             }
             Do::Say(t) => out.push(Do::Say(fill(t, numbers))),
+            Do::Ask(q, a) => {
+                // Not answered yet.
+                if let Some(k) = numbers.iter_mut().find(|k| k.0 == ANSWER) {
+                    k.1 = 0.0;
+                }
+                out.push(Do::Ask(fill(q, numbers), a.clone()));
+            }
             Do::Wait(s) => {
                 if i + 1 < then.len() {
                     later.push((clock + s, then[i + 1..].to_vec()));
@@ -900,6 +944,8 @@ pub fn apply(
             }
             Do::Time(t) => game.time = Some((game.time.unwrap_or(0.0) + t).max(0.0)),
             Do::Say(t) => said.push(t.clone()),
+            // The page shows a question with its answers to pick.
+            Do::Ask(q, a) => said.push(format!("\u{2}ask {q}\u{1f}{}", a.join("\u{1f}"))),
             Do::Chasers(n) => walkers.add_chasers(*n),
             Do::Locked(at, need) => said.push(format!("\u{1}locked {at} {need}")),
             Do::Show(_) | Do::Hide(_) | Do::Number(..) | Do::Wait(_) => {}
@@ -1187,6 +1233,37 @@ mod tests {
         assert_eq!(out, [Do::Say("Geç kaldın".into())]);
         assert!(Script::parse("rule after 1 => wait -2; win").is_err());
         assert!(Script::parse("rule after 1 => чекати 3; перемога").is_ok());
+    }
+
+    #[test]
+    fn a_question_and_its_answers() {
+        let mut s = Script::parse(
+            "thing bekçi zone 0 0 0 shown person\nthing kapı zone 50 0 0 hidden\n\
+             rule ulaştı bekçi => sor Bekçi: Yardım eder misin? / Evet / Hayır\n\
+             rule cevap = 1 => göster kapı\nrule cevap = 2 => kovalayan +3",
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::ZERO, &Seen::default(), &mut out);
+        assert_eq!(
+            out,
+            [Do::Ask(
+                "Bekçi: Yardım eder misin?".into(),
+                vec!["Evet".into(), "Hayır".into()]
+            )]
+        );
+        s.step(1.0, Vec3::new(20.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert!(out.is_empty(), "nothing until it is answered");
+        s.answer(1);
+        s.step(0.1, Vec3::new(20.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert!(s.things[1].shown, "Evet: the door shows");
+        assert!(!out.contains(&Do::Chasers(3)));
+        assert!(
+            Script::parse("rule after 1 => sor Ne? / Tek").is_err(),
+            "one answer"
+        );
+        assert!(Script::parse("rule after 1 => ask Why? / A / B / C / D / E").is_err());
+        assert!(Script::parse("rule after 1 => запитати Так? / Так / Ні").is_ok());
     }
 
     #[test]
