@@ -103,8 +103,9 @@ D. **Animation**: moves that blend into each other, feet set on steps and slopes
    - done (2026-12-18): walkers ease into standing when they stop and back into their walk when
      they go; their feet stay on sloping ground (the body goes down to the lower foot, the
      other leg bends at the knee). See measurement 63.
-   - next: the character's own feet on slopes, and moves for walking, running and turning
-     blended by speed.
+   - done (2026-12-18): the character's own feet on slopes too, fitted where it is drawn (its
+     moves themselves are untouched). See measurement 64.
+   - next: moves for walking, running and turning blended by speed.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
 F. **Sound**: sound that comes from where its source is, music.
 G. **Effects**: fire, smoke, explosions.
