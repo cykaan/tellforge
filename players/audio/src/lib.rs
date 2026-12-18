@@ -456,6 +456,34 @@ impl Audio {
         );
     }
 
+    /// Something breaking: a crunch, then glass tinkling down, as hard as `hard` (0 to 1).
+    pub fn smash(&mut self, hard: f32) {
+        let t = self.ctx.current_time();
+        let out: AudioNode = self.out.clone().into();
+        let _ = self.burst(
+            t,
+            BiquadFilterType::Lowpass,
+            900.0,
+            0.8,
+            0.4 * hard,
+            0.18,
+            &out,
+        );
+        for k in 0..6 {
+            let at = t + 0.03 + f64::from(k) * 0.045 + f64::from(self.rand()) * 0.03;
+            let f = 3200.0 + self.rand() * 2600.0;
+            let _ = self.burst(
+                at,
+                BiquadFilterType::Bandpass,
+                f,
+                12.0,
+                0.3 * hard,
+                0.12,
+                &out,
+            );
+        }
+    }
+
     /// Tyres squealing in a slide, as hard as `hard` (0 to 1): a short whine over hiss.
     pub fn screech(&mut self, hard: f32) {
         let t = self.ctx.current_time();

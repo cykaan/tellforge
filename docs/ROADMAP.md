@@ -90,7 +90,11 @@ C. **Physics**: cars that skid and roll, things that break and fall apart, bodie
      on slopes. See measurement 58.
    - done (2026-12-18): someone hit by a car faster than 6 m/s is thrown: flies tumbling, arms
      and legs flailing, lands, bounces, lies limp and gets up. See measurement 59.
-   - next: things that break and fall apart.
+   - done (2026-12-18): street lamps a car runs into fall over and go dark, their glass and heads
+     shattering; a hard crash or a roll sheds bits of the car's paint and glass. The bits fly,
+     bounce, lie a while and sink away. See measurement 60.
+   - next: walls built in the editor that a car breaks through (the way through must open for
+     walkers too), then limbs that fall limp each on their own.
 D. **Animation**: moves that blend into each other, feet set on steps and slopes.
 E. **Smarter enemies**: hiding, planning, fighting together in groups.
 F. **Sound**: sound that comes from where its source is, music.

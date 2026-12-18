@@ -561,6 +561,22 @@ impl Traffic {
 }
 
 impl Car {
+    /// A car standing at `pos` facing `yaw`, painted `paint`, going nowhere of its own.
+    pub fn parked(pos: [f32; 2], yaw: f32, paint: usize) -> Car {
+        Car {
+            pos,
+            y: 0.0,
+            yaw,
+            speed: 0.0,
+            way: Vec::new(),
+            next: 0,
+            paint,
+            waited: 0.0,
+            kept: true,
+            ride: Ride::default(),
+        }
+    }
+
     /// Where it is and how it is turned: on its heading, then tipped over (nose up, rolled,
     /// leaning in a turn) about its middle, and lifted so that it rests on its lowest corner.
     pub fn matrix(&self) -> Mat4 {
