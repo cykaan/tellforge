@@ -2163,6 +2163,7 @@ impl App {
                     gems: game.total(),
                     gems_taken: game.total() > 0 && game.taken() == game.total(),
                     keys: keys_down(),
+                    debug: rr_play::debug::on(),
                     walkers: {
                         let mut w = Vec::new();
                         self.walkers.places3(&mut w);

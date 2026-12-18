@@ -38,6 +38,12 @@
 //!   `ekran("Altın", altın)` puts a line on the screen; `tuş("e")` is whether a key is held,
 //!   and `olay tuş e { … }` runs when it goes down; `konum("kutu")` and `konumum()` give places
 //!   as `[x, y, z]`, `taşı("kutu", x, y, z)` moves a thing.
+//! - **Libraries:** code kept to share between games. A game carries the ones it uses after its
+//!   own code, each after a line `kütüphane NAME` (`library`, `бібліотека`). `kullan NAME`
+//!   (`use`, `використати`) names one; its functions are then everyone's, and its mistakes say
+//!   "kütüphane NAME satır N".
+//! - **The lines run** (`tracing`): with the debug panel open, the last lines run are kept with
+//!   the values given (`trace`), to follow the code step by step.
 //! - **Safety:** a run doing too much (a loop that never ends) is stopped, as is a function
 //!   calling itself too deep. An event that went wrong says so on the screen and does not run
 //!   again.
@@ -151,6 +157,7 @@ enum Kw {
     Nothing,
     On,
     After,
+    Use,
 }
 
 /// The words of the language, in Turkish, English and Ukrainian.
@@ -173,6 +180,7 @@ pub const KEYWORDS: &[(&str, &str)] = &[
     ("olay", "on"),
     ("when", "on"),
     ("sonra", "after"),
+    ("kullan", "use"),
     ("якщо", "if"),
     ("інакше", "else"),
     ("поки", "while"),
@@ -191,6 +199,7 @@ pub const KEYWORDS: &[(&str, &str)] = &[
     ("подія", "on"),
     ("коли", "on"),
     ("потім", "after"),
+    ("використати", "use"),
 ];
 
 fn keyword(w: &str) -> Option<Kw> {
@@ -216,6 +225,7 @@ fn keyword(w: &str) -> Option<Kw> {
         "none" => Kw::Nothing,
         "on" => Kw::On,
         "after" => Kw::After,
+        "use" => Kw::Use,
         _ => return None,
     })
 }
@@ -380,6 +390,8 @@ enum Stmt {
     Continue,
     /// `sonra N { … }`: the block, N seconds later.
     After(Expr, Block),
+    /// `kullan araçlar`: this code uses that library (checked when read; nothing to do after).
+    Use,
 }
 
 type Block = Vec<(Stmt, usize)>;
@@ -408,11 +420,19 @@ pub struct Program {
     seed: u64,
     /// Blocks put off by `sonra`: seconds still to wait, the block, the names it had then.
     later: Vec<(f64, Block, Frame)>,
+    /// The libraries it has with it, by name (see `library_head`).
+    pub libs: Vec<String>,
+    /// Keep the lines run (`trace`), for the debug panel.
+    pub tracing: bool,
+    /// The last lines run, with the names given values.
+    pub trace: Vec<String>,
 }
 
 struct Parser {
     toks: Vec<(Tok, usize)>,
     at: usize,
+    /// The libraries named by `kullan`, with their lines.
+    uses: Vec<(String, usize)>,
 }
 
 impl Parser {
@@ -534,6 +554,16 @@ impl Parser {
             Tok::Kw(Kw::After) => {
                 self.at += 1;
                 Ok(Stmt::After(self.expr()?, self.block()?))
+            }
+            Tok::Kw(Kw::Use) => {
+                self.at += 1;
+                let line = self.line();
+                let n = match self.next() {
+                    Tok::Name(n) | Tok::Text(n) => n,
+                    _ => return self.err("kullan: hangi kütüphane?"),
+                };
+                self.uses.push((n, line));
+                Ok(Stmt::Use)
             }
             Tok::Kw(Kw::Continue) => {
                 self.at += 1;
@@ -688,6 +718,49 @@ pub const BUDGET: u32 = 200_000;
 pub const DEPTH: u32 = 60;
 /// How many `sonra` blocks may wait at once.
 pub const LATER: usize = 500;
+/// How many of the last lines run the debug panel shows.
+pub const TRACE: usize = 40;
+/// Libraries' lines are counted from this many times their number (1, 2, …), apart from the
+/// code's own.
+const LIB: usize = 100_000;
+
+/// The line names of libraries start with (`kütüphane araçlar`, `library tools`).
+pub fn library_head(line: &str) -> Option<&str> {
+    let mut w = line.split_whitespace();
+    match (w.next(), w.next(), w.next()) {
+        (Some("kütüphane" | "library" | "бібліотека"), Some(n), None) => Some(n),
+        _ => None,
+    }
+}
+
+/// Line `n` as said to people: in the code, or in a library.
+fn where_line(n: usize, libs: &[String]) -> String {
+    match (n / LIB).checked_sub(1).and_then(|k| libs.get(k)) {
+        Some(lib) => format!("kütüphane {lib} satır {}", n % LIB),
+        None => format!("kod satır {n}"),
+    }
+}
+
+/// The same, short, for the debug panel's list of lines run.
+fn short(n: usize, libs: &[String]) -> String {
+    match (n / LIB).checked_sub(1).and_then(|k| libs.get(k)) {
+        Some(lib) => format!("{lib} {}", n % LIB),
+        None => format!("satır {n}"),
+    }
+}
+
+/// What went wrong, with a library's line said as such ("kod satır 100003" → "kütüphane araçlar
+/// satır 3").
+fn relabel(e: String, libs: &[String]) -> String {
+    let Some(rest) = e.strip_prefix("kod satır ") else {
+        return e;
+    };
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    match digits.parse::<usize>() {
+        Ok(n) if n >= LIB => format!("{}{}", where_line(n, libs), &rest[digits.len()..]),
+        _ => e,
+    }
+}
 
 enum Flow {
     Next,
@@ -698,6 +771,9 @@ enum Flow {
 
 struct Run<'a> {
     funcs: &'a [Func],
+    /// The lines run, with the names given values, when the debug panel is open.
+    trace: Option<&'a mut Vec<String>>,
+    libs: &'a [String],
     later: &'a mut Vec<(f64, Block, Frame)>,
     globals: &'a mut Vec<(String, Value)>,
     host: &'a mut dyn Host,
@@ -757,10 +833,23 @@ impl Run<'_> {
         Ok(())
     }
 
+    fn note(&mut self, what: String) {
+        if let Some(t) = &mut self.trace {
+            t.push(what);
+            if t.len() > TRACE {
+                t.remove(0);
+            }
+        }
+    }
+
     fn block(&mut self, b: &Block, frame: &mut Frame) -> Result<Flow, String> {
         for (s, line) in b {
             self.line = *line;
             self.tick()?;
+            if self.trace.is_some() && !matches!(s, Stmt::Set(..)) {
+                let at = short(*line, self.libs);
+                self.note(at);
+            }
             match self.stmt(s, frame)? {
                 Flow::Next => {}
                 f => return Ok(f),
@@ -793,6 +882,10 @@ impl Run<'_> {
                         .collect::<Result<Vec<_>, _>>()?;
                     self.replace(whole, &at, v)?
                 };
+                if self.trace.is_some() {
+                    let at = short(self.line, self.libs);
+                    self.note(format!("{at}: {n} = {}", v.source()));
+                }
                 self.put(frame, n, v)?;
             }
             Stmt::If(arms, other) => {
@@ -824,8 +917,13 @@ impl Run<'_> {
                         .collect(),
                     v => return self.err(format!("{} üzerinde dönülmez", v.kind())),
                 };
+                let at = self.line;
                 for it in items {
                     self.tick()?;
+                    if self.trace.is_some() {
+                        let where_ = short(at, self.libs);
+                        self.note(format!("{where_}: {n} = {}", it.source()));
+                    }
                     self.put(frame, n, it)?;
                     match self.block(b, frame)? {
                         Flow::Break => break,
@@ -843,6 +941,7 @@ impl Run<'_> {
             }
             Stmt::Break => return Ok(Flow::Break),
             Stmt::Continue => return Ok(Flow::Continue),
+            Stmt::Use => {}
             Stmt::After(e, b) => {
                 let Value::Num(t) = self.eval(e, frame)? else {
                     return self.err("sonra: kaç saniye sonra?");
@@ -1120,15 +1219,64 @@ impl Run<'_> {
 
 impl Program {
     /// Reads the code (`first_line`: the rules' line its first line is, for what is wrong).
+    /// Reads the code (`first_line`: the rules' line its first line is, for what is wrong), and
+    /// the libraries after it (each after a line `kütüphane NAME`).
     pub fn parse(src: &str, first_line: usize) -> Result<Program, String> {
-        let mut p = Parser {
-            toks: lex(src, first_line)?,
-            at: 0,
-        };
+        let lines: Vec<&str> = src.lines().collect();
+        let heads: Vec<usize> = (0..lines.len())
+            .filter(|&k| library_head(lines[k]).is_some())
+            .collect();
         let mut prog = Program {
             seed: 0x9e37_79b9_7f4a_7c15,
             ..Program::default()
         };
+        for &k in &heads {
+            let n = library_head(lines[k]).unwrap_or_default().to_string();
+            if prog.libs.contains(&n) {
+                return Err(format!("kütüphane {n} iki kez var"));
+            }
+            prog.libs.push(n);
+        }
+        let mut uses = Vec::new();
+        // The libraries first, so what they do at the start comes first.
+        for (i, &k) in heads.iter().enumerate() {
+            let end = heads.get(i + 1).copied().unwrap_or(lines.len());
+            let text = lines[k + 1..end].join("\n");
+            prog.piece(&text, LIB * (i + 1) + 1, &mut uses)
+                .map_err(|e| relabel(e, &prog.libs))?;
+        }
+        let main = lines[..heads.first().copied().unwrap_or(lines.len())].join("\n");
+        prog.piece(&main, first_line, &mut uses)
+            .map_err(|e| relabel(e, &prog.libs))?;
+        for (n, line) in uses {
+            if !prog.libs.contains(&n) {
+                return Err(relabel(
+                    format!("kod satır {line}: {n} diye bir kütüphane yok (Kütüphane'den ekle)"),
+                    &prog.libs,
+                ));
+            }
+        }
+        prog.broken = vec![false; prog.events.len()];
+        Ok(prog)
+    }
+
+    /// The line `n` as said to people: in the code, or in one of its libraries.
+    pub fn line_name(&self, n: usize) -> String {
+        where_line(n, &self.libs)
+    }
+
+    fn piece(
+        &mut self,
+        src: &str,
+        first_line: usize,
+        uses: &mut Vec<(String, usize)>,
+    ) -> Result<(), String> {
+        let mut p = Parser {
+            toks: lex(src, first_line)?,
+            at: 0,
+            uses: Vec::new(),
+        };
+        let prog = self;
         loop {
             p.skip_lines();
             if p.done() {
@@ -1169,8 +1317,8 @@ impl Program {
                 }
             }
         }
-        prog.broken = vec![false; prog.events.len()];
-        Ok(prog)
+        uses.append(&mut p.uses);
+        Ok(())
     }
 
     fn run(&mut self, which: Option<usize>, host: &mut dyn Host) -> Result<(), String> {
@@ -1180,6 +1328,8 @@ impl Program {
         };
         let mut r = Run {
             funcs: &self.funcs,
+            trace: self.tracing.then_some(&mut self.trace),
+            libs: &self.libs,
             later: &mut self.later,
             globals: &mut self.globals,
             host,
@@ -1188,7 +1338,9 @@ impl Program {
             depth: 0,
             line: 0,
         };
-        r.block(body, &mut None).map(|_| ())
+        r.block(body, &mut None)
+            .map(|_| ())
+            .map_err(|e| relabel(e, &self.libs))
     }
 
     /// Runs what is outside functions and events, once.
@@ -1234,6 +1386,8 @@ impl Program {
         for (_, b, mut frame) in due {
             let mut r = Run {
                 funcs: &self.funcs,
+                trace: self.tracing.then_some(&mut self.trace),
+                libs: &self.libs,
                 later: &mut self.later,
                 globals: &mut self.globals,
                 host,
@@ -1244,7 +1398,7 @@ impl Program {
             };
             let r = r.block(&b, &mut frame);
             if first.is_ok() {
-                first = r.map(|_| ());
+                first = r.map(|_| ()).map_err(|e| relabel(e, &self.libs));
             }
         }
         first
@@ -1297,6 +1451,7 @@ fn constant(src: &str) -> Result<Value, String> {
     let mut p = Parser {
         toks: lex(src, 1)?,
         at: 0,
+        uses: Vec::new(),
     };
     let e = p.expr()?;
     let mut seed = 1;
@@ -1305,6 +1460,8 @@ fn constant(src: &str) -> Result<Value, String> {
     let mut later = Vec::new();
     let mut r = Run {
         funcs: &[],
+        trace: None,
+        libs: &[],
         later: &mut later,
         globals: &mut globals,
         host: &mut host,
@@ -1486,6 +1643,44 @@ mod tests {
         assert_eq!(g.said, ["yarım", "a 1", "a 2", "a 3"]);
         let mut p = Program::parse("bekle(2)", 1).unwrap();
         assert!(p.start(&mut g).unwrap_err().contains("sonra 2"));
+    }
+
+    #[test]
+    fn libraries_and_the_lines_run() {
+        let src = "kullan araçlar\nsöyle(kare(3))\nkütüphane araçlar\n# Ortak fonksiyonlar\nfonk kare(n) { dön n * n }\nfonk bozuk() { dön yok + 1 }\nkütüphane boş";
+        let (mut p, mut g) = run(src);
+        assert_eq!(g.said, ["9"]);
+        assert_eq!(p.libs, ["araçlar", "boş"]);
+        // A mistake in a library says where in it.
+        let mut q = Program::parse(
+            "x = bozuk()\nkütüphane araçlar\n\nfonk bozuk() { dön yok + 1 }",
+            1,
+        )
+        .unwrap();
+        let e = q.start(&mut g).unwrap_err();
+        assert!(e.starts_with("kütüphane araçlar satır 2:"), "{e}");
+        let e = Program::parse("kullan yok_böyle", 1).unwrap_err();
+        assert!(e.contains("yok_böyle diye bir kütüphane yok"), "{e}");
+        let e = Program::parse("x = 1\nkütüphane a\nfonk f( {", 1).unwrap_err();
+        assert!(e.starts_with("kütüphane a satır 1:"), "{e}");
+        // The lines run, when asked.
+        p.tracing = true;
+        let mut r =
+            Program::parse("a = 1\nher i içinde aralık(2) { a += i }\nsöyle(a)", 1).unwrap();
+        r.tracing = true;
+        r.start(&mut g).unwrap();
+        assert_eq!(
+            r.trace,
+            [
+                "satır 1: a = 1",
+                "satır 2",
+                "satır 2: i = 1",
+                "satır 2: a = 2",
+                "satır 2: i = 2",
+                "satır 2: a = 4",
+                "satır 3"
+            ]
+        );
     }
 
     #[test]
