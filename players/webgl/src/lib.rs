@@ -150,6 +150,23 @@ fn keys_down() -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Which looks move (kımıltı's döndür, git, yol …), by number: `RR_CONFIG.moving`; each has a
+/// `look-N.rra` with its clips.
+fn moving_looks() -> Vec<usize> {
+    web_sys::window()
+        .and_then(|w| js_sys::Reflect::get(&w, &"RR_CONFIG".into()).ok())
+        .and_then(|c| js_sys::Reflect::get(&c, &"moving".into()).ok())
+        .filter(js_sys::Array::is_array)
+        .map(|v| {
+            js_sys::Array::from(&v)
+                .iter()
+                .filter_map(|k| k.as_f64())
+                .map(|k| k as usize)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
     let get = |o: &JsValue, k: &str| {
@@ -808,6 +825,8 @@ struct App {
     driving: Option<usize>,
     /// Models of things by name, and which thing each draws this frame.
     looks: Vec<(String, Part)>,
+    /// Looks that move: which look, its model and clips, how far in (seconds), its corners now.
+    moving: Vec<(usize, rr_play::Moving, f32, Vec<f32>)>,
     look_draw: Vec<(usize, usize)>,
     /// Where each model is solid (as made: lowest x z, highest x z), and which things already
     /// took their ground.
@@ -1581,6 +1600,23 @@ impl App {
                 },
             ));
         }
+        // Looks that move: their clips, played on the look's own corners each frame.
+        let mut moving = Vec::new();
+        for k in moving_looks() {
+            let Some(at) = cfg
+                .looks
+                .get(k)
+                .and_then(|name| looks.iter().position(|l| &l.0 == name))
+            else {
+                continue;
+            };
+            let Ok(b) = fetch(&format!("look-{k}.rra")).await else {
+                continue;
+            };
+            if let Ok(m) = rr_format::decode_model(&b) {
+                moving.push((at, rr_play::Moving::new(m), 0.0f32, Vec::new()));
+            }
+        }
         // Rules of the game's own: only with someone to play and a game going.
         let script = match (&cfg.script, &hero, &game) {
             (Some(text), Some(_), Some(_)) => match rr_play::script::Script::parse(text) {
@@ -1636,6 +1672,15 @@ impl App {
             },
             _ => None,
         };
+        // People of the game stand where they are met: their looks keep still (a body made in
+        // kımıltı may walk a round of its own). Mills, doors and the like move.
+        if let Some((sc, ..)) = &script {
+            moving.retain(|(at, ..)| {
+                !sc.things
+                    .iter()
+                    .any(|t| t.person && looks.get(*at).is_some_and(|l| l.0 == t.name))
+            });
+        }
         let built_part = |colour: [f32; 3]| -> Result<Part, JsValue> {
             Ok(Part {
                 node: 0,
@@ -1758,6 +1803,7 @@ impl App {
             streak: None,
             driving: None,
             looks,
+            moving,
             look_draw: Vec::new(),
             solid,
             blocked: Vec::new(),
@@ -2752,6 +2798,23 @@ impl App {
         }
     }
 
+    /// Looks that move, each frame: their clips go on, and their corners are sent again.
+    fn move_looks(&mut self, dt: f32) {
+        for (k, m, t, buf) in &mut self.moving {
+            *t += dt;
+            m.at(*t, buf);
+            let Some((_, part)) = self.looks.get(*k) else {
+                continue;
+            };
+            self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.vbuf));
+            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
+                GL::ARRAY_BUFFER,
+                0,
+                &js_sys::Float32Array::from(&buf[..]),
+            );
+        }
+    }
+
     fn frame(&mut self) {
         use rr_play::light;
         let now_ms = now();
@@ -2772,6 +2835,7 @@ impl App {
         }
         self.last = now_ms;
         self.prof.start(now_ms);
+        self.move_looks(dt);
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
         self.prof.lap(Stage::Walkers, now());

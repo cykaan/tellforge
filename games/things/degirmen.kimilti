@@ -1,0 +1,12 @@
+# Değirmen: taş gövde, sivri çatı, dört kanat
+govde = cone(1.6, 1.1, 5.0, segs=12) | move(0, 0, 2.5) | mat("tas", color=(0.78, 0.74, 0.66))
+cati = cone(1.3, 0, 1.4, segs=12) | move(0, 0, 5.7) | mat("tahta", color=(0.4, 0.25, 0.12))
+gobek = cyl(0.25, 0.4, segs=10) | rot(90, 0, 0) | move(0, -1.3, 4.6) | mat("tahta", color=(0.4, 0.25, 0.12))
+kanatlar = [box(0.6, 0.06, 3.2) | move(0, 0, 1.7) | rot(0, i * 90 + 20, 0) | move(0, -1.5, 4.6) for i in range(4)] | mat("bez", color=(0.9, 0.88, 0.8))
+kapi = box(0.8, 0.1, 1.5) | move(0, -1.55, 0.75) | mat("tahta", color=(0.35, 0.2, 0.08))
+
+--- hareket ---
+# Kanatlar göbeğin çevresinde döner, durmadan.
+klip don, döngü
+süre 6
+kanatlar: döndür y 360, 0..6, tekrar, menteşe=(0,-1.5,4.6)
