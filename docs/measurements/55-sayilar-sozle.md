@@ -29,7 +29,7 @@ in three languages, with no code.
 ## Checked
 
 - Test `numbers_told_in_words`: Turkish, English and Ukrainian; gems unchanged; nothing left
-  unknown. 147 tests in all.
+  unknown. 146 tests in all.
 - On the "anlat" page in Chromium: "Boş bir alanda gece oynayayım. Her robot devirdiğimde 1 puan
   kazanayım, 5 puanda kazanayım. Her 20 saniyede 1 puan kaybedeyim."
   - read as the three rules above
