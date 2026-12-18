@@ -96,8 +96,11 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #tools .del{background:#5a1f24;border-color:#b3434d}
 #marks i.zone{border-color:#2fd6c3}#marks i.item{border-color:#f5c02a}#marks i.start{border-color:#ff6a1a}#marks i.gem{border-color:#ffd84a}#marks i.chaser{border-color:#ff3b30}
 .editing #hud{display:none}
-#prof{position:fixed;left:max(12px,env(safe-area-inset-left));top:calc(max(10px,env(safe-area-inset-top)) + 64px);padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.78);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;pointer-events:none;z-index:2}
+#prof{position:fixed;right:max(12px,env(safe-area-inset-right));top:calc(max(10px,env(safe-area-inset-top)) + 64px);padding:8px 10px;border-radius:10px;background:rgba(10,16,28,.78);color:#e8eef7;font:12px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;pointer-events:none;z-index:2}
 #prof[hidden]{display:none}
+#prof pre{margin:0;font:inherit;white-space:pre}
+#prof canvas{position:static;display:block;margin-top:6px;width:240px;height:60px}
+#prof button{pointer-events:auto;margin-top:6px;font:inherit;color:#e8eef7;background:#24324a;border:1px solid #3b4d6b;border-radius:6px;padding:3px 8px;cursor:pointer}
 #credits{position:fixed;top:calc(max(10px,env(safe-area-inset-top)) + 46px);right:max(12px,env(safe-area-inset-right));max-width:min(60vw,420px);text-align:right;font-size:11px;line-height:1.35;color:#fff;opacity:.8;text-shadow:0 1px 2px #000;pointer-events:none}
 #credits[hidden]{display:none}
 @media (pointer:fine){.play #pad{display:none}}
@@ -119,7 +122,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 </div>
 <div id="goal" hidden role="status"></div>
 <div id="credits" hidden></div>
-<div id="prof" hidden aria-live="off"></div>
+<div id="prof" hidden aria-live="off"><pre id="prof-text"></pre><canvas id="prof-graph" width="480" height="120"></canvas><button id="prof-copy" type="button"></button></div>
 <div id="say" hidden role="status" aria-live="polite"></div>
 <div id="board" hidden role="button" tabindex="0" aria-expanded="false"><b></b><ul></ul><div class="bag"></div></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
@@ -359,39 +362,82 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
   const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough');
-  // "Ölçüm": where each frame's time goes, from window.RR_PROF (see the players' `report`).
+  // "Ölçüm": where each frame's time goes, from window.RR_PROF and RR_PROF_HIST (see the
+  // players' `report`): the stages of a frame, the slowest frame and what made it slow, how many
+  // things there are, and a graph of the last frames.
   let profOn = h.includes('prof');
+  const STAGE = [pick3('yayalar', 'walkers', 'перехожі'), pick3('karakter', 'character', 'персонаж'), pick3('efektler', 'effects', 'ефекти'),
+    pick3('arabalar', 'cars', 'машини'), pick3('fizik', 'physics', 'фізика'), pick3('kural/hava', 'rules/fx', 'правила/ефекти'),
+    pick3('ses', 'sound', 'звук'), pick3('yükleme', 'upload', 'завантаження'), pick3('çizim emri', 'draw calls', 'виклики малювання')];
+  const profText = () => {
+    const r = window.RR_PROF;
+    if (!r || r.length < 32) return '';
+    const fps = r[0], ms = Array.from(r.slice(1, 10)), [draws, tris, drawn, near, posed, worst] = r.slice(10, 16);
+    const wms = Array.from(r.slice(16, 25)), [stutters, walkers, chasers, cars, bits, puffs, built] = r.slice(25, 32);
+    const cpu = ms.reduce((a, b) => a + b, 0), frame = fps > 0 ? 1000 / fps : 0;
+    const f = x => x.toFixed(1).padStart(5), pad = t => (t + '            ').slice(0, 12);
+    const wi = wms.indexOf(Math.max(...wms));
+    const hist = Array.from(window.RR_PROF_HIST || []), sorted = hist.slice().sort((a, b) => a - b);
+    const p95 = sorted.length ? sorted[Math.floor(sorted.length * 0.95)] : 0;
+    return pick3(
+      `kare         ${f(frame)} ms  (${fps.toFixed(1)}/sn) · takılma ${stutters}\n` +
+      `işlemci      ${f(cpu)} ms\n` + ms.map((m, i) => `  ${pad(STAGE[i])}${f(m)}`).join('\n') + '\n' +
+      `ekran kartı + tarayıcı ${f(Math.max(0, frame - cpu))} ms\n` +
+      `en yavaş kare ${f(worst)} ms: en çok ${STAGE[wi]} ${wms[wi].toFixed(1)} ms\n` +
+      `son ${hist.length} karenin %95'i ${p95.toFixed(1)} ms altında\n` +
+      `çizim ${Math.round(draws)} · üçgen ${Math.round(tris / 1000)} bin\n` +
+      `yaya ${walkers} (kovalayan ${chasers}, çizilen ${drawn}, yakın ${near}, hareketli ${posed})\n` +
+      `araba ${cars} · parça ${bits} · duman/ateş ${puffs} · yapı ${built}`,
+      `frame        ${f(frame)} ms  (${fps.toFixed(1)}/s) · stutters ${stutters}\n` +
+      `processor    ${f(cpu)} ms\n` + ms.map((m, i) => `  ${pad(STAGE[i])}${f(m)}`).join('\n') + '\n' +
+      `graphics card + browser ${f(Math.max(0, frame - cpu))} ms\n` +
+      `slowest frame ${f(worst)} ms: mostly ${STAGE[wi]} ${wms[wi].toFixed(1)} ms\n` +
+      `95% of the last ${hist.length} frames under ${p95.toFixed(1)} ms\n` +
+      `draws ${Math.round(draws)} · triangles ${Math.round(tris / 1000)} k\n` +
+      `walkers ${walkers} (chasers ${chasers}, drawn ${drawn}, near ${near}, moving ${posed})\n` +
+      `cars ${cars} · bits ${bits} · smoke/fire ${puffs} · built ${built}`,
+      `кадр         ${f(frame)} мс  (${fps.toFixed(1)}/с) · ривків ${stutters}\n` +
+      `процесор     ${f(cpu)} мс\n` + ms.map((m, i) => `  ${pad(STAGE[i])}${f(m)}`).join('\n') + '\n' +
+      `відеокарта + браузер ${f(Math.max(0, frame - cpu))} мс\n` +
+      `найповільніший кадр ${f(worst)} мс: найбільше ${STAGE[wi]} ${wms[wi].toFixed(1)} мс\n` +
+      `95% з останніх ${hist.length} кадрів швидші за ${p95.toFixed(1)} мс\n` +
+      `малювань ${Math.round(draws)} · трикутників ${Math.round(tris / 1000)} тис.\n` +
+      `перехожі ${walkers} (переслідувачі ${chasers}, намальовано ${drawn}, близько ${near}, рухаються ${posed})\n` +
+      `машини ${cars} · уламки ${bits} · дим/вогонь ${puffs} · споруди ${built}`);
+  };
+  // The last frames as bars: green under 17 ms (60 a second), yellow under 34, red above.
+  const profGraph = () => {
+    const c = $('prof-graph'), g = c.getContext('2d'), hist = Array.from(window.RR_PROF_HIST || []);
+    // Up to 50 ms, or more on a slow machine, so the differences still show.
+    const W = c.width, H = c.height, top = Math.max(50, Math.max(0, ...hist) * 1.1);
+    g.clearRect(0, 0, W, H);
+    const y = ms => H - Math.min(ms, top) / top * H;
+    g.strokeStyle = 'rgba(255,255,255,.25)'; g.lineWidth = 1;
+    for (const ms of [16.7, 33.3]) { g.beginPath(); g.moveTo(0, y(ms)); g.lineTo(W, y(ms)); g.stroke(); }
+    const w = W / 240;
+    hist.forEach((ms, i) => {
+      g.fillStyle = ms < 17.5 ? '#3fbf6a' : ms < 34 ? '#e2b93b' : '#e0533f';
+      g.fillRect((240 - hist.length + i) * w, y(ms), Math.max(1, w - 0.5), H - y(ms));
+    });
+  };
   const prof = () => {
-    const r = window.RR_PROF, box = $('prof');
+    const box = $('prof');
     box.hidden = !profOn;
-    if (profOn && r) {
-      const [fps, crowd, phys, rules, snd, up, draw, draws, tris, drawn, near, posed] = r;
-      const cpu = crowd + phys + rules + snd + up + draw, frame = fps > 0 ? 1000 / fps : 0;
-      const f = x => x.toFixed(1).padStart(5);
-      box.textContent =
-        pick3(
-          `kare         ${f(frame)} ms  (${fps.toFixed(1)}/sn)\n` +
-          `işlemci      ${f(cpu)} ms\n` +
-          `  kalabalık  ${f(crowd)}\n  fizik      ${f(phys)}\n  kural/efekt${f(rules)}\n` +
-          `  ses        ${f(snd)}\n  yükleme    ${f(up)}\n  çizim emri ${f(draw)}\n` +
-          `ekran kartı + tarayıcı ${f(Math.max(0, frame - cpu))} ms\n` +
-          `çizim ${Math.round(draws)} · üçgen ${Math.round(tris / 1000)} bin\n` +
-          `robot: çizilen ${drawn} · yakın ${near} · hareketli ${posed}`,
-          `frame        ${f(frame)} ms  (${fps.toFixed(1)}/s)\n` +
-          `processor    ${f(cpu)} ms\n` +
-          `  crowd      ${f(crowd)}\n  physics    ${f(phys)}\n  rules/fx   ${f(rules)}\n` +
-          `  sound      ${f(snd)}\n  upload     ${f(up)}\n  draw calls ${f(draw)}\n` +
-          `graphics card + browser ${f(Math.max(0, frame - cpu))} ms\n` +
-          `draws ${Math.round(draws)} · triangles ${Math.round(tris / 1000)} k\n` +
-          `robots: drawn ${drawn} · near ${near} · moving ${posed}`,
-          `кадр         ${f(frame)} мс  (${fps.toFixed(1)}/с)\n` +
-          `процесор     ${f(cpu)} мс\n` +
-          `  натовп     ${f(crowd)}\n  фізика     ${f(phys)}\n  правила/ефекти ${f(rules)}\n` +
-          `  звук       ${f(snd)}\n  завантаження ${f(up)}\n  виклики малювання ${f(draw)}\n` +
-          `відеокарта + браузер ${f(Math.max(0, frame - cpu))} мс\n` +
-          `малювань ${Math.round(draws)} · трикутників ${Math.round(tris / 1000)} тис.\n` +
-          `роботи: намальовано ${drawn} · близько ${near} · рухаються ${posed}`);
+    if (profOn && window.RR_PROF) {
+      $('prof-text').textContent = profText();
+      profGraph();
     }
+  };
+  // The report, for sending to whoever is finding the fault: the panel's text, the page, the
+  // browser, and the last frames' times.
+  $('prof-copy').textContent = pick3('📋 Raporu kopyala', '📋 Copy report', '📋 Копіювати звіт');
+  $('prof-copy').onclick = () => {
+    const hist = Array.from(window.RR_PROF_HIST || []).map(x => x.toFixed(1)).join(' ');
+    const text = `Rustreal ${location.pathname}\n${navigator.userAgent}\n${innerWidth}x${innerHeight} @${devicePixelRatio}\n\n${profText()}\n\nframes (ms): ${hist}\n`;
+    window.RR_PROF_REPORT = text;
+    const done = () => { $('prof-copy').textContent = pick3('✓ Kopyalandı', '✓ Copied', '✓ Скопійовано'); setTimeout(() => { $('prof-copy').textContent = pick3('📋 Raporu kopyala', '📋 Copy report', '📋 Копіювати звіт'); }, 1500); };
+    const save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'rustreal-olcum.txt'; a.click(); done(); };
+    (navigator.clipboard ? navigator.clipboard.writeText(text).then(done, save) : save());
   };
   setInterval(prof, 500);
   const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => { location.hash = 'n' + nn + (nr ? '-near' : '') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : ''); location.reload(); };
