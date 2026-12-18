@@ -1,0 +1,4 @@
+# Yüzük: altın halka, üstünde kırmızı taş
+halka = torus(0.12, 0.03, segs=18, rings=8) | rot(90, 0, 0) | move(0, 0, 0.3) | mat("altin", color=(0.95, 0.7, 0.15), metallic=1)
+yuva = cyl(0.05, 0.04, segs=8) | move(0, 0, 0.44) | mat("altin", color=(0.95, 0.7, 0.15), metallic=1)
+tas = sphere(0.05, segs=10, rings=6) | move(0, 0, 0.48) | mat("yakut", color=(0.9, 0.05, 0.1), emissive=(0.3, 0.0, 0.02))

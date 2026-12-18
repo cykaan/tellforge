@@ -139,6 +139,12 @@ G. **Effects**: fire, smoke, explosions.
    - next: smoke from chimneys, fire that spreads (grass, wooden houses).
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
    bodies).
+   - done (2026-12-18): 10 more things to take (lantern, ring, crown, compass, shield, hammer,
+     ticket, amulet, medal, trophy) and 10 more places (cave, well, farm, factory, hospital,
+     school, mill, palace, graveyard, tent), known in Turkish, English and Ukrainian and in the
+     editor; the merchant, wizard, villager, doctor and elder each have a body of their own. See
+     measurement 72.
+   - next: more chasers' bodies (skeleton, robot, knight, pirate), more characters to play.
 I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.
 
 Then, as before (the first three bring "make the game you want" closest):

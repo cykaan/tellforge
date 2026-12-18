@@ -729,6 +729,16 @@ const TAKE: &[(&str, &str)] = &[
     ("telsiz", "telsiz"),
     ("ilaç", "ilaç"),
     ("şifre", "şifre"),
+    ("fener", "fener"),
+    ("yüzük", "yüzük"),
+    ("taç", "taç"),
+    ("pusula", "pusula"),
+    ("kalkan", "kalkan"),
+    ("çekiç", "çekiç"),
+    ("bilet", "bilet"),
+    ("tılsım", "tılsım"),
+    ("madalya", "madalya"),
+    ("kupa", "kupa"),
 ];
 /// Places to reach.
 const REACH: &[(&str, &str)] = &[
@@ -742,6 +752,16 @@ const REACH: &[(&str, &str)] = &[
     ("istasyon", "istasyon"),
     ("meydan", "meydan"),
     ("tapınak", "tapınak"),
+    ("mağara", "mağara"),
+    ("kuyu", "kuyu"),
+    ("çiftlik", "çiftlik"),
+    ("fabrika", "fabrika"),
+    ("hastane", "hastane"),
+    ("okul", "okul"),
+    ("değirmen", "değirmen"),
+    ("saray", "saray"),
+    ("mezarlık", "mezarlık"),
+    ("çadır", "çadır"),
 ];
 
 /// Which thing a word names, if any: its name and whether it is a place.
@@ -3307,6 +3327,40 @@ mod tests {
             "{:?}",
             p.rules
         );
+    }
+
+    #[test]
+    fn the_new_things_and_places_are_known_in_three_languages() {
+        let p = describe("Tacı alınca mağara açılsın. Mağaraya varınca kazanayım.");
+        let r = p.rules.iter().find(|r| r.when == "aldı taç").unwrap();
+        assert_eq!(r.then, ["göster mağara"], "{:?}", p.unknown);
+        assert!(p.rules.iter().any(|r| r.when == "ulaştı mağara"));
+        let p = describe("Çekici ve yüzüğü bulunca değirmene git, çiftliğe varınca kazan.");
+        let named: Vec<&str> = p.things.iter().map(|t| t.name.as_str()).collect();
+        for n in ["çekiç", "yüzük", "değirmen", "çiftlik"] {
+            assert!(named.contains(&n), "{n} in {named:?}");
+        }
+        let (p, _) = describe_in(
+            "When I take the crown the cave opens. Reach the cave to win.",
+            Some(Lang::En),
+        );
+        assert!(
+            p.rules.iter().any(|r| r.when == "aldı taç"),
+            "{:?} {:?}",
+            p.rules,
+            p.unknown
+        );
+        let (p, _) = describe_in(
+            "Візьми корону, тоді відкриється печера. Дійди до печери, щоб перемогти.",
+            Some(Lang::Uk),
+        );
+        let named: Vec<&str> = p.things.iter().map(|t| t.name.as_str()).collect();
+        assert!(
+            named.contains(&"taç") && named.contains(&"mağara"),
+            "{named:?}"
+        );
+        assert_eq!(thing_name("mezarlık", Lang::En), "graveyard");
+        assert_eq!(thing_name("kupa", Lang::Uk), "кубок");
     }
 
     #[test]
