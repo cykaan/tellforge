@@ -13,7 +13,7 @@ model = "../../kahraman/kahraman.kimilti"
 stand = "bekle"
 walk = "yürü"
 run = "koş"
-actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam", "çömel", "savun"]
 
 [[crowd]]
 model = "../../mahalle/walker.kimilti"
@@ -126,25 +126,25 @@ model = "../../karakterler/iskelet.kimilti"
 stand = "bekle"
 walk = "yürü"
 run = "koş"
-actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam", "çömel", "savun"]
 
 [characters."şövalye"]
 model = "../../karakterler/sovalye.kimilti"
 stand = "bekle"
 walk = "yürü"
 run = "koş"
-actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam", "çömel", "savun"]
 
 [characters.korsan]
 model = "../../karakterler/korsan.kimilti"
 stand = "bekle"
 walk = "yürü"
 run = "koş"
-actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam", "çömel", "savun"]
 
 [characters.ninja]
 model = "../../karakterler/ninja.kimilti"
 stand = "bekle"
 walk = "yürü"
 run = "koş"
-actions = ["savur", "tekme", "takla 2.5", "ateş", "selam"]
+actions = ["savur", "tekme", "takla 2.5", "ateş", "selam", "çömel", "savun"]

@@ -1907,7 +1907,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     }
     // Playing as someone else (a rabbit, a dog): their model, moves and speeds.
     const as = c.play_as && (c.characters || []).find(x => x.name === c.play_as);
-    if (as) { c.player = as.player; c.actions = as.actions; c.hero_file = as.file; }
+    if (as) { c.player = as.player; c.actions = as.actions; c.reacts = as.reacts || [0, 0]; c.hero_file = as.file; }
     // The editor: the map from above, things placed by tapping, then played.
     if (plan && plan.edit) {
       const body = { ...g.config, ...c };

@@ -106,6 +106,10 @@ L2. **All of kımıltı's motion in the engine** (asked for on 2026-12-19, after
        place, "geçit" (a wooden gate). See measurement 94.
    - **The character reacts by itself:** `sarsıl` when hit, `öl` when the game is lost, and moves
      that do something in the game (`çömel` hides, `savun` takes less).
+     - done (2026-12-19): shaken (`sarsıl`) when caught, falling (`öl`) and staying down when
+       the game is lost, crouching (`çömel`, key 6) hides from the chasers, blocking (`savun`,
+       key 7) is not caught; for the person and the four characters who stand on two legs.
+       See measurement 95.
    - **Horses and wolves:** kımıltı's beasts (`yürü`, `tırıs`, `koş`, `saldır`, `şahlan`, …) in the
      crowd and as characters to play.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
