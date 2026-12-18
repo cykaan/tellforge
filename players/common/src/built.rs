@@ -36,6 +36,19 @@ pub const BARREL: [f32; 3] = [0.62, 0.09, 0.06];
 const BARREL_BAND: [f32; 3] = [0.2, 0.05, 0.04];
 const BARREL_LID: [f32; 3] = [0.75, 0.6, 0.1];
 pub const BARREL_R: f32 = 0.4;
+/// Street furniture's colours: iron, wood, an awning's red, fruit, a fence's white, a bin's
+/// green.
+const IRON: [f32; 3] = [0.16, 0.17, 0.18];
+const BENCH: [f32; 3] = [0.55, 0.36, 0.18];
+const AWNING: [f32; 3] = [0.78, 0.12, 0.1];
+const FRUIT: [[f32; 3]; 4] = [
+    [0.9, 0.45, 0.05],
+    [0.75, 0.1, 0.1],
+    [0.95, 0.85, 0.2],
+    [0.3, 0.65, 0.15],
+];
+const FENCE: [f32; 3] = [0.9, 0.88, 0.82];
+const BIN: [f32; 3] = [0.15, 0.4, 0.22];
 /// Water, and how wide a river is (metres).
 pub const WATER: [f32; 3] = [0.16, 0.36, 0.55];
 pub const RIVER_WIDTH: f32 = 8.0;
@@ -62,6 +75,13 @@ pub enum Kind {
     Pit,
     /// A barrel that blows up: shot, run into or near another blast.
     Barrel,
+    /// Street furniture, one tap each, facing the way from `a` to `b`: a bench, a market stall,
+    /// a litter bin.
+    Bench,
+    Stall,
+    /// A low fence, two taps like a wall (a car breaks through it).
+    Fence,
+    Bin,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,6 +113,10 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 7 => Kind::River,
                 8 => Kind::Pit,
                 9 => Kind::Barrel,
+                10 => Kind::Bench,
+                11 => Kind::Stall,
+                12 => Kind::Fence,
+                13 => Kind::Bin,
                 _ => return None,
             };
             Some(Piece {
@@ -142,7 +166,11 @@ impl Piece {
             | Kind::Pond
             | Kind::River
             | Kind::Pit
-            | Kind::Barrel => Mat4::IDENTITY,
+            | Kind::Barrel
+            | Kind::Bench
+            | Kind::Stall
+            | Kind::Fence
+            | Kind::Bin => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -157,7 +185,7 @@ impl Piece {
 
     /// How near `p` (x, z) is to this wall's face, metres (0 inside it); none for other kinds.
     pub fn wall_gap(&self, p: [f32; 2]) -> Option<f32> {
-        (self.kind == Kind::Wall).then(|| {
+        matches!(self.kind, Kind::Wall | Kind::Fence).then(|| {
             let (a, b) = ([self.a.x, self.a.z], self.b);
             let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
             let len2 = (dx * dx + dz * dz).max(1e-6);
@@ -259,6 +287,18 @@ impl Piece {
             Kind::Road | Kind::Hill | Kind::Pit => Vec::new(),
             Kind::Pond | Kind::River => self.rects_among(&[]),
             Kind::Barrel => vec![[ax - BARREL_R, az - BARREL_R, ax + BARREL_R, az + BARREL_R]],
+            Kind::Bin => vec![[ax - 0.35, az - 0.35, ax + 0.35, az + 0.35]],
+            // What it covers, turned its way.
+            Kind::Bench | Kind::Stall => {
+                let (w, d) = if self.kind == Kind::Bench {
+                    (0.9, 0.3)
+                } else {
+                    (1.3, 0.6)
+                };
+                let (s, c) = self.facing().sin_cos();
+                let (hx, hz) = (w * c.abs() + d * s.abs(), w * s.abs() + d * c.abs());
+                vec![[ax - hx, az - hz, ax + hx, az + hz]]
+            }
             Kind::Tree | Kind::Rock => {
                 let r = if self.kind == Kind::Tree {
                     0.4
@@ -267,7 +307,7 @@ impl Piece {
                 };
                 vec![[ax - r, az - r, ax + r, az + r]]
             }
-            Kind::Wall => {
+            Kind::Wall | Kind::Fence => {
                 let len = (bx - ax).hypot(bz - az);
                 let steps = (len / 0.5).ceil().max(1.0) as usize;
                 let r = THICK / 2.0 + 0.1;
@@ -290,6 +330,16 @@ impl Piece {
 }
 
 impl Piece {
+    /// Which way a bench or a stall faces (its yaw about Y): from `a` towards `b`, else along X.
+    pub fn facing(&self) -> f32 {
+        let (dx, dz) = (self.b[0] - self.a.x, self.b[1] - self.a.z);
+        if dx.hypot(dz) < 1e-3 {
+            0.0
+        } else {
+            dz.atan2(dx)
+        }
+    }
+
     /// A hill's middle (x, z), radius and height (kept gentle enough to walk up).
     /// A pit is a hill going down: its height is below 0.
     pub fn hill(&self) -> Option<([f32; 2], f32, f32)> {
@@ -407,6 +457,146 @@ fn tree(v: &mut Vec<f32>, at: Vec3, h: f32) {
     );
 }
 
+/// A box round `mid`, `half` its half-size along its own x, y, z, turned `yaw` about Y.
+fn cuboid(v: &mut Vec<f32>, mid: Vec3, half: Vec3, yaw: f32, colour: [f32; 3]) {
+    let turn = Quat::from_rotation_y(-yaw);
+    let at = |x: f32, y: f32, z: f32| mid + turn * (half * Vec3::new(x, y, z));
+    let faces: [(Vec3, [[f32; 3]; 4]); 6] = [
+        (
+            Vec3::X,
+            [[1., -1., -1.], [1., 1., -1.], [1., 1., 1.], [1., -1., 1.]],
+        ),
+        (
+            Vec3::NEG_X,
+            [
+                [-1., -1., -1.],
+                [-1., -1., 1.],
+                [-1., 1., 1.],
+                [-1., 1., -1.],
+            ],
+        ),
+        (
+            Vec3::Y,
+            [[-1., 1., -1.], [-1., 1., 1.], [1., 1., 1.], [1., 1., -1.]],
+        ),
+        (
+            Vec3::NEG_Y,
+            [
+                [-1., -1., -1.],
+                [1., -1., -1.],
+                [1., -1., 1.],
+                [-1., -1., 1.],
+            ],
+        ),
+        (
+            Vec3::Z,
+            [[-1., -1., 1.], [1., -1., 1.], [1., 1., 1.], [-1., 1., 1.]],
+        ),
+        (
+            Vec3::NEG_Z,
+            [
+                [-1., -1., -1.],
+                [-1., 1., -1.],
+                [1., 1., -1.],
+                [1., -1., -1.],
+            ],
+        ),
+    ];
+    for (n, q) in faces {
+        let [a, b, c, d] = q.map(|p| at(p[0], p[1], p[2]));
+        // Wound so the face looks out.
+        let out = turn * n;
+        if (b - a).cross(c - a).dot(out) >= 0.0 {
+            tri(v, a, b, c, colour);
+            tri(v, a, c, d, colour);
+        } else {
+            tri(v, a, c, b, colour);
+            tri(v, a, d, c, colour);
+        }
+    }
+}
+
+/// A bench: wooden slats on iron legs, with a back, facing `yaw` (its seat along its own x).
+fn bench(v: &mut Vec<f32>, at: Vec3, yaw: f32) {
+    let turn = Quat::from_rotation_y(-yaw);
+    let p = |x: f32, y: f32, z: f32| at + turn * Vec3::new(x, y, z);
+    for x in [-0.7, 0.7] {
+        cuboid(v, p(x, 0.22, 0.0), Vec3::new(0.04, 0.22, 0.22), yaw, IRON);
+        cuboid(v, p(x, 0.62, -0.2), Vec3::new(0.04, 0.2, 0.03), yaw, IRON);
+    }
+    for z in [-0.12, 0.0, 0.12] {
+        cuboid(v, p(0.0, 0.46, z), Vec3::new(0.85, 0.025, 0.05), yaw, BENCH);
+    }
+    for y in [0.62, 0.76] {
+        cuboid(v, p(0.0, y, -0.22), Vec3::new(0.85, 0.05, 0.02), yaw, BENCH);
+    }
+}
+
+/// A market stall: a counter with fruit, four poles and a striped awning.
+fn stall(v: &mut Vec<f32>, at: Vec3, yaw: f32) {
+    let turn = Quat::from_rotation_y(-yaw);
+    let p = |x: f32, y: f32, z: f32| at + turn * Vec3::new(x, y, z);
+    cuboid(v, p(0.0, 0.45, 0.0), Vec3::new(1.2, 0.45, 0.5), yaw, BENCH);
+    for (x, z) in [(-1.15, -0.5), (1.15, -0.5), (-1.15, 0.5), (1.15, 0.5)] {
+        cuboid(v, p(x, 1.1, z), Vec3::new(0.04, 1.1, 0.04), yaw, IRON);
+    }
+    for i in 0..6 {
+        let x = -1.05 + 0.42 * i as f32;
+        let c = if i % 2 == 0 {
+            AWNING
+        } else {
+            [0.95, 0.94, 0.9]
+        };
+        cuboid(v, p(x, 2.25, 0.0), Vec3::new(0.21, 0.04, 0.7), yaw, c);
+    }
+    for (i, c) in FRUIT.iter().enumerate() {
+        let x = -0.85 + 0.57 * i as f32;
+        cuboid(v, p(x, 0.97, 0.1), Vec3::new(0.24, 0.07, 0.24), yaw, *c);
+    }
+}
+
+/// A fence from `a` to `b`: posts every 1.2 m and two rails.
+fn fence(v: &mut Vec<f32>, f: &Piece) {
+    let (a, b) = (f.a, Vec3::new(f.b[0], f.a.y, f.b[1]));
+    let len = (b - a).length().max(0.1);
+    let yaw = (b.z - a.z).atan2(b.x - a.x);
+    let posts = (len / 1.2).ceil().max(1.0) as usize;
+    for i in 0..=posts {
+        let at = a.lerp(b, i as f32 / posts as f32);
+        cuboid(
+            v,
+            at + Vec3::Y * 0.5,
+            Vec3::new(0.06, 0.5, 0.06),
+            yaw,
+            FENCE,
+        );
+    }
+    let mid = a.lerp(b, 0.5);
+    for y in [0.4, 0.8] {
+        cuboid(
+            v,
+            mid + Vec3::Y * y,
+            Vec3::new(len / 2.0, 0.05, 0.025),
+            yaw,
+            FENCE,
+        );
+    }
+}
+
+/// A green litter bin with a dark lid.
+fn bin(v: &mut Vec<f32>, at: Vec3) {
+    cone(v, at, 0.28, at + Vec3::Y * 0.85, 0.3, 12, BIN);
+    cone(
+        v,
+        at + Vec3::Y * 0.85,
+        0.32,
+        at + Vec3::Y * 0.95,
+        0.2,
+        12,
+        IRON,
+    );
+}
+
 /// A red barrel, a metre high, with dark bands and a lid.
 fn barrel(v: &mut Vec<f32>, at: Vec3) {
     let r = BARREL_R - 0.05;
@@ -497,6 +687,10 @@ pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
             Kind::Tree => tree(&mut v, p.a, p.height),
             Kind::Rock => rock(&mut v, p.a, p.height),
             Kind::Barrel => barrel(&mut v, p.a),
+            Kind::Bench => bench(&mut v, p.a, p.facing()),
+            Kind::Stall => stall(&mut v, p.a, p.facing()),
+            Kind::Fence => fence(&mut v, p),
+            Kind::Bin => bin(&mut v, p.a),
             Kind::Pond | Kind::River => water(&mut v, p),
             _ => {}
         }
@@ -895,5 +1089,45 @@ mod tests {
             ..wall
         };
         assert!(short.broken([1.0, 10.0], 3.0).0.is_empty());
+    }
+
+    #[test]
+    fn street_furniture_stands_in_the_way_and_a_car_breaks_a_fence() {
+        let flat = [
+            10.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, // a bench along x
+            10.0, 5.0, 0.0, 0.0, 5.0, 1.0, 1.0, // a bench turned along z
+            11.0, 0.0, 0.0, 9.0, 0.0, 9.0, 1.0, // a stall
+            12.0, 0.0, 0.0, 20.0, 12.0, 20.0, 1.0, // a fence 12 m long
+            13.0, -4.0, 0.0, -4.0, -4.0, -4.0, 1.0, // a bin
+        ];
+        let p = parse(&flat);
+        let kinds: Vec<Kind> = p.iter().map(|p| p.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                Kind::Bench,
+                Kind::Bench,
+                Kind::Stall,
+                Kind::Fence,
+                Kind::Bin
+            ]
+        );
+        // The bench is long the way it faces.
+        let r = p[0].rects()[0];
+        assert!(r[2] - r[0] > 1.5 && r[3] - r[1] < 1.0, "{r:?}");
+        let r = p[1].rects()[0];
+        assert!(r[3] - r[1] > 1.5 && r[2] - r[0] < 1.0, "{r:?}");
+        assert!(!p[3].rects().is_empty() && !p[4].rects().is_empty());
+        // Each is drawn.
+        for piece in &p {
+            assert!(!shape_mesh(std::slice::from_ref(piece), SHAPE_FLOATS).is_empty());
+        }
+        // A fence breaks as a wall does: two pieces left, still fences.
+        assert!(p[3].wall_gap([6.0, 20.2]).is_some_and(|g| g < 0.3));
+        let (left, mid) = p[3].broken([6.0, 20.0], 3.4);
+        assert_eq!(left.len(), 2);
+        assert!(left.iter().all(|f| f.kind == Kind::Fence));
+        assert!((mid[0] - 6.0).abs() < 0.01);
+        assert!(p[0].wall_gap([0.0, 0.0]).is_none());
     }
 }
