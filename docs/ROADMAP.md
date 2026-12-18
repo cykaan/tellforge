@@ -221,6 +221,14 @@ Then, as before (the first three bring "make the game you want" closest):
      different maps. See measurement 78.
    - next: keeping walls and barrels broken in play in a save; a level's score carried on.
 6. **Looks**: textures, better light and shadow.
+   - done (2026-12-18): materials drawn without picture files. The map carries what each part is
+     made of (`.rrm` version 2); both players draw a pattern of its own on each: bricks on built
+     walls and stone fronts, tiles on pitched roofs and gravel on flat ones, asphalt with grain,
+     patches and thin cracks, grass grain, stains on plaster, clumps in leaves, streaks on bark,
+     the sky and the sun in glass. Patterns fade where a pixel is too big for them, so nothing
+     shimmers. `#plain` in the address turns them off. See measurement 79.
+   - next: better light (light bouncing off the ground, a softer sky light in shade, sharper
+     shadows near the camera), road markings, wet streets in rain.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
 

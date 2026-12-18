@@ -1480,6 +1480,12 @@ fn map_from_glb(glb: &[u8]) -> Result<rr_format::MapMesh, String> {
             scene.nodes().map(|n| (n, Mat4::IDENTITY)).collect();
         while let Some((node, parent)) = stack.pop() {
             let t = parent * Mat4::from_cols_array_2d(&node.transform().matrix());
+            let material = rr_format::material::of_name(
+                node.mesh()
+                    .and_then(|m| m.name())
+                    .or(node.name())
+                    .unwrap_or(""),
+            );
             for p in node.mesh().iter().flat_map(|mesh| mesh.primitives()) {
                 let r = p.reader(|_| Some(blob));
                 let Some(pos) = r.read_positions() else {
@@ -1498,6 +1504,7 @@ fn map_from_glb(glb: &[u8]) -> Result<rr_format::MapMesh, String> {
                     first,
                     count,
                     color: [c[0], c[1], c[2]],
+                    material,
                 });
             }
             stack.extend(node.children().map(|c| (c, t)));
@@ -2168,6 +2175,7 @@ fn field(size: f32, season: Option<&str>) -> rr_format::MapMesh {
             first,
             count: m.positions.len() as u32 - first,
             color: shade,
+            material: rr_format::material::GROUND,
         });
     }
     m

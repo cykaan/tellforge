@@ -319,6 +319,8 @@ layout(location=3) in mat4 model;
 uniform mat4 view_proj, light_vp;
 out vec3 v_normal; out vec3 v_color; out vec3 v_world; out vec4 v_light;
 out float v_map; // 1 for the map itself (drawn unmoved), 0 for what moves
+// What the map is made of (`rr_format::material`), riding in its normals' length (1 + material).
+flat out float v_mat;
 // A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
 // the colour wheel, y: how much lighter dark ones are); 0 0 for anything else.
 vec3 recolour(vec3 c, vec2 look) {
@@ -342,6 +344,7 @@ void main() {
     v_world = w.xyz;
     v_light = light_vp * w;
     v_normal = normalize((m * vec4(normal, 0.0)).xyz);
+    v_mat = v_map > 0.5 ? max(floor(length(normal) - 0.5), 0.0) : 0.0;
     v_color = recolour(color, look);
 }"#;
 
@@ -378,6 +381,70 @@ float surface(vec3 p, vec3 n, float far, vec3 col) {
     float near = clamp(1.0 - far / 60.0, 0.0, 1.0);
     float fine = (noise3(p * 1.7) * 0.6 + noise3(p * 5.3) * 0.4 - 0.5) * 0.24 * near;
     return 1.0 + broad + fine;
+}
+flat in float v_mat;
+// Patterns for what things are made of (`rr_format::material` on the map, or a built piece known
+// by its own colour), in the world's own metres. `px` is how many metres one pixel covers here:
+// a pattern finer than a few pixels fades out rather than shimmer.
+float h21(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// 1 on the lines at whole numbers of `x`, `w` wide (a share of the gap), 0 between them.
+float groove(float x, float w) { return 1.0 - smoothstep(w * 0.5, w, abs(fract(x + 0.5) - 0.5)); }
+float fade(float size, float px) { return clamp(1.0 - px * 3.0 / size, 0.0, 1.0); }
+bool near_colour(vec3 c, vec3 k) { return all(lessThan(abs(c - k), vec3(0.003))); }
+// The way along a wall (level, across its face) at `p`, for a face looking along `n`.
+float along(vec3 p, vec3 n) { vec2 t = normalize(vec2(-n.z, n.x) + vec2(1e-5, 0.0)); return dot(p.xz, t); }
+vec3 bricks(vec3 c, vec3 p, vec3 n, float px, float h, float l, float mortar, float vary) {
+    float row = floor(p.y / h);
+    float u = along(p, n) / l + 0.5 * mod(row, 2.0);
+    float k = fade(h, px);
+    float m = max(groove(p.y / h, 0.14), groove(u, 0.07));
+    float own = (h21(vec2(floor(u), row)) - 0.5) * vary;
+    return c * (1.0 + own * k) * mix(1.0, mortar, m * k);
+}
+vec3 asphalt(vec3 c, vec3 p, float px) {
+    float k = fade(0.15, px);
+    float grain = (noise3(p * 13.0) - 0.5) * 0.22 * k;
+    float blot = (noise3(p * vec3(0.09, 0.0, 0.09)) - 0.5) * 0.2;
+    // Short thin cracks, only here and there.
+    float crack = (1.0 - smoothstep(0.004, 0.009, abs(noise3(p * vec3(1.6, 0.0, 1.6) + 7.0) - 0.5)))
+        * smoothstep(0.62, 0.7, noise3(p * vec3(0.35, 0.0, 0.35) + 3.0));
+    return c * (1.0 + grain + blot) * mix(1.0, 0.72, crack * fade(0.25, px));
+}
+vec3 materials(vec3 c, vec3 p, vec3 n, float m, float px) {
+    bool upright = abs(n.y) < 0.35;
+    // Built pieces, by their colours (`rr_play::built`).
+    if (m < 0.5) {
+        if (near_colour(c, vec3(0.56, 0.54, 0.5)) && upright) return bricks(c, p, n, px, 0.12, 0.3, 0.72, 0.16);
+        if (near_colour(c, vec3(0.2, 0.2, 0.22)) && n.y > 0.5) return asphalt(c, p, px);
+        if (near_colour(c, vec3(0.82, 0.66, 0.48))) m = 3.0;
+        else return c;
+    }
+    if (m < 1.5) { // ground: grass blades or earth grains
+        return c * (1.0 + (noise3(p * 9.0) - 0.5) * 0.18 * fade(0.2, px));
+    }
+    if (m < 2.5) return asphalt(c, p, px);
+    if (m < 3.5) { // plaster: broad stains and a fine grain
+        float stain = (noise3(p * vec3(0.6, 0.22, 0.6)) - 0.5) * 0.16;
+        return c * (1.0 + stain + (noise3(p * 7.0) - 0.5) * 0.08 * fade(0.2, px));
+    }
+    if (m < 4.5) { // roof tiles in rows down the slope; gravel on a flat roof
+        if (n.y > 0.97 || n.y < 0.15) return c * (1.0 + (noise3(p * 11.0) - 0.5) * 0.2 * fade(0.15, px));
+        vec3 t = normalize(cross(vec3(0.0, 1.0, 0.0), n));
+        float row = floor(p.y / 0.2);
+        float u = dot(p, t) / 0.4 + 0.5 * mod(row, 2.0);
+        float k = fade(0.2, px);
+        float own = (h21(vec2(floor(u), row)) - 0.5) * 0.22;
+        float edge = groove(p.y / 0.2, 0.22), side = groove(u, 0.08);
+        return c * (1.0 + own * k) * mix(1.0, 0.62, edge * k) * mix(1.0, 0.8, side * k);
+    }
+    if (m < 5.5) return upright ? bricks(c, p, n, px, 0.3, 0.6, 0.82, 0.08) : c;
+    if (m < 6.5) { // leaves: clumps of light and dark
+        return c * (1.0 + (noise3(p * 2.4) - 0.5) * 0.45 + (noise3(p * 8.0) - 0.5) * 0.25 * fade(0.15, px));
+    }
+    if (m < 7.5) { // bark: streaks up the trunk
+        return c * (1.0 + (noise3(vec3(p.x * 7.0, p.y * 0.7, p.z * 7.0)) - 0.5) * 0.4 * fade(0.1, px));
+    }
+    return c;
 }
 uniform vec4 lamps[12];
 uniform vec3 lamp_colour;
@@ -419,6 +486,9 @@ float sunlit() {
     return s * 0.25;
 }
 void main() {
+    // How many metres a pixel covers here (worked out before anything branches).
+    vec3 fw = fwidth(v_world);
+    float px = max(fw.x, max(fw.y, fw.z));
     vec3 n = normalize(v_normal);
     bool water = is_water(v_color);
     if (water) n = waves(v_world);
@@ -427,7 +497,15 @@ void main() {
     vec3 around = mix(ground, sky_top, n.y * 0.5 + 0.5) * 0.55;
     vec3 base = v_color;
     if (v_map > 0.5 && detail > 0.5) base *= surface(v_world, n, length(v_world - eye), v_color);
+    if (detail > 0.5) base = materials(base, v_world, n, v_mat, px);
     vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n));
+    // Glass: the sky in it, more at a low look, and the sun's glint.
+    if (v_mat > 7.5 && detail > 0.5) {
+        vec3 to_eye = normalize(eye - v_world);
+        float fres = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
+        c = mix(c, sky_horizon * 0.8, 0.12 + 0.45 * fres);
+        c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 90.0) * lit * 1.5;
+    }
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(v_color.r, max(v_color.g, v_color.b)) > 1.0)
         c = night > 0.5 ? v_color * 0.5 : v_color * (0.35 * (around + d * lit * sun_colour) + 0.12);
@@ -788,8 +866,10 @@ impl App {
         let map = rr_format::decode(&map_rrm).map_err(|e| JsValue::from_str(&e))?;
         let normals = rr_format::normals(&map);
         let mut colors = vec![[0.8f32; 3]; map.positions.len()];
+        let mut stuff = vec![0u8; map.positions.len()];
         for g in &map.groups {
             colors[g.first as usize..(g.first + g.count) as usize].fill(g.color);
+            stuff[g.first as usize..(g.first + g.count) as usize].fill(g.material);
         }
         // Triangles sorted into pieces, so a frame draws only the pieces in view.
         let (sorted, pieces) = rr_play::pieces::Pieces::sort(&map.positions, &map.indices);
@@ -797,7 +877,8 @@ impl App {
         for &i in &sorted {
             let i = i as usize;
             verts.extend(map.positions[i]);
-            verts.extend(normals[i]);
+            // What it is made of rides in the normal's length (the shader takes it out).
+            verts.extend(normals[i].map(|x| x * (1.0 + f32::from(stuff[i]))));
             verts.extend(colors[i]);
         }
         let map_buf = upload(&gl, GL::ARRAY_BUFFER, &verts, GL::STATIC_DRAW)?;

@@ -390,6 +390,8 @@ struct VOut {
     @builtin(position) clip: vec4<f32>, @location(0) normal: vec3<f32>, @location(1) color: vec3<f32>,
     @location(2) world: vec3<f32>, @location(3) light: vec4<f32>,
     @location(4) map: f32, // 1 for the map itself (drawn unmoved), 0 for what moves
+    // What the map is made of (`rr_format::material`), riding in its normals' length.
+    @location(5) @interpolate(flat) mat: f32,
 };
 
 // A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
@@ -424,6 +426,7 @@ fn placed(v: VIn) -> mat4x4<f32> {
     o.normal = normalize((m * vec4<f32>(v.normal, 0.0)).xyz);
     o.color = recolour(v.color, vec2<f32>(v.m0.w, v.m1.w));
     o.map = select(0.0, 1.0, all(m[0] == vec4<f32>(1.0, 0.0, 0.0, 0.0)) && all(v.m3 == vec4<f32>(0.0, 0.0, 0.0, 1.0)));
+    o.mat = select(0.0, max(floor(length(v.normal) - 0.5), 0.0), o.map > 0.5);
     return o;
 }
 
@@ -463,6 +466,59 @@ fn surface(p: vec3<f32>, n: vec3<f32>, far: f32, col: vec3<f32>) -> f32 {
     return 1.0 + broad + fine;
 }
 
+// Patterns for what things are made of (see the WebGL player's shader for the same).
+fn h21(p: vec2<f32>) -> f32 { return fract(sin(dot(p, vec2<f32>(127.1, 311.7))) * 43758.5453); }
+fn groove(x: f32, w: f32) -> f32 { return 1.0 - smoothstep(w * 0.5, w, abs(fract(x + 0.5) - 0.5)); }
+fn fade(size: f32, px: f32) -> f32 { return clamp(1.0 - px * 3.0 / size, 0.0, 1.0); }
+fn near_colour(c: vec3<f32>, k: vec3<f32>) -> bool { return all(abs(c - k) < vec3<f32>(0.003)); }
+fn along(p: vec3<f32>, n: vec3<f32>) -> f32 { let t = normalize(vec2<f32>(-n.z, n.x) + vec2<f32>(1e-5, 0.0)); return dot(p.xz, t); }
+fn bricks(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, px: f32, h: f32, l: f32, mortar: f32, vary: f32) -> vec3<f32> {
+    let row = floor(p.y / h);
+    let u = along(p, n) / l + 0.5 * (row - 2.0 * floor(row / 2.0));
+    let k = fade(h, px);
+    let m = max(groove(p.y / h, 0.14), groove(u, 0.07));
+    let own = (h21(vec2<f32>(floor(u), row)) - 0.5) * vary;
+    return c * (1.0 + own * k) * mix(1.0, mortar, m * k);
+}
+fn asphalt(c: vec3<f32>, p: vec3<f32>, px: f32) -> vec3<f32> {
+    let k = fade(0.15, px);
+    let grain = (noise3(p * 13.0) - 0.5) * 0.22 * k;
+    let patch_ = (noise3(p * vec3<f32>(0.09, 0.0, 0.09)) - 0.5) * 0.2;
+    let crack = (1.0 - smoothstep(0.004, 0.009, abs(noise3(p * vec3<f32>(1.6, 0.0, 1.6) + 7.0) - 0.5)))
+        * smoothstep(0.62, 0.7, noise3(p * vec3<f32>(0.35, 0.0, 0.35) + 3.0));
+    return c * (1.0 + grain + patch_) * mix(1.0, 0.72, crack * fade(0.25, px));
+}
+fn materials(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, m0: f32, px: f32) -> vec3<f32> {
+    var m = m0;
+    let upright = abs(n.y) < 0.35;
+    if (m < 0.5) {
+        if (near_colour(c, vec3<f32>(0.56, 0.54, 0.5)) && upright) { return bricks(c, p, n, px, 0.12, 0.3, 0.72, 0.16); }
+        if (near_colour(c, vec3<f32>(0.2, 0.2, 0.22)) && n.y > 0.5) { return asphalt(c, p, px); }
+        if (near_colour(c, vec3<f32>(0.82, 0.66, 0.48))) { m = 3.0; } else { return c; }
+    }
+    if (m < 1.5) { return c * (1.0 + (noise3(p * 9.0) - 0.5) * 0.18 * fade(0.2, px)); }
+    if (m < 2.5) { return asphalt(c, p, px); }
+    if (m < 3.5) {
+        let stain = (noise3(p * vec3<f32>(0.6, 0.22, 0.6)) - 0.5) * 0.16;
+        return c * (1.0 + stain + (noise3(p * 7.0) - 0.5) * 0.08 * fade(0.2, px));
+    }
+    if (m < 4.5) {
+        if (n.y > 0.97 || n.y < 0.15) { return c * (1.0 + (noise3(p * 11.0) - 0.5) * 0.2 * fade(0.15, px)); }
+        let t = normalize(cross(vec3<f32>(0.0, 1.0, 0.0), n));
+        let row = floor(p.y / 0.2);
+        let u = dot(p, t) / 0.4 + 0.5 * (row - 2.0 * floor(row / 2.0));
+        let k = fade(0.2, px);
+        let own = (h21(vec2<f32>(floor(u), row)) - 0.5) * 0.22;
+        let edge = groove(p.y / 0.2, 0.22);
+        let side = groove(u, 0.08);
+        return c * (1.0 + own * k) * mix(1.0, 0.62, edge * k) * mix(1.0, 0.8, side * k);
+    }
+    if (m < 5.5) { if (upright) { return bricks(c, p, n, px, 0.3, 0.6, 0.82, 0.08); } return c; }
+    if (m < 6.5) { return c * (1.0 + (noise3(p * 2.4) - 0.5) * 0.45 + (noise3(p * 8.0) - 0.5) * 0.25 * fade(0.15, px)); }
+    if (m < 7.5) { return c * (1.0 + (noise3(vec3<f32>(p.x * 7.0, p.y * 0.7, p.z * 7.0)) - 0.5) * 0.4 * fade(0.1, px)); }
+    return c;
+}
+
 // Light from the nearest street lamps (none by day: their strengths are 0).
 fn lamplight(n: vec3<f32>, world: vec3<f32>) -> vec3<f32> {
     var sum = 0.0;
@@ -490,6 +546,9 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fs(i: VOut) -> @location(0) vec4<f32> {
+    // How many metres a pixel covers here (worked out before anything branches).
+    let fw = fwidth(i.world);
+    let px = max(fw.x, max(fw.y, fw.z));
     let water = is_water(i.color);
     var n = normalize(i.normal);
     if (water) { n = waves(i.world); }
@@ -500,7 +559,15 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
     if (i.map > 0.5 && g.ground.w > 0.5) {
         base = base * surface(i.world, n, length(i.world - g.eye.xyz), i.color);
     }
+    if (g.ground.w > 0.5) { base = materials(base, i.world, n, i.mat, px); }
     var c = base * (around + d * lit * g.sun_colour.xyz + lamplight(n, i.world));
+    // Glass: the sky in it, more at a low look, and the sun's glint.
+    if (i.mat > 7.5 && g.ground.w > 0.5) {
+        let to_eye = normalize(g.eye.xyz - i.world);
+        let fres = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
+        c = mix(c, g.sky_horizon.xyz * 0.8, 0.12 + 0.45 * fres);
+        c = c + g.sun_colour.xyz * pow(max(dot(reflect(-g.sun.xyz, n), to_eye), 0.0), 90.0) * lit * 1.5;
+    }
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(i.color.r, max(i.color.g, i.color.b)) > 1.0) {
         if (g.lamp_colour.w > 0.5) {
@@ -828,8 +895,10 @@ impl App {
         let map = rr_format::decode(&map_rrm).map_err(|e| JsValue::from_str(&e))?;
         let normals = rr_format::normals(&map);
         let mut colors = vec![[0.8f32; 3]; map.positions.len()];
+        let mut stuff = vec![0u8; map.positions.len()];
         for g in &map.groups {
             colors[g.first as usize..(g.first + g.count) as usize].fill(g.color);
+            stuff[g.first as usize..(g.first + g.count) as usize].fill(g.material);
         }
         // Triangles sorted into pieces, so a frame draws only the pieces in view.
         let (sorted, pieces) = rr_play::pieces::Pieces::sort(&map.positions, &map.indices);
@@ -837,7 +906,8 @@ impl App {
             .iter()
             .map(|&i| Vertex {
                 pos: map.positions[i as usize],
-                normal: normals[i as usize],
+                // What it is made of rides in the normal's length (the shader takes it out).
+                normal: normals[i as usize].map(|x| x * (1.0 + f32::from(stuff[i as usize]))),
                 color: colors[i as usize],
             })
             .collect();
