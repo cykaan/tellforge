@@ -90,7 +90,18 @@ L. **A real programming language**: besides the rules ("anahtarı alınca kapı 
      log. See measurement 90.
    - step 5 (done 2026-12-19): the character's moves made in kımıltı played from code
      (`hareket("selam")`, `hareketler()`). See measurement 91.
-   - next: functions shared between games (a library), stepping through code line by line.
+   - step 6 (done 2026-12-19): libraries (code saved by name in the browser, `kullan ad` in any
+     game, carried inside the game so files and links take it along); the lines run, with the
+     values given, followed step by step in the 🐞 panel. See measurement 92.
+   - L is done for now: what comes next is L2 (all of kımıltı's motion), then M.
+L2. **All of kımıltı's motion in the engine** (asked for on 2026-12-19, after L, before M):
+   - **Moving things:** what kımıltı moves that is not a body (`döndür`, `git`, `ölçekle`, paths,
+     hinges): a windmill turning, a door swinging, a car or a bird along its path. Today a
+     `.kimilti` look is drawn still.
+   - **The character reacts by itself:** `sarsıl` when hit, `öl` when the game is lost, and moves
+     that do something in the game (`çömel` hides, `savun` takes less).
+   - **Horses and wolves:** kımıltı's beasts (`yürü`, `tırıs`, `koş`, `saldır`, `şahlan`, …) in the
+     crowd and as characters to play.
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
    hinges, a chain); a ragdoll whose trunk bends too.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),

@@ -218,6 +218,8 @@ pub struct Seen {
     pub keys: Vec<String>,
     /// Where the walkers are (x, y, z), for the game's own code.
     pub walkers: Vec<[f32; 3]>,
+    /// The debug panel is open: the code keeps the lines it runs, to show there.
+    pub debug: bool,
 }
 
 /// The game's own things and rules.
@@ -529,7 +531,7 @@ impl Script {
                 let prog = crate::code::Program::parse(&all[k + 1..].join("\n"), 1)?;
                 for (i, (w, at)) in prog.events.iter().enumerate() {
                     s.rules.push(Rule {
-                        when: when(w).map_err(|e| format!("kod satır {at}: {e}"))?,
+                        when: when(w).map_err(|e| format!("{}: {e}", prog.line_name(*at)))?,
                         then: vec![Do::Code(i)],
                         fired: false,
                         next: 0.0,
@@ -748,6 +750,9 @@ impl Script {
             knocked: self.knocked,
             knocked_now: seen.knocked,
         };
+        if let Some(p) = &mut self.code {
+            p.tracing = seen.debug;
+        }
         let mut code = Code {
             prog: &mut self.code,
             things: &self.things,
@@ -1018,6 +1023,13 @@ impl Script {
                 "{n} = {} (kural)\n",
                 fill(&format!("{{{n}}}"), &[(n.clone(), *v)])
             ));
+        }
+        if !p.trace.is_empty() {
+            s.push_str("— adımlar —\n");
+            for l in p.trace.iter().rev().take(16).rev() {
+                s.push_str(l);
+                s.push('\n');
+            }
         }
         if !self.log.is_empty() {
             s.push_str("— yaz —\n");

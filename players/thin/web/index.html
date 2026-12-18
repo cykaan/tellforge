@@ -448,12 +448,19 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     progPh: pick3('altın = 0\nolay aldı anahtar {\n    altın += 10\n    söyle("Altın: " + altın)\n    eğer altın >= 20 { göster("kapı") }\n}',
       'gold = 0\nwhen took anahtar {\n    gold += 10\n    say("Gold: " + gold)\n    if gold >= 20 { show("kapı") }\n}',
       'золото = 0\nподія взято anahtar {\n    золото += 10\n    скажи("Золото: " + золото)\n    якщо золото >= 20 { показати("kapı") }\n}'),
-    progHelp: pick3('Kendi kodun. Değer ver: x = 5, x += 1. Yazı: "merhaba". Liste: [1, 2, 3] (ilki l[1]). Koşul: eğer … { } değilse { }. Döngü: iken … { }, her x içinde aralık(1, 10) { }. Fonksiyon: fonk ad(a, b) { dön a + b }. Olay: olay aldı X { }, olay ulaştı X { }, olay her 5 { }, olay puan >= 10 { }. Sonra: sonra 2 { … } (2 saniye sonra). Tuş: olay tuş e { }, eğer tuş("boşluk") { }. Ekranda: ekran("Altın", altın). Yer: konum("X"), konumum(), taşı("X", x, y, z). Yaratma: yarat("altın1", "eşya", x, y, z), ışınla(x, y, z), eşyalar(), yerler(). Yayalar: yayalar(), yaya(1), en_yakın_yaya(), yürüt(1, x, z). Hata ayıklama: yaz(…) günlüğe yazar, dur() oyunu o satırda durdurur (🐞 panelde değerler görünür). Oyun: söyle(…), göster("X"), gizle("X"), kazan(), kaybet(), can(1), süre(30), kovalayan(3), patlat("X"), çal("ses"), uzaklık("X"), çantada("X"), zaman(). Ayrıca: uzunluk, ekle, çıkar, içerir, rastgele(1, 6), yuvarla, en_az, en_çok, yazı, sayı. Kuralların sayıları (puan) kodda da aynıdır. # ile not düşülür.',
+    progHelp: pick3('Kendi kodun. Değer ver: x = 5, x += 1. Yazı: "merhaba". Liste: [1, 2, 3] (ilki l[1]). Koşul: eğer … { } değilse { }. Döngü: iken … { }, her x içinde aralık(1, 10) { }. Fonksiyon: fonk ad(a, b) { dön a + b }. Olay: olay aldı X { }, olay ulaştı X { }, olay her 5 { }, olay puan >= 10 { }. Sonra: sonra 2 { … } (2 saniye sonra). Tuş: olay tuş e { }, eğer tuş("boşluk") { }. Ekranda: ekran("Altın", altın). Yer: konum("X"), konumum(), taşı("X", x, y, z). Yaratma: yarat("altın1", "eşya", x, y, z), ışınla(x, y, z), eşyalar(), yerler(). Yayalar: yayalar(), yaya(1), en_yakın_yaya(), yürüt(1, x, z). Hata ayıklama: yaz(…) günlüğe yazar, dur() oyunu o satırda durdurur (🐞 panelde değerler görünür). Kütüphane: ortak fonksiyonlarını aşağıdan ad verip kaydet, başka oyunda en üste kullan ad yaz. Oyun: söyle(…), göster("X"), gizle("X"), kazan(), kaybet(), can(1), süre(30), kovalayan(3), patlat("X"), çal("ses"), uzaklık("X"), çantada("X"), zaman(). Ayrıca: uzunluk, ekle, çıkar, içerir, rastgele(1, 6), yuvarla, en_az, en_çok, yazı, sayı. Kuralların sayıları (puan) kodda da aynıdır. # ile not düşülür.',
       'Your own code. Values: x = 5, x += 1. Text: "hello". Lists: [1, 2, 3] (the first is l[1]). If: if … { } else { }. Loops: while … { }, for x in range(1, 10) { }. Functions: fn name(a, b) { return a + b }. Events: when took X { }, when reached X { }, when every 5 { }, when score >= 10 { }. Later: after 2 { … }. Keys: when key e { }, if key("space") { }. On screen: screen("Gold", gold). Places: position("X"), me(), move("X", x, y, z). Making: make("gold1", "item", x, y, z), teleport(x, y, z), items(), places(). Walkers: walkers(), walker(1), nearest_walker(), send(1, x, z). Debugging: print(…) writes to the log, stop() stops the game at that line (the 🐞 panel shows the values). The game: say(…), show("X"), hide("X"), win(), lose(), lives(1), time(30), chasers(3), explode("X"), play("sound"), distance("X"), has("X"), clock(). Also: len, push, remove, contains, random(1, 6), round, min, max, text, number. The rules\' numbers (score) are the same in the code. # starts a note.',
       'Твій власний код. Значення: x = 5, x += 1. Текст: "привіт". Списки: [1, 2, 3] (перший — l[1]). Умова: якщо … { } інакше { }. Цикли: поки … { }, для x в діапазон(1, 10) { }. Функції: функ назва(a, b) { повернути a + b }. Події: подія взято X { }, подія досягнуто X { }, подія кожні 5 { }. Потім: потім 2 { … }. Клавіші: подія клавіша e { }, клавіша("space"). На екрані: екран("Золото", золото). Місце: місце("X"), я(), перемістити("X", x, y, z). Гра: скажи(…), показати("X"), сховати("X"), перемога(), поразка(), життя(1), час(30), відстань("X"). # — примітка.'),
     progUse: pick3('✔ Kodu dene ve kullan', '✔ Check and use the code', '✔ Перевірити й застосувати'),
     progOk: n => pick3(`Kod hazır (${n} satır). Oyna'ya basınca çalışır.`, `The code is ready (${n} lines). It runs when you play.`, `Код готовий (${n} рядків). Запрацює в грі.`),
     progBad: e => pick3(`Kodda bir yanlış var: ${e}`, `Something is wrong in the code: ${e}`, `У коді помилка: ${e}`),
+    lib: pick3('📚 Kütüphane', '📚 Library', '📚 Бібліотека'),
+    libNone: pick3('Bu tarayıcıda henüz kütüphane yok. Bir kodu ad verip kaydedersen bütün oyunlarında "kullan ad" ile kullanabilirsin.', 'No library in this browser yet. Save some code with a name and use it in all your games with "use name".', 'У цьому браузері ще немає бібліотек. Збережи код з назвою й використовуй його в усіх іграх: "використати назва".'),
+    libName: pick3('kütüphane adı (tek kelime)', 'library name (one word)', 'назва бібліотеки (одне слово)'),
+    libSave: pick3('💾 Bu kodu kütüphaneye kaydet', '💾 Save this code as a library', '💾 Зберегти код як бібліотеку'),
+    libSaved: n => pick3(`📚 ${n} kaydedildi. Başka oyunlarda "kullan ${n}" yaz.`, `📚 ${n} saved. In other games write "use ${n}".`, `📚 ${n} збережено. В інших іграх пиши "використати ${n}".`),
+    libUse: pick3('＋ kullan', '＋ use', '＋ використати'), libDel: pick3('Sil', 'Delete', 'Видалити'),
+    libBad: pick3('Ad tek kelime olmalı (harf, rakam, _).', 'The name must be one word (letters, digits, _).', 'Назва має бути одним словом (літери, цифри, _).'),
     progNone: pick3('Kod silindi.', 'The code was removed.', 'Код прибрано.'),
     addRule: pick3('+ Kuralı ekle', '+ Add the rule', '+ Додати правило'), done: pick3('Tamam', 'Done', 'Готово'),
     put: (g, n) => pick3(`${g ? 'Taş' : 'Kovalayan'} kondu (${n}). Devam et ya da başka bir şey seç.`, `${g ? 'Gem' : 'Chaser'} placed (${n}). Go on, or pick something else.`, `${g ? 'Камінець' : 'Переслідувача'} поставлено (${n}). Продовжуй або вибери інше.`),
@@ -1177,7 +1184,31 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // The game's own code: everything after a line "kod" (rr_play::code), kept as written.
     const scriptLines = String(plan.script || '').split('\n');
     const codeAt = scriptLines.findIndex(l => ['kod', 'code', 'код'].includes(l.trim()));
-    let prog = codeAt >= 0 ? scriptLines.slice(codeAt + 1).join('\n').replace(/\s+$/, '') : '';
+    // The libraries the game has with it come after its own code (rr_play::code::library_head).
+    const LIB_HEAD = /^\s*(kütüphane|library|бібліотека)\s+(\S+)\s*$/;
+    const codeLines = codeAt >= 0 ? scriptLines.slice(codeAt + 1) : [];
+    const libAt = codeLines.findIndex(l => LIB_HEAD.test(l));
+    let prog = (libAt >= 0 ? codeLines.slice(0, libAt) : codeLines).join('\n').replace(/\s+$/, '');
+    const carried = {};
+    for (let k = libAt, name = null; k >= 0 && k < codeLines.length; k++) {
+      const h = LIB_HEAD.exec(codeLines[k]);
+      if (h) { name = h[2]; carried[name] = []; } else carried[name].push(codeLines[k]);
+    }
+    for (const n in carried) carried[n] = carried[n].join('\n').replace(/\s+$/, '');
+    // This browser's libraries ("rr-library"), and the ones a piece of code uses (with theirs).
+    const library = () => { try { const l = JSON.parse(localStorage.getItem('rr-library') || '{}'); return l && typeof l === 'object' ? l : {}; } catch (e) { return {}; } };
+    const usedBy = text => [...String(text).matchAll(/^\s*(?:kullan|use|використати)\s+["']?([^\s"']+)/gmu)].map(m => m[1]);
+    const libSections = text => {
+      const have = library(), out = [], seen = new Set(), todo = usedBy(text);
+      while (todo.length) {
+        const n = todo.shift();
+        if (seen.has(n)) continue; seen.add(n);
+        const t = have[n] !== undefined ? have[n] : carried[n];
+        if (t === undefined) continue;
+        out.push(`kütüphane ${n}`, t); todo.push(...usedBy(t));
+      }
+      return out;
+    };
     for (const line of codeAt >= 0 ? scriptLines.slice(0, codeAt) : scriptLines) {
       const w = line.trim().split(/\s+/);
       if (w[0] === 'thing') {
@@ -1482,9 +1513,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const codePanel = box => {
       // A code editor: the text in a box of its own, drawn again underneath in colours with its
       // line numbers (the words of rr_play::code), the line with a mistake in red.
-      const KW = new Set(['eğer', 'değilse', 'iken', 'her', 'içinde', 'fonk', 'dön', 'kır', 'devam', 've', 'veya', 'değil', 'doğru', 'yanlış', 'yok', 'olay', 'sonra',
-        'if', 'else', 'while', 'for', 'in', 'fn', 'return', 'break', 'continue', 'and', 'or', 'not', 'true', 'false', 'none', 'on', 'when', 'after',
-        'якщо', 'інакше', 'поки', 'для', 'в', 'функ', 'повернути', 'перервати', 'продовжити', 'і', 'або', 'не', 'так', 'ні', 'нічого', 'подія', 'коли', 'потім']);
+      const KW = new Set(['eğer', 'değilse', 'iken', 'her', 'içinde', 'fonk', 'dön', 'kır', 'devam', 've', 'veya', 'değil', 'doğru', 'yanlış', 'yok', 'olay', 'sonra', 'kullan',
+        'if', 'else', 'while', 'for', 'in', 'fn', 'return', 'break', 'continue', 'and', 'or', 'not', 'true', 'false', 'none', 'on', 'when', 'after', 'use',
+        'якщо', 'інакше', 'поки', 'для', 'в', 'функ', 'повернути', 'перервати', 'продовжити', 'і', 'або', 'не', 'так', 'ні', 'нічого', 'подія', 'коли', 'потім', 'використати']);
       const esc = t => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
       const paint = line => line.replace(/(#.*$|\/\/.*$)|("(?:[^"\\]|\\.)*"?|'(?:[^'\\]|\\.)*'?)|(\d+(?:\.\d+)?)|([\p{L}_][\p{L}\p{N}_]*)(\s*\()?|([^"'#\d\p{L}_]+)/gu,
         (m, note, text, num, word, call, other) => note ? `<i class="c-n">${esc(note)}</i>` : text ? `<i class="c-t">${esc(text)}</i>` : num ? `<i class="c-d">${num}</i>`
@@ -1528,9 +1559,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (!text.trim()) { prog = ''; coding = false; say(L.progNone); tools(); return; }
         const known = things.map(t => `thing ${t.name} ${t.kind === 'person' ? 'zone' : t.kind} 0 0 0 shown${t.kind === 'person' ? ' person' : ''}`);
         let wrong = '';
-        try { const m = await import('./rr.js'); wrong = m.check_rules ? m.check_rules([...known, ...rules, 'kod', text].join('\n')) : ''; } catch (e) { wrong = ''; }
+        try { const m = await import('./rr.js'); wrong = m.check_rules ? m.check_rules([...known, ...rules, 'kod', text, ...libSections(text)].join('\n')) : ''; } catch (e) { wrong = ''; }
         if (wrong) {
-          const n = /kod satır (\d+)/.exec(wrong);
+          const n = /^kod satır (\d+)/.exec(wrong);
           bad = n ? +n[1] : 0; draw();
           if (bad) { const el = under.children[bad - 1]; if (el) area.scrollTop = Math.max(0, el.offsetTop - 60); }
           say(L.progBad(wrong)); return;
@@ -1539,6 +1570,40 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         tools(); say(L.progOk(text.split('\n').length));
       }));
       box.append(button(L.cancel, () => { coding = false; say(L.editSay); tools(); }));
+      // Libraries: code kept in this browser by name, for every game ("kullan ad").
+      const libBox = document.createElement('div');
+      libBox.id = 'libs'; libBox.style.cssText = 'flex:1 1 100%;display:flex;flex-wrap:wrap;gap:6px;align-items:center;border-top:1px solid #3b4d6b;padding-top:8px';
+      const showLibs = () => {
+        libBox.innerHTML = '';
+        const head = document.createElement('b'); head.textContent = L.lib; head.style.cssText = 'flex:1 1 100%';
+        libBox.append(head);
+        const have = library(), names = Object.keys(have).sort();
+        if (!names.length) { const n = document.createElement('small'); n.textContent = L.libNone; n.style.color = '#9aa8bd'; libBox.append(n); }
+        for (const n of names) {
+          const row = document.createElement('span'); row.className = 'lib';
+          row.style.cssText = 'display:inline-flex;gap:4px;align-items:center;background:#16233a;border-radius:8px;padding:2px 2px 2px 8px';
+          row.append(n + ' ', button(L.libUse, () => {
+            if (!usedBy(area.value).includes(n)) { area.value = `kullan ${n}\n` + area.value; draw(); }
+          }), button(L.libDel, () => {
+            const l = library(); delete l[n];
+            try { localStorage.setItem('rr-library', JSON.stringify(l)); } catch (e) {}
+            showLibs();
+          }));
+          libBox.append(row);
+        }
+        const name = document.createElement('input');
+        name.id = 'lib-name'; name.placeholder = L.libName;
+        name.style.cssText = 'min-height:40px;border-radius:10px;background:#121b2b;color:#fff;border:1px solid #5d6b82;padding:0 10px;font:14px system-ui,sans-serif';
+        libBox.append(name, button(L.libSave, () => {
+          const n = name.value.trim();
+          if (!/^[\p{L}\p{N}_]+$/u.test(n)) return say(L.libBad);
+          const l = library(); l[n] = area.value.replace(/\s+$/, '');
+          try { localStorage.setItem('rr-library', JSON.stringify(l)); } catch (e) {}
+          say(L.libSaved(n)); showLibs();
+        }));
+      };
+      showLibs();
+      box.append(libBox);
     };
     // Rules: as chosen; with none, the same as a told story would make (see describe::story).
     // The game as it stands in the editor, as the player takes it.
@@ -1563,7 +1628,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const next = { ...plan, edit: false };
       let goal = plan.goal ? { ...plan.goal } : null;
       if (things.length || prog.trim()) {
-        next.script = [...lines, ...rs, ...(prog.trim() ? ['kod', prog] : [])].join('\n') + '\n';
+        next.script = [...lines, ...rs, ...(prog.trim() ? ['kod', prog, ...libSections(prog)] : [])].join('\n') + '\n';
         goal = goal || { collect: 0, time: null, lives: null };
       }
       if (gems.length) {
