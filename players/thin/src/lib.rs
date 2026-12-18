@@ -32,6 +32,10 @@ const BUILT_MOST: usize = 400;
 const LIDS_MOST: usize = 64 * 40 * 27;
 
 /// A mesh (`vertices`) with room for `most` copies.
+/// Running into a wall built in the editor faster than this (metres per second), the car breaks
+/// through it.
+const WALL_BREAKS: f32 = 6.0;
+
 fn effect_from(device: &wgpu::Device, vertices: &[f32], most: usize) -> Effect {
     Effect {
         vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -625,6 +629,9 @@ struct App {
     lamps: Option<(rr_play::lamps::Lamps, Effect, u32)>,
     /// Bits of things broken (a lamp's glass, a car's paint), with a box mesh for each kind.
     debris: (rr_play::debris::Debris, Vec<(Effect, u32)>),
+    /// Which cells could be walked on before anything was built: the walkers' and the
+    /// character's (to open again where a built wall is broken through).
+    built_open: (Vec<bool>, Vec<bool>),
     /// The game's rules and the gems' mesh, and what happened in the last step.
     /// Cars on the roads, and their meshes (one for each paint).
     traffic: Option<(rr_play::traffic::Traffic, Vec<(Effect, u32)>)>,
@@ -1566,6 +1573,7 @@ impl App {
             detail: cfg.detail,
             lamps,
             debris: (rr_play::debris::Debris::default(), debris_parts),
+            built_open: (Vec::new(), Vec::new()),
             game,
             marks,
             mark_count: 0,
@@ -1934,6 +1942,11 @@ impl App {
         };
         self.built = rr_play::built::parse(&flat);
         self.built_blocked = self.built_blocked.min(self.built.len());
+        self.apply_built();
+    }
+
+    /// Draws `built` and puts its new pieces in the way (all after `built_blocked`).
+    fn apply_built(&mut self) {
         let mesh = rr_play::built::shape_mesh(&self.built, rr_play::built::SHAPE_FLOATS);
         let mesh = &mesh[..];
         self.hills.1 = (mesh.len() / 9) as u32;
@@ -1984,6 +1997,15 @@ impl App {
                 .collect();
             self.built_blocked = self.built.len();
             if !rects.is_empty() {
+                // What could be walked on before anything was built, to open again where a
+                // wall is broken through.
+                if self.built_open.1.is_empty() {
+                    self.built_open.1 = ground.open_cells();
+                    self.built_open.0 = self
+                        .walkers
+                        .ground()
+                        .map_or(Vec::new(), rr_nav::NavGrid::open_cells);
+                }
                 self.walkers.block(&rects);
                 let cells: usize = dry
                     .iter()
@@ -1995,6 +2017,39 @@ impl App {
                 ));
             }
         }
+    }
+
+    /// Built wall `k` is broken through near `at` by the car: a hole a car wide, its bits flying
+    /// along `vel`, the way through it open to the walkers and the character.
+    fn break_wall(&mut self, k: usize, at: [f32; 2], vel: [f32; 2]) {
+        let Some(wall) = self.built.get(k).copied() else {
+            return;
+        };
+        let (left, mid) = wall.broken(at, 3.4);
+        self.built.remove(k);
+        self.built.extend(left);
+        self.built_blocked = self.built.len();
+        let still = |water: bool, all: &[rr_play::built::Piece]| -> Vec<[f32; 4]> {
+            all.iter()
+                .filter(|p| water || !rr_play::built::is_water(p))
+                .flat_map(|p| p.rects_among(all))
+                .collect()
+        };
+        let (lo, hi) = ([mid[0] - 2.6, mid[1] - 2.6], [mid[0] + 2.6, mid[1] + 2.6]);
+        let mut opened = 0;
+        if let Some(g) = self.walkers.ground_mut() {
+            opened += g.reopen(lo, hi, &self.built_open.0, &still(true, &self.built));
+        }
+        if let Some((_, ground, _)) = &mut self.hero {
+            opened += ground.reopen(lo, hi, &self.built_open.1, &still(false, &self.built));
+        }
+        let at3 = Vec3::new(mid[0], wall.a.y + wall.height * 0.4, mid[1]);
+        let v = Vec3::new(vel[0], 0.0, vel[1]) * 0.6;
+        self.debris
+            .0
+            .burst(at3, v, 26, rr_play::debris::WALL, 0.22, 3.5);
+        log(&format!("rr-wall opened={opened}"));
+        self.apply_built();
     }
 
     fn block_solids(&mut self) {
@@ -2161,6 +2216,8 @@ impl App {
         self.walkers
             .update(((now_ms - self.start) / 1000.0) as f32, dt);
         let mut hero_guest = None;
+        // A built wall the car broke: which, where, how fast the car went.
+        let mut broke = None;
         if let Some(s) = &mut self.streak {
             s.2 -= dt;
             if s.2 <= 0.0 {
@@ -2269,7 +2326,23 @@ impl App {
                 self.hero_was = Some(hero.pos);
             } else if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
                 let (gas, steer) = rr_play::traffic::whole(input.ahead, input.right);
+                let before = t.cars[i].ride.vel;
                 let bumped = t.drive(i, dt, gas, steer, input.run, ground);
+                // Hard into a wall built in the editor: it breaks through.
+                if bumped > WALL_BREAKS {
+                    let c = &t.cars[i];
+                    let (s, co) = c.yaw.sin_cos();
+                    let reach = rr_play::traffic::LENGTH / 2.0 + 0.5;
+                    let front = [c.pos[0] + s * reach, c.pos[1] + co * reach];
+                    if let Some(k) = self
+                        .built
+                        .iter()
+                        .position(|p| p.wall_gap(front).is_some_and(|g| g < 0.6))
+                    {
+                        t.cars[i].ride.vel = [before[0] * 0.55, before[1] * 0.55];
+                        broke = Some((k, front, before));
+                    }
+                }
                 // What it breaks: lamps in its way, its own paint and lights in a crash.
                 let began = t.cars[i].ride.rolling() && !self.rolled.0;
                 let (knocked, crashed) = rr_play::debris::car_breaks(
@@ -2451,6 +2524,12 @@ impl App {
                 // The crowd makes way for the character (from the next step on).
                 self.hero_was = Some(hero.pos);
                 hero_guest = Some((hero.pos, vel));
+            }
+        }
+        if let Some((k, at, vel)) = broke {
+            self.break_wall(k, at, vel);
+            if let Some(a) = &mut self.audio {
+                a.smash(1.0);
             }
         }
         // Broken bits fly and settle; lamps knocked over fall.
