@@ -781,7 +781,10 @@ impl Crowd {
             let to = [w.pos[0] + v[0] * dt, w.pos[1] + v[1] * dt];
             // Never onto a cell no one can walk on or up a step too high (steering round others
             // can take a walker off its line): stop and find a new way instead.
-            if !g.can_step(w.pos, to) {
+            // (A body thrown fast goes far in a step: all the way must be clear, not a wall
+            // jumped over.)
+            let far = (v[0] * dt).hypot(v[1] * dt) > g.cell * 0.5;
+            if !g.can_step(w.pos, to) || (far && !g.line_clear(w.pos, to)) {
                 w.way.clear();
                 w.next = 0;
                 w.vel = [0.0; 2];
@@ -911,15 +914,21 @@ impl Crowd {
     /// lies `secs` seconds before it walks again (a chaser stops coming meanwhile, and
     /// `KNOCKED_REST` seconds after).
     pub fn knock(&mut self, i: usize, way: [f32; 2], push: f32, secs: f32) {
+        self.knock_over(i, way, push, 0.3, secs);
+    }
+
+    /// As `knock`, the push taking `slide` seconds (a walker thrown through the air goes on as
+    /// long as it flies).
+    pub fn knock_over(&mut self, i: usize, way: [f32; 2], push: f32, slide: f32, secs: f32) {
         if i >= self.walkers.len() {
             return;
         }
-        const SLIDE: f32 = 0.3;
+        let slide_secs = slide.max(0.05);
         if self.down.len() < self.walkers.len() {
             self.down.resize(self.walkers.len(), (0.0, [0.0; 2], 0.0));
         }
-        let v = push / SLIDE;
-        self.down[i] = (secs, [way[0] * v, way[1] * v], SLIDE);
+        let v = push / slide_secs;
+        self.down[i] = (secs, [way[0] * v, way[1] * v], slide_secs);
         self.walkers[i].way.clear();
         self.walkers[i].next = 0;
         if let Some(h) = self.hunt.get_mut(i) {
@@ -1184,6 +1193,31 @@ mod tests {
         c.put(&g, 0, [10.5, 10.5]);
         assert!(g.walkable(g.cell_of(c.walkers[0].pos).unwrap()));
         assert!(dist(c.walkers[0].pos, [10.5, 10.5]) < 1.5);
+    }
+
+    #[test]
+    fn a_thrown_walker_stops_at_a_wall_not_past_it() {
+        let mut heights = vec![0.0; 1600];
+        // A wall one cell thick across x = 30.
+        for z in 0..40 {
+            heights[z * 40 + 30] = f32::NAN;
+        }
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 40,
+            h: 40,
+            max_step: 0.5,
+            heights,
+        };
+        let mut c = Crowd::new(&g, &[[20.5, 20.5]], 1.4, 3);
+        c.step(&g, 0.1);
+        c.knock_over(0, [1.0, 0.0], 30.0, 1.5, 4.0);
+        for _ in 0..30 {
+            c.step(&g, 0.1);
+        }
+        let x = c.walkers[0].pos[0];
+        assert!(x > 25.0 && x < 30.0, "{x}");
     }
 
     #[test]

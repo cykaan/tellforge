@@ -2294,7 +2294,7 @@ impl App {
                         && !self.walkers.is_animal(k)
                         && let Some(way) = t.runs_over(i, *w)
                     {
-                        self.walkers.knock(k, way, 2.0 + c.speed.abs() * 0.3);
+                        self.walkers.throw(k, way, c.speed.abs());
                         hits += 1;
                         if let Some(a) = &mut self.audio {
                             a.bump([w[0], hero.y, w[1]], 1.0);
