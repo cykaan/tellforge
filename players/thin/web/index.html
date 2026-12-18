@@ -435,9 +435,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     progPh: pick3('altın = 0\nolay aldı anahtar {\n    altın += 10\n    söyle("Altın: " + altın)\n    eğer altın >= 20 { göster("kapı") }\n}',
       'gold = 0\nwhen took anahtar {\n    gold += 10\n    say("Gold: " + gold)\n    if gold >= 20 { show("kapı") }\n}',
       'золото = 0\nподія взято anahtar {\n    золото += 10\n    скажи("Золото: " + золото)\n    якщо золото >= 20 { показати("kapı") }\n}'),
-    progHelp: pick3('Kendi kodun. Değer ver: x = 5, x += 1. Yazı: "merhaba". Liste: [1, 2, 3] (ilki l[1]). Koşul: eğer … { } değilse { }. Döngü: iken … { }, her x içinde aralık(1, 10) { }. Fonksiyon: fonk ad(a, b) { dön a + b }. Olay: olay aldı X { }, olay ulaştı X { }, olay her 5 { }, olay puan >= 10 { }. Oyun: söyle(…), göster("X"), gizle("X"), kazan(), kaybet(), can(1), süre(30), kovalayan(3), patlat("X"), çal("ses"), uzaklık("X"), çantada("X"), zaman(). Ayrıca: uzunluk, ekle, çıkar, içerir, rastgele(1, 6), yuvarla, en_az, en_çok, yazı, sayı. Kuralların sayıları (puan) kodda da aynıdır. # ile not düşülür.',
-      'Your own code. Values: x = 5, x += 1. Text: "hello". Lists: [1, 2, 3] (the first is l[1]). If: if … { } else { }. Loops: while … { }, for x in range(1, 10) { }. Functions: fn name(a, b) { return a + b }. Events: when took X { }, when reached X { }, when every 5 { }, when score >= 10 { }. The game: say(…), show("X"), hide("X"), win(), lose(), lives(1), time(30), chasers(3), explode("X"), play("sound"), distance("X"), has("X"), clock(). Also: len, push, remove, contains, random(1, 6), round, min, max, text, number. The rules\' numbers (score) are the same in the code. # starts a note.',
-      'Твій власний код. Значення: x = 5, x += 1. Текст: "привіт". Списки: [1, 2, 3] (перший — l[1]). Умова: якщо … { } інакше { }. Цикли: поки … { }, для x в діапазон(1, 10) { }. Функції: функ назва(a, b) { повернути a + b }. Події: подія взято X { }, подія досягнуто X { }, подія кожні 5 { }. Гра: скажи(…), показати("X"), сховати("X"), перемога(), поразка(), життя(1), час(30), відстань("X"). # — примітка.'),
+    progHelp: pick3('Kendi kodun. Değer ver: x = 5, x += 1. Yazı: "merhaba". Liste: [1, 2, 3] (ilki l[1]). Koşul: eğer … { } değilse { }. Döngü: iken … { }, her x içinde aralık(1, 10) { }. Fonksiyon: fonk ad(a, b) { dön a + b }. Olay: olay aldı X { }, olay ulaştı X { }, olay her 5 { }, olay puan >= 10 { }. Sonra: sonra 2 { … } (2 saniye sonra). Tuş: olay tuş e { }, eğer tuş("boşluk") { }. Ekranda: ekran("Altın", altın). Yer: konum("X"), konumum(), taşı("X", x, y, z). Oyun: söyle(…), göster("X"), gizle("X"), kazan(), kaybet(), can(1), süre(30), kovalayan(3), patlat("X"), çal("ses"), uzaklık("X"), çantada("X"), zaman(). Ayrıca: uzunluk, ekle, çıkar, içerir, rastgele(1, 6), yuvarla, en_az, en_çok, yazı, sayı. Kuralların sayıları (puan) kodda da aynıdır. # ile not düşülür.',
+      'Your own code. Values: x = 5, x += 1. Text: "hello". Lists: [1, 2, 3] (the first is l[1]). If: if … { } else { }. Loops: while … { }, for x in range(1, 10) { }. Functions: fn name(a, b) { return a + b }. Events: when took X { }, when reached X { }, when every 5 { }, when score >= 10 { }. Later: after 2 { … }. Keys: when key e { }, if key("space") { }. On screen: screen("Gold", gold). Places: position("X"), me(), move("X", x, y, z). The game: say(…), show("X"), hide("X"), win(), lose(), lives(1), time(30), chasers(3), explode("X"), play("sound"), distance("X"), has("X"), clock(). Also: len, push, remove, contains, random(1, 6), round, min, max, text, number. The rules\' numbers (score) are the same in the code. # starts a note.',
+      'Твій власний код. Значення: x = 5, x += 1. Текст: "привіт". Списки: [1, 2, 3] (перший — l[1]). Умова: якщо … { } інакше { }. Цикли: поки … { }, для x в діапазон(1, 10) { }. Функції: функ назва(a, b) { повернути a + b }. Події: подія взято X { }, подія досягнуто X { }, подія кожні 5 { }. Потім: потім 2 { … }. Клавіші: подія клавіша e { }, клавіша("space"). На екрані: екран("Золото", золото). Місце: місце("X"), я(), перемістити("X", x, y, z). Гра: скажи(…), показати("X"), сховати("X"), перемога(), поразка(), життя(1), час(30), відстань("X"). # — примітка.'),
     progUse: pick3('✔ Kodu dene ve kullan', '✔ Check and use the code', '✔ Перевірити й застосувати'),
     progOk: n => pick3(`Kod hazır (${n} satır). Oyna'ya basınca çalışır.`, `The code is ready (${n} lines). It runs when you play.`, `Код готовий (${n} рядків). Запрацює в грі.`),
     progBad: e => pick3(`Kodda bir yanlış var: ${e}`, `Something is wrong in the code: ${e}`, `У коді помилка: ${e}`),
@@ -615,6 +615,16 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   $('debug-step').onclick = () => { window.RR_STEP = true; setTimeout(debugShow, 50); };
   addEventListener('keydown', e => { if (debugOn && e.code === 'Period' && window.RR_PAUSE) { window.RR_STEP = true; setTimeout(debugShow, 50); } });
   setInterval(debugShow, 250);
+  // The keys held down, for the game's own code (rr_play::script::key_name): lower case, "space"
+  // for the space bar; not while typing in a box.
+  window.RR_KEYS = [];
+  const keyOf = e => e.key === ' ' ? 'space' : String(e.key || '').toLowerCase();
+  addEventListener('keydown', e => {
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target && e.target.tagName) || '')) return;
+    const k = keyOf(e); if (k && !window.RR_KEYS.includes(k)) window.RR_KEYS = [...window.RR_KEYS, k];
+  });
+  addEventListener('keyup', e => { const k = keyOf(e); window.RR_KEYS = window.RR_KEYS.filter(x => x !== k); });
+  addEventListener('blur', () => { window.RR_KEYS = []; });
   const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => {
     try {
       localStorage.setItem('rr-look', [nr ? 'near' : 'far', fl && 'flat', r && 'rough'].filter(Boolean).join('-'));

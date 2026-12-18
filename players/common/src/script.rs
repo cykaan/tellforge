@@ -101,6 +101,8 @@ pub enum When {
     Count(String, Cmp, f32),
     /// Everything in the list at once.
     Both(Vec<When>),
+    /// Each time a key is pressed (its name as `key_name` gives it).
+    Key(String),
 }
 
 /// How a number is compared.
@@ -129,7 +131,7 @@ impl When {
     /// Whether it happens again and again (and so the rule does).
     fn repeats(&self) -> bool {
         match self {
-            When::Every(_) | When::EachKnock => true,
+            When::Every(_) | When::EachKnock | When::Key(_) => true,
             When::Both(w) => w.iter().any(When::repeats),
             _ => false,
         }
@@ -170,6 +172,8 @@ pub enum Do {
     Play(String),
     /// Run the code's event of this number (see `crate::code`).
     Code(usize),
+    /// Move a thing to here (the code's `taşı`).
+    Move(String, Vec3),
 }
 
 /// The number a choice is kept in.
@@ -194,6 +198,8 @@ pub struct Seen {
     /// The game's gems: how many there are, and whether all are taken (they count for `all`).
     pub gems: usize,
     pub gems_taken: bool,
+    /// The keys held down now (see `key_name`).
+    pub keys: Vec<String>,
 }
 
 /// The game's own things and rules.
@@ -213,6 +219,10 @@ pub struct Script {
     blasts: Vec<Vec3>,
     /// The game's own code, if it has any.
     pub code: Option<crate::code::Program>,
+    /// Lines the code puts on the screen (`ekran`): what, and its value.
+    pub screen: Vec<(String, String)>,
+    /// The keys held down the step before (a key event is its going down).
+    keys_before: Vec<String>,
 }
 
 /// What a task asks.
@@ -332,6 +342,21 @@ fn number_name(w: &str) -> Option<String> {
     .then_some(w)
 }
 
+/// A key's name as the page gives it (`KeyboardEvent.key`, lower case, "space" for the space
+/// bar), from how a game may write it.
+pub fn key_name(k: &str) -> String {
+    let k = k.trim().to_lowercase();
+    match k.as_str() {
+        "boşluk" | "space" | "пробіл" | "" => "space".into(),
+        "giriş" | "enter" | "ентер" => "enter".into(),
+        "yukarı" | "up" => "arrowup".into(),
+        "aşağı" | "down" => "arrowdown".into(),
+        "sol" | "left" => "arrowleft".into(),
+        "sağ" | "right" => "arrowright".into(),
+        _ => k,
+    }
+}
+
 fn when(s: &str) -> Result<When, String> {
     // Joined: "took anahtar and puan >= 3".
     let words: Vec<&str> = s.split_whitespace().collect();
@@ -386,6 +411,7 @@ fn when(s: &str) -> Result<When, String> {
             When::Caught
         }
         "after" | "süre" | "sonra" | "через" => When::After(signed(rest)?),
+        "key" | "tuş" | "tuşa" | "клавіша" => When::Key(key_name(&name()?)),
         "knocked" | "devirdi" | "devirince" | "збито" => When::Knocked(signed(rest)? as u32),
         "every" | "her" | "кожні" | "кожен" | "щоразу" => {
             match rest.to_lowercase().as_str() {
@@ -672,7 +698,15 @@ impl Script {
         let all = (items || seen.gems > 0)
             && self.things.iter().all(|t| t.kind != Kind::Item || t.taken)
             && (seen.gems == 0 || seen.gems_taken);
+        let pressed: Vec<String> = seen
+            .keys
+            .iter()
+            .filter(|k| !self.keys_before.contains(k))
+            .cloned()
+            .collect();
+        self.keys_before = seen.keys.clone();
         let ctx = Ctx {
+            pressed: &pressed,
             took: &took,
             reached: &reached,
             all,
@@ -687,9 +721,12 @@ impl Script {
             me,
             bag: &self.bag,
             clock: self.clock,
+            keys: &seen.keys,
+            screen: &mut self.screen,
         };
-        // The code's start, once, before any rule.
+        // The code's start, once, before any rule; then what it put off and is due.
         code.run(None, &mut self.numbers, out);
+        code.wait(dt, &mut self.numbers, out);
         for r in &mut self.rules {
             if r.fired {
                 continue;
@@ -737,6 +774,11 @@ impl Script {
                         t.shown = on;
                     }
                 }
+                Do::Move(n, to) => {
+                    for t in self.things.iter_mut().filter(|t| &t.name == n) {
+                        t.at = *to;
+                    }
+                }
                 // Blown up: gone, with an explosion where it was (once, if it was there).
                 Do::Explode(n) => {
                     for t in self.things.iter_mut().filter(|t| &t.name == n && t.shown) {
@@ -774,6 +816,17 @@ impl Script {
         for (n, v) in &self.numbers {
             out.push(format!("number\t{n}\t{v}"));
         }
+        out.push(format!(
+            "where {}",
+            self.things
+                .iter()
+                .map(|t| format!("{},{},{}", t.at.x, t.at.y, t.at.z))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        for (k, v) in &self.screen {
+            out.push(format!("screen\t{k}\t{v}"));
+        }
         if let Some(p) = &self.code {
             out.extend(p.save_lines());
         }
@@ -783,7 +836,23 @@ impl Script {
     /// Takes up one line made by `save_lines`; an error if it does not fit these rules.
     pub fn load_line(&mut self, line: &str) -> Result<(), String> {
         let bad = || format!("script: {line:?}");
-        if line.starts_with("code") {
+        if let Some(rest) = line.strip_prefix("where") {
+            let each: Vec<&str> = rest.split_whitespace().collect();
+            if each.len() != self.things.len() {
+                return Err("script: another game's things".into());
+            }
+            for (t, e) in self.things.iter_mut().zip(each) {
+                let v: Vec<f32> = e.split(',').filter_map(|x| x.parse().ok()).collect();
+                let [x, y, z] = v[..] else {
+                    return Err(bad());
+                };
+                t.at = Vec3::new(x, y, z);
+            }
+        } else if let Some(rest) = line.strip_prefix("screen\t") {
+            let (k, v) = rest.split_once('\t').ok_or_else(bad)?;
+            self.screen.retain(|l| l.0 != k);
+            self.screen.push((k.to_string(), v.to_string()));
+        } else if line.starts_with("code") {
             let p = self.code.as_mut().ok_or("script: code from another game")?;
             if !p.load_line(line)? {
                 return Err(bad());
@@ -901,6 +970,14 @@ impl Script {
             s.push_str(&format!(
                 "v {k} {}\n",
                 fill(&format!("{{{k}}}"), &[(k.clone(), *v)])
+            ));
+        }
+        // The code's own lines; spaces kept apart from the line's own (no-break ones).
+        for (k, v) in &self.screen {
+            s.push_str(&format!(
+                "v {} {}\n",
+                k.replace(' ', "\u{a0}"),
+                v.replace(' ', "\u{a0}")
             ));
         }
         for b in &self.bag {
@@ -1052,30 +1129,54 @@ struct Code<'a> {
     me: Vec3,
     bag: &'a [String],
     clock: f32,
+    keys: &'a [String],
+    screen: &'a mut Vec<(String, String)>,
 }
 
 impl Code<'_> {
-    /// Runs the code's start (`None`, once) or an event; what goes wrong is said on the screen.
-    fn run(&mut self, event: Option<usize>, numbers: &mut [(String, f32)], out: &mut Vec<Do>) {
-        let Some(p) = self.prog.as_mut() else {
-            return;
-        };
-        if event.is_none() && p.started {
-            return;
-        }
-        let mut host = Engine {
+    fn host<'b>(&'b mut self, numbers: &'b mut [(String, f32)]) -> Engine<'b> {
+        Engine {
             numbers,
             out: Vec::new(),
             things: self.things,
             me: self.me,
             bag: self.bag,
             clock: self.clock,
+            keys: self.keys,
+            screen: self.screen,
+        }
+    }
+
+    /// The `sonra` blocks due after `dt` more seconds.
+    fn wait(&mut self, dt: f32, numbers: &mut [(String, f32)], out: &mut Vec<Do>) {
+        let Some(mut p) = self.prog.take() else {
+            return;
         };
+        let mut host = self.host(numbers);
+        let r = p.wait(f64::from(dt), &mut host);
+        out.append(&mut host.out);
+        *self.prog = Some(p);
+        if let Err(e) = r {
+            out.push(Do::Say(format!("⚠ {e}")));
+        }
+    }
+
+    /// Runs the code's start (`None`, once) or an event; what goes wrong is said on the screen.
+    fn run(&mut self, event: Option<usize>, numbers: &mut [(String, f32)], out: &mut Vec<Do>) {
+        let Some(mut p) = self.prog.take() else {
+            return;
+        };
+        if event.is_none() && p.started {
+            *self.prog = Some(p);
+            return;
+        }
+        let mut host = self.host(numbers);
         let r = match event {
             Some(k) => p.event(k, &mut host),
             None => p.start(&mut host),
         };
         out.append(&mut host.out);
+        *self.prog = Some(p);
         if let Err(e) = r {
             out.push(Do::Say(format!("⚠ {e}")));
         }
@@ -1098,6 +1199,11 @@ pub const GAME_CALLS: &[&[&str]] = &[
     &["clock", "zaman", "годинник"],
     &["has", "çantada", "у_сумці"],
     &["shown", "görünür", "видно"],
+    &["screen", "ekran", "екран"],
+    &["key", "tuş", "клавіша"],
+    &["position", "konum", "місце"],
+    &["me", "konumum", "я"],
+    &["move", "taşı", "перемістити"],
 ];
 
 struct Engine<'a> {
@@ -1107,6 +1213,19 @@ struct Engine<'a> {
     me: Vec3,
     bag: &'a [String],
     clock: f32,
+    keys: &'a [String],
+    screen: &'a mut Vec<(String, String)>,
+}
+
+/// A place as the code has it: [x, y, z], to the centimetre.
+fn place_value(p: Vec3) -> crate::code::Value {
+    use crate::code::Value;
+    Value::List(
+        p.to_array()
+            .iter()
+            .map(|v| Value::Num((f64::from(*v) * 100.0).round() / 100.0))
+            .collect(),
+    )
 }
 
 impl crate::code::Host for Engine<'_> {
@@ -1162,6 +1281,59 @@ impl crate::code::Host for Engine<'_> {
                 })));
             }
             "clock" => return Some(Ok(Value::Num(f64::from(self.clock)))),
+            "key" => return Some(Ok(Value::Bool(self.keys.contains(&key_name(&text(0)))))),
+            "position" => {
+                return Some(Ok(
+                    thing(&text(0)).map_or(Value::None, |t| place_value(t.at))
+                ));
+            }
+            "me" => return Some(Ok(place_value(self.me))),
+            "move" => {
+                let nums: Vec<f64> = match &args[1.min(args.len())..] {
+                    [Value::List(l)] | [Value::List(l), ..] => l
+                        .iter()
+                        .filter_map(|v| {
+                            if let Value::Num(n) = v {
+                                Some(*n)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                    rest => rest
+                        .iter()
+                        .filter_map(|v| {
+                            if let Value::Num(n) = v {
+                                Some(*n)
+                            } else {
+                                None
+                            }
+                        })
+                        .collect(),
+                };
+                let to = match nums[..] {
+                    [x, y, z] => Vec3::new(x as f32, y as f32, z as f32),
+                    [x, z] => Vec3::new(x as f32, 0.0, z as f32),
+                    _ => return Some(Err(format!("{name}(ad, x, y, z)"))),
+                };
+                if thing(&text(0)).is_none() {
+                    return Some(Err(format!("{name}: {} diye bir şey yok", text(0))));
+                }
+                named(Ok(Do::Move(text(0), to)))
+            }
+            "screen" => {
+                let label = text(0);
+                self.screen.retain(|l| l.0 != label);
+                if args.len() > 1 {
+                    let v = args[1..]
+                        .iter()
+                        .map(Value::shown)
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    self.screen.push((label, v));
+                }
+                return Some(Ok(Value::None));
+            }
             "has" => return Some(Ok(Value::Bool(self.bag.contains(&text(0))))),
             "shown" => {
                 return Some(Ok(Value::Bool(
@@ -1186,6 +1358,8 @@ struct Ctx<'a> {
     clock: f32,
     knocked: u32,
     knocked_now: u32,
+    /// Keys gone down this step.
+    pressed: &'a [String],
 }
 
 /// How many times `w` happens this step: 0 or 1, more for each walker knocked down just now.
@@ -1200,6 +1374,7 @@ fn times(w: &When, c: &Ctx, numbers: &[(String, f32)], next: f32) -> u32 {
         When::Knocked(k) => (c.knocked >= *k) as u32,
         When::Every(p) => (c.clock >= next.max(*p)) as u32,
         When::EachKnock => c.knocked_now,
+        When::Key(k) => c.pressed.contains(k) as u32,
         When::Count(name, cmp, v) => cmp.holds(n(name), *v) as u32,
         When::Both(all) => all
             .iter()
@@ -1261,7 +1436,8 @@ pub fn apply(
             | Do::Explode(_)
             | Do::Number(..)
             | Do::Wait(_)
-            | Do::Code(_) => {}
+            | Do::Code(_)
+            | Do::Move(..) => {}
         }
     }
     said
@@ -1380,6 +1556,64 @@ mod tests {
         assert!(e.contains("satır 2"), "{e}");
         let e = Script::parse("kod\nolay bilinmez şey { }").unwrap_err();
         assert!(e.contains("satır 1"), "{e}");
+    }
+
+    #[test]
+    fn code_reads_keys_moves_things_waits_and_writes_on_the_screen() {
+        let text = "
+            thing kutu zone 0 0 10 shown
+            kod
+            basış = 0
+            ekran(\"Basış\", basış)
+            olay tuş e {
+                basış += 1
+                ekran(\"Basış\", basış)
+                k = konum(\"kutu\")
+                taşı(\"kutu\", k[1] + 5, 0, k[3])
+                sonra 1 { söyle(\"Bir saniye sonra\", konumum()) }
+            }
+            olay her 1 { eğer tuş(\"boşluk\") { söyle(\"zıpla\") } }
+        ";
+        let mut s = Script::parse(text).unwrap();
+        let mut out = Vec::new();
+        let keys = |k: &[&str]| Seen {
+            keys: k.iter().map(|k| k.to_string()).collect(),
+            ..Seen::default()
+        };
+        s.step(0.1, Vec3::ZERO, &keys(&[]), &mut out);
+        assert!(s.board().contains("v Basış 0"));
+        // "e" goes down: once, however long it is held.
+        s.step(0.1, Vec3::ZERO, &keys(&["e"]), &mut out);
+        s.step(0.1, Vec3::ZERO, &keys(&["e"]), &mut out);
+        assert!(s.board().contains("v Basış 1"));
+        assert!(
+            s.nearest(Vec3::ZERO, Vec3::Z).unwrap().0 > 11.0,
+            "the box moved 5 m"
+        );
+        s.step(0.1, Vec3::ZERO, &keys(&[]), &mut out);
+        s.step(0.1, Vec3::ZERO, &keys(&["e"]), &mut out);
+        assert!(s.board().contains("v Basış 2"));
+        // A second later: said where the character is; the space bar read every second.
+        s.step(0.9, Vec3::new(1.0, 0.0, 2.0), &keys(&["space"]), &mut out);
+        assert_eq!(
+            out,
+            [
+                Do::Say("Bir saniye sonra [1, 0, 2]".into()),
+                Do::Say("zıpla".into())
+            ]
+        );
+        // Kept and read back: the lines on the screen, where things are.
+        let lines = s.save_lines();
+        let mut again = Script::parse(text).unwrap();
+        for l in &lines {
+            again.load_line(l).unwrap();
+        }
+        assert_eq!(again.board(), s.board());
+        assert_eq!(again.things[0].at, Vec3::new(10.0, 0.0, 10.0));
+        // Waiting is written with "sonra".
+        let mut w = Script::parse("kod\nbekle(2)").unwrap();
+        w.step(0.1, Vec3::ZERO, &Seen::default(), &mut out);
+        assert!(matches!(&out[..], [Do::Say(e)] if e.contains("sonra 2")));
     }
 
     #[test]

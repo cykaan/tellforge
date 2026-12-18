@@ -136,6 +136,20 @@ fn pictures_asked() -> u32 {
         })
 }
 
+/// The keys held down, as the page keeps them (`RR_KEYS`), for the game's own code.
+fn keys_down() -> Vec<String> {
+    web_sys::window()
+        .and_then(|w| js_sys::Reflect::get(&w, &"RR_KEYS".into()).ok())
+        .filter(js_sys::Array::is_array)
+        .map(|v| {
+            js_sys::Array::from(&v)
+                .iter()
+                .filter_map(|k| k.as_string())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn game_config() -> Config {
     let window = web_sys::window().unwrap();
     let get = |o: &JsValue, k: &str| {
@@ -2140,6 +2154,7 @@ impl App {
                     knocked: std::mem::take(&mut self.knocked_now),
                     gems: game.total(),
                     gems_taken: game.total() > 0 && game.taken() == game.total(),
+                    keys: keys_down(),
                 };
                 let mut todo = Vec::new();
                 sc.step(dt, me, &seen, &mut todo);
