@@ -229,8 +229,8 @@ const MESSAGES: &[(&str, &str, &str)] = &[
         "вигляд: {0}: модель — це файл .sculta, .kimilti або .glb",
     ),
     (
-        "bodies: {}: a body is for zombi, polis, asker, hayalet, haydut, köpek or kedi",
-        "vücutlar: {0}: vücut zombi, polis, asker, hayalet, haydut, köpek ya da kedi içindir",
+        "bodies: {}: a body is for zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, köpek or kedi",
+        "vücutlar: {0}: vücut zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, köpek ya da kedi içindir",
         "тіла: {0}: тіло буває для зомбі, поліції, солдата, привида, бандита, собаки або кота",
     ),
     (
@@ -264,8 +264,8 @@ const MESSAGES: &[(&str, &str, &str)] = &[
         "натовп: переслідувачів не може бути більше за кількість",
     ),
     (
-        "crowd: chaser_look is zombi, polis, asker, hayalet or haydut, not {}",
-        "kalabalık: chaser_look zombi, polis, asker, hayalet ya da haydut olur, {0} değil",
+        "crowd: chaser_look is zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan or ninja, not {}",
+        "kalabalık: chaser_look zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan ya da ninja olur, {0} değil",
         "натовп: chaser_look буває зомбі, поліція, солдат, привид або бандит, а не {0}",
     ),
     (

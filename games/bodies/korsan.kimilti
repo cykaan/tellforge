@@ -1,0 +1,29 @@
+# Korsan: kırmızı gömlek, üç köşe kara şapka, göz bandı, sakal
+govde = box(0.32, 0.5, 0.7) | mat("ust", color=(0.75, 0.10, 0.08)) | move(-3, 0, 1.2)
+kafa = sphere(0.2) | mat("bas", color=(0.82, 0.62, 0.48)) | move(-3, 0, 1.78)
+sol_uyluk = box(0.18, 0.18, 0.45) | mat("alt", color=(0.10, 0.10, 0.12)) | move(-3, 0.14, 0.625)
+sag_uyluk = box(0.18, 0.18, 0.45) | mat("alt", color=(0.10, 0.10, 0.12)) | move(-3, -0.14, 0.625)
+sol_baldir = box(0.16, 0.16, 0.4) | mat("ayak", color=(0.30, 0.18, 0.08)) | move(-3, 0.14, 0.2)
+sag_baldir = box(0.16, 0.16, 0.4) | mat("ayak", color=(0.30, 0.18, 0.08)) | move(-3, -0.14, 0.2)
+sol_kol = box(0.13, 0.13, 0.35) | mat("kol", color=(0.95, 0.93, 0.88)) | move(-3, 0.33, 1.375)
+sag_kol = box(0.13, 0.13, 0.35) | mat("kol", color=(0.95, 0.93, 0.88)) | move(-3, -0.33, 1.375)
+sol_on_kol = box(0.11, 0.11, 0.32) | mat("on", color=(0.82, 0.62, 0.48)) | move(-3, 0.33, 1.04)
+sag_on_kol = box(0.11, 0.11, 0.32) | mat("on", color=(0.82, 0.62, 0.48)) | move(-3, -0.33, 1.04)
+sapka = box(0.44, 0.48, 0.1) | mat("sapka", color=(0.06, 0.06, 0.07)) | move(-3, 0, 1.97)
+tepe = box(0.26, 0.26, 0.14) | mat("sapka", color=(0.06, 0.06, 0.07)) | move(-3, 0, 2.06)
+kurukafa = box(0.02, 0.06, 0.06) | mat("beyaz", color=(0.95, 0.95, 0.95)) | move(-2.86, 0, 2.06)
+bant = box(0.03, 0.08, 0.07) | mat("sapka", color=(0.06, 0.06, 0.07)) | move(-2.81, 0.07, 1.82)
+sakal = box(0.06, 0.26, 0.14) | mat("sakal", color=(0.25, 0.14, 0.06)) | move(-2.85, 0, 1.64)
+kusak = box(0.34, 0.52, 0.08) | mat("kusak", color=(0.10, 0.30, 0.60)) | move(-3, 0, 0.9)
+
+--- hareket ---
+
+bağla kafa -> govde
+bağla sapka -> kafa
+bağla tepe -> kafa
+bağla kurukafa -> kafa
+bağla bant -> kafa
+bağla sakal -> kafa
+bağla kusak -> govde
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12, bacaklar=sol_uyluk sag_uyluk, dizler=sol_baldir sag_baldir, kollar=sol_kol sag_kol, dirsekler=sol_on_kol sag_on_kol

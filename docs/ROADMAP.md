@@ -144,7 +144,10 @@ H. **Ready-made content**: many more models and bodies to choose from (now 21 th
      school, mill, palace, graveyard, tent), known in Turkish, English and Ukrainian and in the
      editor; the merchant, wizard, villager, doctor and elder each have a body of their own. See
      measurement 72.
-   - next: more chasers' bodies (skeleton, robot, knight, pirate), more characters to play.
+   - done (2026-12-18): four figures — skeleton, knight, pirate, ninja — each both a chasers'
+     body and a character to play (with the hero's moves and a weapon of its own), told in three
+     languages ("şövalye olarak oynayayım, 4 korsan kovalasın"). See measurement 73.
+   - next: more maps' furniture (benches, fences, market stalls, vehicles), animals to ride.
 I. **Tools to find faults**: a profiler (where the time goes in a frame) and a debugger.
 
 Then, as before (the first three bring "make the game you want" closest):

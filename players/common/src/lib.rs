@@ -526,6 +526,9 @@ pub fn join_parts(mut walker: rr_format::Model, second: &rr_format::Model) -> rr
 /// The animals a game can have walking about (see `Walkers::animal_body`), by name.
 pub const ANIMALS: [&str; 2] = ["köpek", "kedi"];
 
+/// The figures that may chase and may also be played (each has a walking body and a character).
+pub const FIGURES: [&str; 4] = ["iskelet", "şövalye", "korsan", "ninja"];
+
 /// How chasers of a kind look (see `Walkers::dress_chasers`).
 pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
     Some(match what {
@@ -534,6 +537,10 @@ pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
         "asker" => [0.22, 1.5],
         "hayalet" => [0.5, 7.0],
         "haydut" | "katil" | "düşman" => [0.95, 0.0],
+        "iskelet" => [0.14, 6.0],
+        "şövalye" => [0.6, 4.0],
+        "korsan" => [0.98, 1.5],
+        "ninja" => [0.7, 9.0],
         _ => return None,
     })
 }
