@@ -1072,6 +1072,18 @@ impl Crowd {
         self.down.clear();
     }
 
+    /// How alert chaser `i` is: 2 it sees the prey (or did within the last second), 1 it comes to
+    /// look (heard something, or lost sight of it), 0 neither.
+    pub fn alert(&self, i: usize) -> u8 {
+        if !self.hunting(i) {
+            return 0;
+        }
+        match self.known.get(i).copied().flatten() {
+            Some((_, age)) if age < 1.0 => 2,
+            _ => 1,
+        }
+    }
+
     /// Whether walker `i` is after the prey just now.
     pub fn hunting(&self, i: usize) -> bool {
         self.hunt.get(i).is_some_and(|h| h.1)
@@ -1239,7 +1251,8 @@ impl Crowd {
             let fresher = self.known[i].is_some_and(|k| k.1 == 0.0);
             if !fresher {
                 // Heard, not seen: it comes to where the noise was, and looks round there.
-                self.known[i] = Some((at, 1e-3));
+                // (Known a second ago: it comes to look, it has not seen it.)
+                self.known[i] = Some((at, 1.0));
                 self.hunt[i].0 = 0.0;
                 self.waiting[i] = 0.0;
                 self.walkers[i].way.clear();
@@ -1633,6 +1646,7 @@ mod tests {
             c.step(&g, 0.05);
         }
         assert!(c.hunting(1) && !c.hunting(0));
+        assert_eq!(c.alert(1), 2, "it sees it");
         // With the first near enough to hear, it comes too, round the house.
         let mut c = Crowd::new(&g, &[[34.0, 52.0], [30.0, 66.0]], 1.4, 5);
         c.chasers = 2;
@@ -1668,6 +1682,8 @@ mod tests {
             c.step(&g, 0.05);
         }
         assert!(c.hunting(0) && !c.hunting(1));
+        assert_eq!(c.alert(0), 1, "it comes to look, not seeing");
+        assert_eq!(c.alert(1), 0);
         // (Round the end of the house: some 50 m.)
         for _ in 0..500 {
             c.step(&g, 0.05);

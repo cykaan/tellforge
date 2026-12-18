@@ -552,6 +552,16 @@ pub const RUN_HEARD: f32 = 3.5;
 
 /// The colour of the mark over a chaser's head; above 1, so it glows at night.
 pub const MARK: [f32; 3] = [2.2, 0.12, 0.08];
+/// The most boxes a chaser's mark is made of (see `Walkers::marks`).
+pub const MARK_PARTS: usize = 4;
+/// "!" and "?" as boxes: middle x, y and width, height (a box is 1 deep), in units of 0.13 m.
+const EXCLAIM: [[f32; 4]; 2] = [[0.0, 2.5, 1.0, 4.0], [0.0, -1.0, 1.0, 1.0]];
+const QUESTION: [[f32; 4]; 4] = [
+    [0.0, 4.0, 3.0, 1.0],
+    [1.0, 3.0, 1.0, 1.0],
+    [0.0, 1.5, 1.0, 2.0],
+    [0.0, -1.0, 1.0, 1.0],
+];
 /// How high over the ground a chaser's mark floats, metres.
 pub const MARK_HEIGHT: f32 = 2.3;
 
@@ -781,8 +791,10 @@ impl Walkers {
         }
     }
 
-    /// Over each chaser's head, a red mark that turns (bigger and bobbing while it is after the
-    /// character), at `t` seconds: its matrix (16 floats).
+    /// Over each chaser's head, a red mark at `t` seconds, as matrices (16 floats each, at most
+    /// `MARK_PARTS` a chaser): a small turning cube while it walks about; a "?" when it comes to
+    /// look (it heard something, or lost the character); a bobbing "!" when it sees the
+    /// character. The signs face the camera.
     pub fn marks(&self, t: f32, out: &mut Vec<f32>) {
         let Mode::OwnWay(o) = &self.mode else {
             return;
@@ -793,20 +805,37 @@ impl Walkers {
             if c.is_down(i) {
                 continue;
             }
-            let on = c.hunting(i);
-            let lift = if on {
-                0.12 * (t * 6.0 + i as f32).sin()
-            } else {
-                0.0
+            let alert = c.alert(i);
+            let lift = match alert {
+                2 => 0.12 * (t * 6.0 + i as f32).sin(),
+                1 => 0.05 * (t * 2.0 + i as f32).sin(),
+                _ => 0.0,
             };
             let at = Vec3::new(w.pos[0], w.y + MARK_HEIGHT + lift, w.pos[1]);
-            let turn = Quat::from_rotation_y(t * 2.0 + i as f32)
-                * Quat::from_rotation_x(std::f32::consts::FRAC_PI_4)
-                * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
-            let size = if on { 0.3 } else { 0.18 };
-            out.extend(
-                Mat4::from_scale_rotation_translation(Vec3::splat(size), turn, at).to_cols_array(),
-            );
+            if alert == 0 {
+                let turn = Quat::from_rotation_y(t * 2.0 + i as f32)
+                    * Quat::from_rotation_x(std::f32::consts::FRAC_PI_4)
+                    * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4);
+                out.extend(
+                    Mat4::from_scale_rotation_translation(Vec3::splat(0.18), turn, at)
+                        .to_cols_array(),
+                );
+                continue;
+            }
+            // Facing the camera: its boxes (middle x, y and width, height, in tenths of a metre
+            // times 1.3) in the plane across the way to the camera.
+            let face = Quat::from_rotation_y((self.eye.x - at.x).atan2(self.eye.z - at.z));
+            let sign: &[[f32; 4]] = if alert == 2 { &EXCLAIM } else { &QUESTION };
+            for b in sign {
+                let m = Mat4::from_translation(at)
+                    * Mat4::from_quat(face)
+                    * Mat4::from_scale_rotation_translation(
+                        Vec3::new(b[2], b[3], 1.0) * 0.13,
+                        Quat::IDENTITY,
+                        Vec3::new(b[0], b[1], 0.0) * 0.13,
+                    );
+                out.extend(m.to_cols_array());
+            }
         }
     }
 

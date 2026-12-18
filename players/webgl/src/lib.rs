@@ -1253,7 +1253,7 @@ impl App {
                 inst: upload(
                     &gl,
                     GL::ARRAY_BUFFER,
-                    &vec![0.0; (mark_cap + 1) * 16],
+                    &vec![0.0; (mark_cap * rr_play::MARK_PARTS + 1) * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
             })
@@ -1566,7 +1566,7 @@ impl App {
         if let Some(part) = &self.marks {
             self.mats.clear();
             self.walkers.marks((now() / 1000.0) as f32, &mut self.mats);
-            self.mats.truncate(self.mark_cap * 16);
+            self.mats.truncate(self.mark_cap * rr_play::MARK_PARTS * 16);
             // A shot's streak, as long as it shows.
             if let Some((from, to, _)) = self.streak {
                 self.mats.extend(rr_play::strike::streak(from, to));

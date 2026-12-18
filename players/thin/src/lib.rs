@@ -1439,7 +1439,7 @@ impl App {
             .iter()
             .any(|a| rr_play::strike::blow(a).is_some_and(|b| b.shot));
         let marks = ((mark_cap > 0 || shoots) && hero.is_some())
-            .then(|| effect(rr_play::MARK, mark_cap + 1));
+            .then(|| effect(rr_play::MARK, mark_cap * rr_play::MARK_PARTS + 1));
         let game = match (&cfg.goal, &hero) {
             (Some((gems, time, lives, collect, reach, ordered)), Some(_)) => {
                 let gems = rr_play::rules::gems_or_placed(
@@ -2636,7 +2636,7 @@ impl App {
         // Marks over the chasers' heads, where they stand now.
         if let Some(m) = &self.marks {
             self.walkers.marks((now() / 1000.0) as f32, &mut mats);
-            mats.truncate(self.mark_cap * 16);
+            mats.truncate(self.mark_cap * rr_play::MARK_PARTS * 16);
             // A shot's streak, as long as it shows.
             if let Some((from, to, _)) = self.streak {
                 mats.extend(rr_play::strike::streak(from, to));
