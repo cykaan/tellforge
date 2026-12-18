@@ -53,6 +53,12 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #pause{position:fixed;inset:0;display:grid;place-content:center;gap:18px;text-align:center;background:rgba(10,16,28,.6);color:#fff;z-index:3}
 #pause b{font-size:30px}
 #pause button{justify-self:center;min-width:160px;background:#ff6a1a;border-color:#ff6a1a}
+#pause #save-game{background:#24324a;border-color:#3b4d6b}
+#pause #save-said{font-size:14px;opacity:.85;min-height:1em}
+#resume{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;max-width:min(92vw,520px);padding:10px 14px;border-radius:12px;background:rgba(10,16,28,.85);color:#fff;font:600 15px system-ui,sans-serif;z-index:3}
+#resume[hidden]{display:none}
+#resume button{font:inherit;color:#fff;background:#24324a;border:1px solid #3b4d6b;border-radius:8px;padding:6px 12px;cursor:pointer}
+#resume #resume-go{background:#ff6a1a;border-color:#ff6a1a}
 #pause[hidden],#hold[hidden]{display:none}
 #hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);max-width:min(90vw,520px);padding:10px 16px;border-radius:12px;background:rgba(10,16,28,.78);color:#fff;font:600 18px system-ui,sans-serif;text-align:center;pointer-events:none;z-index:2}
@@ -131,7 +137,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="say" hidden role="status" aria-live="polite"></div>
 <div id="board" hidden role="button" tabindex="0" aria-expanded="false"><b></b><ul></ul><div class="bag"></div></div>
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button></div>
-<div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button></div>
+<div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button><button id="save-game" type="button"></button><span id="save-said" aria-live="polite"></span></div>
+<div id="resume" hidden role="dialog"><span id="resume-text"></span><button id="resume-go" type="button"></button><button id="resume-new" type="button"></button></div>
 <button id="hold" hidden aria-label="Duraklat">Dur</button>
 <div id="acts"></div>
 <button id="snd" hidden>Ses: kapalı</button>
@@ -175,6 +182,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     return 'saved';
   };
   // Games kept in this browser from the editor (the "anlat" page lists them too).
+  // A game played part way, kept in this browser to go on with later: one for each game (its
+  // page and its plan), as the player program writes it (window.RR_SAVED, see `rr_play::save`).
+  const progressKey = () => { let k = 5381; for (const c of location.pathname + location.search) k = ((k * 33) ^ c.charCodeAt(0)) >>> 0; return 'rr-progress:' + k.toString(36); };
+  const progress = () => { try { return JSON.parse(localStorage.getItem(progressKey()) || 'null'); } catch (e) { return null; } };
+  const keepProgress = text => { try { localStorage.setItem(progressKey(), JSON.stringify({ text, when: Date.now() })); return true; } catch (e) { return false; } };
+  const forgetProgress = () => { try { localStorage.removeItem(progressKey()); } catch (e) {} };
   const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
   const NAMES = {
     'anahtar': ['key', 'ключ'], 'sandık': ['chest', 'скриня'], 'kristal': ['crystal', 'кристал'], 'iksir': ['potion', 'зілля'],
@@ -283,6 +296,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('açık', 'clear', 'ясно'), rain: pick3('yağmur', 'rain', 'дощ'), snow: pick3('kar', 'snow', 'сніг') })[w],
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
+    saveGame: pick3('💾 Oyunu kaydet', '💾 Save the game', '💾 Зберегти гру'),
+    savedGame: pick3('✓ Kaydedildi: bir dahaki açışında kaldığın yerden sürdürebilirsin.', '✓ Saved: next time you open it you can go on from here.', '✓ Збережено: наступного разу можна продовжити звідси.'),
+    saveFailed: pick3('Kaydedilemedi (tarayıcı izin vermedi).', 'Could not save (the browser would not allow it).', 'Не вдалося зберегти (браузер не дозволив).'),
+    resumeAsk: when => pick3(`Kayıtlı bir oyunun var (${when}).`, `You have a saved game (${when}).`, `У тебе є збережена гра (${when}).`),
+    resumeGo: pick3('▶ Kaldığın yerden devam et', '▶ Go on from where you were', '▶ Продовжити з того місця'),
+    resumeNew: pick3('✖ Yeniden başla', '✖ Start again', '✖ Почати знову'),
+    resumeBad: pick3('Bu kayıt artık bu oyuna uymuyor (oyun değişmiş); baştan başlıyorsun.', 'That save no longer fits this game (it has changed); starting from the beginning.', 'Це збереження вже не підходить до гри (її змінено); починаємо спочатку.'),
+    resumed: pick3('Kaldığın yerden devam ediyorsun.', 'Going on from where you were.', 'Продовжуємо з того місця.'),
     profOn: pick3('Ölçüm: açık', 'Timings: on', 'Заміри: увімк.'), profOff: pick3('Ölçüm: kapalı', 'Timings: off', 'Заміри: вимк.'),
     smooth: pick3('Kenar: yumuşak', 'Edges: smooth', 'Краї: гладкі'), sharp: pick3('Kenar: keskin', 'Edges: sharp', 'Краї: різкі'),
     player: pick3('Oynatıcı: ', 'Player: ', 'Програвач: '),
@@ -604,6 +625,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         box.innerHTML = parts.join(''); box.hidden = false;
         if (state > 0 && !over) {
           over = true;
+          forgetProgress();   // a game that is over is not gone on with
           window.RR_INPUT = [0, 0, 0, 0, 0];   // the character stands still from now on
           const won = reach ? L.reached : race ? L.finished : total > 0 || ruled ? L.won : L.heldOut;
           end.querySelector('b').textContent = ['', won, L.timeUp, L.caught, L.lost][state];
@@ -738,6 +760,44 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     $('pause').querySelector('button').onclick = () => pause(false);
     addEventListener('keydown', e => { if ((e.code === 'Escape' || e.code === 'KeyP') && !e.repeat && $('end').hidden) pause(!window.RR_PAUSE); });
     document.addEventListener('visibilitychange', () => { if (document.hidden && $('end').hidden) pause(true); });
+    // Saving part way, from the pause screen; and going on with a saved game when it opens.
+    $('save-game').textContent = L.saveGame;
+    $('save-game').onclick = () => {
+      window.RR_SAVED = null; window.RR_SAVE_ASK = 1; $('save-said').textContent = '…';
+      const wait = (n = 0) => {
+        const text = window.RR_SAVED;
+        if (!text) return n < 60 ? setTimeout(() => wait(n + 1), 50) : ($('save-said').textContent = L.saveFailed);
+        $('save-said').textContent = keepProgress(text) ? L.savedGame : L.saveFailed;
+      };
+      wait();
+    };
+    const kept = progress();
+    if (kept && kept.text) {
+      const when = new Date(kept.when).toLocaleString(document.documentElement.lang || undefined, { dateStyle: 'short', timeStyle: 'short' });
+      $('resume-text').textContent = L.resumeAsk(when);
+      $('resume-go').textContent = L.resumeGo; $('resume-new').textContent = L.resumeNew;
+      $('resume').hidden = false;
+      $('resume-new').onclick = () => { forgetProgress(); $('resume').hidden = true; };
+      $('resume-go').onclick = () => {
+        $('resume').hidden = true;
+        const go = (n = 0) => {
+          // The game must be running first.
+          if (!window.RR_GAME) return n < 400 ? setTimeout(() => go(n + 1), 50) : null;
+          window.RR_LOADED = null; window.RR_LOAD = kept.text;
+          const done = (m = 0) => {
+            const r = window.RR_LOADED;
+            if (!r) return m < 60 ? setTimeout(() => done(m + 1), 50) : null;
+            if (r !== 'ok') forgetProgress();
+            // Said for a few seconds in the same box, without its buttons.
+            $('resume-text').textContent = r === 'ok' ? L.resumed : L.resumeBad;
+            $('resume-go').hidden = $('resume-new').hidden = true; $('resume').hidden = false;
+            setTimeout(() => { $('resume').hidden = true; }, 3500);
+          };
+          done();
+        };
+        go();
+      };
+    }
     addEventListener('gamepadconnected', () => { $('msg').textContent = L.pad; });
     poll();
     document.body.classList.add('play');

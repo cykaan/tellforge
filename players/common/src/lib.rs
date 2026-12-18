@@ -24,6 +24,7 @@ pub mod limp;
 pub mod pieces;
 pub mod prof;
 pub mod rules;
+pub mod save;
 pub mod script;
 pub mod sound;
 pub mod strike;

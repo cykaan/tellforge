@@ -60,6 +60,7 @@ pub struct Events {
 }
 
 /// A game in progress.
+#[derive(Clone, Debug)]
 pub struct Game {
     gems: Vec<(Vec3, bool)>,
     /// Seconds left, if there is a clock.
@@ -109,6 +110,57 @@ impl Game {
 
     pub fn taken(&self) -> usize {
         self.gems.iter().filter(|g| g.1).count()
+    }
+
+    /// Where the game stands, as one line of a saved game (see `save`): time and lives left,
+    /// seconds played, the clock, and which gems are taken.
+    pub fn save_line(&self) -> String {
+        let opt = |v: Option<String>| v.unwrap_or_else(|| "-".into());
+        format!(
+            "game {} {} {} {} {}",
+            opt(self.time.map(|t| t.to_string())),
+            opt(self.lives.map(|l| l.to_string())),
+            self.played,
+            self.clock,
+            // "-" for no gems, so the line keeps its five values.
+            if self.gems.is_empty() {
+                "-".to_string()
+            } else {
+                self.gems
+                    .iter()
+                    .map(|g| if g.1 { '1' } else { '0' })
+                    .collect::<String>()
+            }
+        )
+    }
+
+    /// Takes up a line made by `save_line`; an error if it does not fit this game.
+    pub fn load_line(&mut self, words: &[&str]) -> Result<(), String> {
+        let [time, lives, played, clock, gems] = words else {
+            return Err("game: five values".into());
+        };
+        let gems = if *gems == "-" { "" } else { gems };
+        if gems.len() != self.gems.len() {
+            return Err("game: another game's gems".into());
+        }
+        let num = |v: &str| v.parse::<f32>().map_err(|_| format!("game: {v:?}"));
+        self.time = if *time == "-" { None } else { Some(num(time)?) };
+        self.lives = if *lives == "-" {
+            None
+        } else {
+            Some(lives.parse().map_err(|_| format!("game: {lives:?}"))?)
+        };
+        self.played = num(played)?;
+        self.clock = num(clock)?;
+        for (g, c) in self.gems.iter_mut().zip(gems.chars()) {
+            g.1 = c == '1';
+        }
+        self.state = State::Playing;
+        // A moment's grace, as at the start, so it is not caught the moment it is back.
+        if self.lives.is_some() {
+            self.grace = START_GRACE;
+        }
+        Ok(())
     }
 
     pub fn total(&self) -> usize {

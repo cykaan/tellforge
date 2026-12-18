@@ -175,7 +175,7 @@ Then, as before (the first three bring "make the game you want" closest):
    - done: moving and zooming the view (drag, pinch, wheel, buttons)
    - done: chasers and gems placed by tapping, "Geri al"
    - done: rules chosen from lists, shown in plain Turkish
-   - next: an editor game kept and opened again later (with saving, gap 5)
+   - done: an editor game kept in the browser ("Kaydettiklerim") or as a file, and opened again
 3. **Any model** (begun 2026-12-17):
    - done: things and places drawn as Sculta-TR, kımıltı or .glb models; 21 made for the words the
      translator knows; characters from a .glb with its own moves
@@ -208,6 +208,13 @@ Then, as before (the first three bring "make the game you want" closest):
      talk
 5. **Saving and levels**: saving a game to go on later, settings kept, several levels one after
    another.
+   - done (2026-12-18): "💾 Oyunu kaydet" on the pause screen keeps where the game stands in this
+     browser; opened again, "▶ Kaldığın yerden devam et" goes on from there (the character's
+     place, time, lives, gems, things taken and shown, the bag, the game's numbers, rules that
+     have happened, how many chasers). A game that is over is forgotten; a save that no longer
+     fits the game is refused. The page's settings were already kept in its address. See
+     measurement 77.
+   - next: several levels one after another; keeping walls and barrels broken in play.
 6. **Looks**: textures, better light and shadow.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).

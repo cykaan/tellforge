@@ -687,6 +687,85 @@ impl Script {
         }
     }
 
+    /// Where the rules stand, as lines of a saved game (see `save`): the clock and knocks, each
+    /// thing shown and taken (in order), the bag, the game's own numbers. Actions put off by
+    /// `wait` are not kept: they are dropped on loading.
+    pub fn save_lines(&self) -> Vec<String> {
+        let mut out = vec![format!("script {} {}", self.clock, self.knocked)];
+        out.push(format!(
+            "things {}",
+            self.things
+                .iter()
+                .map(|t| format!("{}{}", u8::from(t.shown), u8::from(t.taken)))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        out.push(format!(
+            "rules {}",
+            self.rules
+                .iter()
+                .map(|r| format!("{}:{}", u8::from(r.fired), r.next))
+                .collect::<Vec<_>>()
+                .join(" ")
+        ));
+        out.push(format!("bag\t{}", self.bag.join("\t")));
+        for (n, v) in &self.numbers {
+            out.push(format!("number\t{n}\t{v}"));
+        }
+        out
+    }
+
+    /// Takes up one line made by `save_lines`; an error if it does not fit these rules.
+    pub fn load_line(&mut self, line: &str) -> Result<(), String> {
+        let bad = || format!("script: {line:?}");
+        if let Some(rest) = line.strip_prefix("bag\t") {
+            self.bag = rest
+                .split('\t')
+                .filter(|n| !n.is_empty())
+                .map(str::to_string)
+                .collect();
+        } else if let Some(rest) = line.strip_prefix("number\t") {
+            let (n, v) = rest.split_once('\t').ok_or_else(bad)?;
+            let v: f32 = v.parse().map_err(|_| bad())?;
+            match self.numbers.iter_mut().find(|x| x.0 == n) {
+                Some(x) => x.1 = v,
+                None => self.numbers.push((n.to_string(), v)),
+            }
+        } else if let Some(rest) = line.strip_prefix("rules") {
+            let each: Vec<&str> = rest.split_whitespace().collect();
+            if each.len() != self.rules.len() {
+                return Err("script: another game's rules".into());
+            }
+            for (r, e) in self.rules.iter_mut().zip(each) {
+                let (f, n) = e.split_once(':').ok_or_else(bad)?;
+                r.fired = f == "1";
+                r.next = n.parse().map_err(|_| bad())?;
+            }
+        } else if let Some(rest) = line.strip_prefix("things") {
+            let each: Vec<&str> = rest.split_whitespace().collect();
+            if each.len() != self.things.len() {
+                return Err("script: another game's things".into());
+            }
+            for (t, e) in self.things.iter_mut().zip(each) {
+                let b = e.as_bytes();
+                if b.len() != 2 {
+                    return Err(bad());
+                }
+                t.shown = b[0] == b'1';
+                t.taken = b[1] == b'1';
+            }
+        } else if let Some(rest) = line.strip_prefix("script ") {
+            let (c, k) = rest.split_once(' ').ok_or_else(bad)?;
+            self.clock = c.parse().map_err(|_| bad())?;
+            self.knocked = k.parse().map_err(|_| bad())?;
+            self.later.clear();
+            self.blasts.clear();
+        } else {
+            return Err(bad());
+        }
+        Ok(())
+    }
+
     /// Where the rules blew things up since this was last asked.
     pub fn blasts(&mut self) -> Vec<Vec3> {
         std::mem::take(&mut self.blasts)
