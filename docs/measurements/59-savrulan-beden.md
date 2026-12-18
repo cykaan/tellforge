@@ -10,10 +10,10 @@ Someone a car hits hard no longer only tips over where they stood. They are thro
   - The body goes up at 0.3 × the hit speed (2 to 7 m/s).
   - It goes along the way it was hit at 0.9 × the hit speed for as long as it is in the air, so
     it stays near the front of the car.
-  - At 72 km/h (20 m/s) it rises about 1.8 m and lands about 26 m on.
+  - At 72 km/h (20 m/s) it rises about 1.8 m and lands about 29 m on.
 - **In the air:**
-  - It turns over about its middle: half a turn for a soft throw, a whole turn more at 3 m/s up,
-    two more at 6. Every throw ends on its back.
+  - It turns over about its middle: a quarter turn (onto its back) for a soft throw, a whole turn
+    more from 3 m/s up, two more from 6. Every throw ends on its back.
   - Its walk plays fast while it flies, so its arms and legs flail.
   - It never goes into the ground: its middle is kept as high as its head, feet and back need at
     that angle.
