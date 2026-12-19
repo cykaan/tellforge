@@ -30,7 +30,10 @@ Ayar adları Türkçe, İngilizce ya da Ukraynaca yazılabilir. Türkçe harfli 
 ## Kurallar
 
 Ne zaman: `aldı X`, `ulaştı X`, `hepsi`, `yakalandı`, `süre 60`, `devirdi 5`.
-Ne olur: `kazan`, `kaybet`, `can +1`, `süre +30`, `söyle yazı`, `göster X`, `gizle X`, `kovalayan +5`.
+Ne olur: `kazan`, `kaybet`, `can +1`, `süre +30`, `söyle yazı`, `göster X`, `gizle X`, `kovalayan +5`, `patlat X`,
+`ışınla X` (oraya koyar), `gece`, `gündüz`, `hava yağmur 0.8` (`kar`, `açık`), `hız +50`.
+`sonra 3` (3 saniye sonra) da bir "ne zaman"dır. Sayfada düz cümleyle de yazılır: "kuleye varınca
+gece olsun", "iksiri içince hızlı koş", "3 saniye sonra kar yağsın".
 
 Birisi konuşsun: `söyle Polis: Dur!` (başta: `süre 0`). Oyunda konuşanın adı üstte yazar; satırlar
 sırayla gelir, dokununca sıradakine geçer. Alınacak ve varılacak her şey ekranda **Görevler**

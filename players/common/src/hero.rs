@@ -376,6 +376,17 @@ impl Hero {
         self.back += (room - self.back) * (1.0 - (-quick * dt).exp());
     }
 
+    /// Goes `percent` faster (or slower, below 0), walking and running; never under a tenth of
+    /// its own speed or over five times it.
+    pub fn faster(&mut self, percent: f32) {
+        let k = 1.0 + percent / 100.0;
+        let (w, r) = (self.walk * k, self.run * k);
+        if (0.05..20.0).contains(&w) && (0.1..60.0).contains(&r) {
+            self.walk = w;
+            self.run = r;
+        }
+    }
+
     /// Where the camera is and what it looks at.
     pub fn camera(&self) -> (Vec3, Vec3) {
         let k = self.big;

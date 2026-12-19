@@ -2899,6 +2899,11 @@ impl App {
         let mut said = Vec::new();
         let mut jump = None;
         let mut animate: Vec<(String, bool)> = Vec::new();
+        let mut sky: (
+            Option<bool>,
+            Option<Option<(rr_play::effects::Weather, f32)>>,
+        ) = (None, None);
+        let mut faster = 0.0f32;
         if let Some((sc, items, zones, counts)) = &mut self.script {
             use rr_play::script::Kind;
             if game.state == rr_play::rules::State::Playing {
@@ -2967,6 +2972,21 @@ impl App {
                     rr_play::script::Do::Teleport(p) => Some(*p),
                     _ => None,
                 });
+                // Night or day, the weather and the character's speed, from the rules.
+                for d in &todo {
+                    match d {
+                        rr_play::script::Do::Night(n) => sky.0 = Some(*n),
+                        rr_play::script::Do::Weather(k, a) => {
+                            sky.1 = Some(match k.as_str() {
+                                "rain" => Some((rr_play::effects::Weather::Rain, *a)),
+                                "snow" => Some((rr_play::effects::Weather::Snow, *a)),
+                                _ => None,
+                            });
+                        }
+                        rr_play::script::Do::Speed(p) => faster += p,
+                        _ => {}
+                    }
+                }
                 said = rr_play::script::apply(game, &mut self.walkers, &todo);
                 // Balls, crates, doors and chains the lines or the code put down or push.
                 let put = rr_play::script::apply_props(sc, &mut self.debris.0.props, &todo);
@@ -3097,7 +3117,91 @@ impl App {
         if let (Some(p), Some((hero, ground, _))) = (jump, &mut self.hero) {
             hero.pos = [p.x, p.z];
             hero.y = ground.height_at(hero.pos).unwrap_or(p.y);
+            log(&format!("rr-jump {:.0} {:.0}", p.x, p.z));
         }
+        if faster != 0.0
+            && let Some((hero, ..)) = &mut self.hero
+        {
+            hero.faster(faster);
+            log(&format!("rr-speed {faster:+}"));
+        }
+        if sky.0.is_some() || sky.1.is_some() {
+            let night = sky.0.unwrap_or(self.night);
+            let weather = sky.1.unwrap_or_else(|| {
+                self.effects.weather().map(|w| {
+                    let a = if w == rr_play::effects::Weather::Rain {
+                        self.rain
+                    } else {
+                        self.snow
+                    };
+                    (w, a)
+                })
+            });
+            self.sky_now(weather, night);
+        }
+    }
+
+    /// Night or day and the weather, changed while playing (by the rules): what falls, the light
+    /// and the sky, what lies underfoot.
+    fn sky_now(&mut self, weather: Option<(rr_play::effects::Weather, f32)>, night: bool) {
+        use rr_play::effects::Weather;
+        let gl = &self.gl;
+        let kind = weather.map(|w| w.0);
+        let amount = weather.map_or(0.0, |w| w.1.clamp(0.0, 1.0));
+        self.night = night;
+        self.rain = if kind == Some(Weather::Rain) {
+            amount
+        } else {
+            0.0
+        };
+        self.snow = if kind == Some(Weather::Snow) {
+            amount
+        } else {
+            0.0
+        };
+        self.effects = rr_play::effects::Effects::new(kind, amount);
+        // What falls: its colour, and room for as many as fall now.
+        let cube = rr_play::effects::cube(kind.map_or([1.0; 3], |w| w.colour()));
+        let room = vec![0.0f32; self.effects.flake_count().max(1) * 16];
+        if let (Ok(v), Ok(i)) = (
+            upload(gl, GL::ARRAY_BUFFER, &cube, GL::STATIC_DRAW),
+            upload(gl, GL::ARRAY_BUFFER, &room, GL::DYNAMIC_DRAW),
+        ) {
+            self.flake_mesh.vbuf = v;
+            self.flake_mesh.inst = i;
+        }
+        let look = rr_play::light::Sky::of(kind, night);
+        let fog = rr_play::light::fog_density(self.map_lo, self.map_hi) + look.mist;
+        let prog = &self.main.prog;
+        gl.use_program(Some(prog));
+        let set3 = |name: &str, v: [f32; 3]| {
+            gl.uniform3f(
+                gl.get_uniform_location(prog, name).as_ref(),
+                v[0],
+                v[1],
+                v[2],
+            );
+        };
+        set3("sun_colour", look.sun);
+        set3("sky_top", look.top);
+        set3("sky_horizon", look.horizon);
+        set3("ground", look.ground);
+        let set1 =
+            |name: &str, v: f32| gl.uniform1f(gl.get_uniform_location(prog, name).as_ref(), v);
+        set1("fog", fog);
+        set1("night", if night { 1.0 } else { 0.0 });
+        set1("snowy", self.snow);
+        set1("wet", self.rain);
+        let k = &self.sky.prog;
+        gl.use_program(Some(k));
+        for (name, v) in [("sky_top", look.top), ("sky_horizon", look.horizon)] {
+            gl.uniform3f(gl.get_uniform_location(k, name).as_ref(), v[0], v[1], v[2]);
+        }
+        gl.uniform1f(gl.get_uniform_location(k, "glow").as_ref(), look.glow);
+        log(&format!(
+            "rr-sky night={night} rain={:.2} snow={:.2}",
+            self.rain, self.snow
+        ));
     }
 
     /// Places shown as models are solid: the ground under their walls is taken, for the walkers

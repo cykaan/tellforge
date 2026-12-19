@@ -30,7 +30,10 @@ Setting names can be written in English, Turkish or Ukrainian. A full example:
 ## Rules
 
 When: `took X`, `reached X`, `all`, `caught`, `after 60`, `knocked 5`.
-Then: `win`, `lose`, `lives +1`, `time +30`, `say text`, `show X`, `hide X`, `chasers +5`.
+Then: `win`, `lose`, `lives +1`, `time +30`, `say text`, `show X`, `hide X`, `chasers +5`, `blow X`,
+`teleport X` (puts you there), `night`, `day`, `weather rain 0.8` (`snow`, `clear`), `speed +50`.
+`after 3` (3 seconds in) is a "when" too. On the page they can be told in plain sentences: "when I
+reach the tower, night falls", "when I drink the potion, run faster", "after 3 seconds it snows".
 
 Someone speaking: `say Polis: Stop!` (at the start: `after 0`). In the game the speaker's name is
 shown above the line; lines come one after another, and a tap goes to the next. Everything to take

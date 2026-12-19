@@ -192,6 +192,16 @@ pub enum Do {
     Prop(PropAsk),
     /// Push ball or crate number this (from 0) at this speed, x z (the code's `it`).
     Push(usize, [f32; 2]),
+    /// Put the character at a thing, by its name (`ışınla kule`); made a `Teleport` here.
+    Go(String),
+    /// Night falls (`true`, `gece`) or day comes (`gündüz`); the player does it.
+    Night(bool),
+    /// The weather: "rain" or "snow" and how much (0 to 1), or "" for a clear sky (`hava yağmur
+    /// 0.8`, `hava açık`); the player does it.
+    Weather(String, f32),
+    /// The character goes this many percent faster (`hız +50`) or slower (`hız -30`); the player
+    /// does it.
+    Speed(f32),
 }
 
 /// A ball, crate, hinged door or chain asked for by the game's lines or its code.
@@ -353,6 +363,21 @@ fn signed(s: &str) -> Result<f32, String> {
 const AND: &[&str] = &["and", "ve", "і", "та"];
 /// Words that are not names of numbers (they are actions or "when"s).
 const TAKEN: &[&str] = &[
+    "teleport",
+    "ışınla",
+    "телепорт",
+    "night",
+    "gece",
+    "ніч",
+    "day",
+    "gündüz",
+    "день",
+    "weather",
+    "hava",
+    "погода",
+    "speed",
+    "hız",
+    "швидкість",
     "win",
     "kazan",
     "перемога",
@@ -556,6 +581,35 @@ fn action(s: &str) -> Result<Do, String> {
             Do::Explode(name()?)
         }
         "chasers" | "kovalayan" | "переслідувачі" => Do::Chasers(signed(rest)? as i32),
+        "teleport" | "ışınla" | "телепорт" | "телепортувати" => {
+            Do::Go(name()?)
+        }
+        "night" | "gece" | "ніч" => Do::Night(true),
+        "day" | "gündüz" | "день" => Do::Night(false),
+        "weather" | "hava" | "погода" => {
+            let mut p = rest.split_whitespace();
+            let kind = match p.next().unwrap_or("") {
+                "rain" | "yağmur" | "дощ" => "rain",
+                "snow" | "kar" | "сніг" => "snow",
+                "clear" | "açık" | "ясно" | "" => "",
+                k => return Err(format!("weather: rain, snow or clear, not {k:?}")),
+            };
+            let amount = match p.next() {
+                Some(a) => a
+                    .parse::<f32>()
+                    .map_err(|_| format!("weather: how much, 0 to 1: {a:?}"))?,
+                None => 0.7,
+            };
+            Do::Weather(
+                kind.to_string(),
+                if kind.is_empty() {
+                    0.0
+                } else {
+                    amount.clamp(0.0, 1.0)
+                },
+            )
+        }
+        "speed" | "hız" | "швидкість" => Do::Speed(signed(rest)?.clamp(-90.0, 400.0)),
         "wait" | "bekle" | "чекати" | "почекати" => {
             let n = signed(rest)?;
             if !(0.0..=3600.0).contains(&n) {
@@ -915,6 +969,7 @@ impl Script {
         }
         // Showing and hiding happen here; the rest is for the game.
         let mut made = Vec::new();
+        let mut jumps = Vec::new();
         for d in out.iter() {
             match d {
                 Do::Show(n) | Do::Hide(n) => {
@@ -929,6 +984,12 @@ impl Script {
                     }
                 }
                 Do::Make(n, kind, at) => made.push((n.clone(), *kind, *at)),
+                // To a thing, by name: where it is now.
+                Do::Go(n) => {
+                    if let Some(t) = self.things.iter().find(|t| &t.name == n) {
+                        jumps.push(t.at);
+                    }
+                }
                 // Blown up: gone, with an explosion where it was (once, if it was there).
                 Do::Explode(n) => {
                     for t in self.things.iter_mut().filter(|t| &t.name == n && t.shown) {
@@ -942,6 +1003,7 @@ impl Script {
         for (n, kind, at) in made {
             self.make(&n, kind, at);
         }
+        out.extend(jumps.into_iter().map(Do::Teleport));
     }
 
     /// Makes a thing, shown, unless one by that name is there already or the code has made all
@@ -1907,7 +1969,11 @@ pub fn apply(
             | Do::Act(_)
             | Do::Animate(..)
             | Do::Prop(_)
-            | Do::Push(..) => {}
+            | Do::Push(..)
+            | Do::Go(_)
+            | Do::Night(_)
+            | Do::Weather(..)
+            | Do::Speed(_) => {}
             Do::Send(i, to) => {
                 walkers.send(*i, *to);
             }
@@ -2650,5 +2716,40 @@ mod tests {
         // Nonsense is not carried.
         three.carry_in(&[("x".to_string(), f32::NAN)]);
         assert!(three.numbers.iter().all(|n| n.0 != "x"));
+    }
+
+    #[test]
+    fn rules_put_the_character_at_a_thing_and_change_the_sky_and_its_speed() {
+        let mut s = Script::parse(
+            "thing kule zone 30.0 0.0 -40.0 shown\n\
+             rule after 1 => gece; hava yağmur 0.9; hız +50\n\
+             rule after 2 => ışınla kule; weather clear; day; speed -30\n\
+             rule after 3 => ışınla yok",
+        )
+        .unwrap();
+        let seen = Seen::default();
+        let mut out = Vec::new();
+        s.step(1.1, Vec3::ZERO, &seen, &mut out);
+        assert_eq!(
+            out,
+            [
+                Do::Night(true),
+                Do::Weather("rain".into(), 0.9),
+                Do::Speed(50.0)
+            ]
+        );
+        s.step(1.0, Vec3::ZERO, &seen, &mut out);
+        assert!(
+            out.contains(&Do::Teleport(Vec3::new(30.0, 0.0, -40.0))),
+            "{out:?}"
+        );
+        assert!(out.contains(&Do::Weather(String::new(), 0.0)) && out.contains(&Do::Night(false)));
+        assert!(out.contains(&Do::Speed(-30.0)));
+        // A thing that is not there: nowhere to go.
+        s.step(1.0, Vec3::ZERO, &seen, &mut out);
+        assert!(!out.iter().any(|d| matches!(d, Do::Teleport(_))), "{out:?}");
+        // Told wrong: said so.
+        assert!(Script::parse("rule after 1 => hava sis").is_err());
+        assert!(Script::parse("rule after 1 => ışınla").is_err());
     }
 }
