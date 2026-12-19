@@ -367,6 +367,12 @@ Then, as before (the first three bring "make the game you want" closest):
      before each junction. See measurement 109.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
+   - step 1 (done 2026-12-19): a Windows package to hand to someone (not a store release):
+     `Rustreal.exe` opens the "tell a game" page and its four maps with a double-click (it
+     serves them to that computer only and opens the browser), and the factory comes with its
+     three tools for Windows (Fl0wers for maps, kımıltı for motion, Sculta-TR for things) and
+     the example recipes, built with `oyun-derle.bat`. `scripts/package-windows.sh`; see
+     measurement 112.
 
 ## Later
 

@@ -1,0 +1,10 @@
+[package]
+name = "rr-open"
+description = "Opens a built Rustreal game (or the \"tell a game\" page) on a computer: serves its folder to this computer only and opens it in the browser."
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+
+[[bin]]
+name = "Rustreal"
+path = "src/main.rs"

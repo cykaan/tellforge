@@ -1,0 +1,74 @@
+﻿RUSTREAL - Windows paketi
+=========================
+
+Rustreal, oyunları bir tariften (recipe.toml) kuran bir oyun motoru. Bu pakette:
+- haritaları Fl0wers yapar (gerçek harita verisinden şehir, yol, tepe),
+- karakter hareketlerini kımıltı yapar (yürüme, koşma, tekme, takla...),
+- eşyaları Sculta-TR yapar.
+Kurulum gerekmez, internet gerekmez.
+
+
+1) OYNAMAK
+----------
+Rustreal.exe dosyasına çift tıkla. Küçük siyah bir pencere açılır, oyun da
+tarayıcıda (Chrome, Edge ya da Firefox) açılır.
+
+- Açılan sayfa "Oyununu anlat": nasıl bir oyun istediğini yaz (örnek: "Gece
+  yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun"), sonra oyunu aç.
+- Oyunda "Düzenle" ile haritaya duvar, ev, yol, tepe, gölet, zemin (çim, taş,
+  tahta) koyabilir, döndürüp boyutlandırabilirsin. "Kod" ile Türkçe kod yazılır.
+- Yürüme: W A S D ya da oklar. Koşma: Shift. Kamera: fareyle sürükle.
+- Bitince siyah pencereyi kapat.
+
+Windows "Windows bilgisayarınızı korudu" derse: "Ek bilgi" -> "Yine de çalıştır".
+Programlar imzasız olduğu için bu uyarı çıkar. Dışarıya hiçbir bağlantı
+yapmazlar; oyun yalnızca bu bilgisayarda açılır.
+
+
+2) KENDİ OYUNUNU DERLEMEK (motor araçları)
+------------------------------------------
+kaynak\oyunlar klasöründe örnek tarifler var. Kılavuz: kaynak\oyunlar\KILAVUZ.md
+
+Bir tarifi derleyip açmak için bu klasörde Komut İstemi'ni (cmd) aç ve yaz:
+
+    oyun-derle.bat kaynak\oyunlar\mahalle\recipe.toml
+
+Fl0wers haritayı, kımıltı karakterleri, Sculta-TR eşyaları yapar. Oyun
+kendi-oyunlarim\mahalle klasörüne derlenir ve tarayıcıda açılır.
+
+Başka örnekler: tepe, kis-harabe, gece, kacis, yaris, tas-avi, nobetciler,
+kutu-yagmuru (fizikli), anahtar.
+
+Bir tarifi derlemeden kontrol etmek için:
+
+    tarifi-kontrol-et.bat kaynak\oyunlar\tepe\recipe.toml
+
+Kendi oyununu yapmak için bir örnek klasörünü kopyala, recipe.toml dosyasını
+Not Defteri ile değiştir (harita, karakter, kalabalık, trafik, hava...).
+
+
+KLASÖRLER
+---------
+Rustreal.exe            oyunu açar
+oyunlar\                hazır "Oyununu anlat" sayfası ve 4 harita
+oyun-derle.bat          tariften oyun derler
+tarifi-kontrol-et.bat   tarifi kontrol eder
+motor\rr.exe            Rustreal fabrikası
+motor\fl0wers.exe       harita (Fl0wers)
+motor\kimilti.exe       animasyon (kımıltı)
+motor\sculta.exe        modeller (Sculta-TR)
+motor\oynatici\         oyunların içine konan oynatıcı
+kaynak\oyunlar\         örnek tarifler, haritalar, karakterler
+kendi-oyunlarim\        derlediğin oyunlar buraya gelir
+
+
+SÜRÜMLER
+--------
+Rustreal 509f314, Fl0wers 0.11.0 (3d5576c), kımıltı bb7ad0d, Sculta-TR 85380f6
+Hazırlayan: Kaan Aykol (cykaan). Rustreal henüz yayımlanmadı: bu paket kişisel
+paylaşım içindir, lütfen başkalarına dağıtma.
+
+Lisanslar: Rustreal, Fl0wers ve kımıltı MIT ya da Apache-2.0 (LICENSE-MIT,
+LICENSE-APACHE, motor\lisanslar). sculta.exe GPL-3.0 lisanslıdır
+(motor\lisanslar\sculta-tr-LICENSE); kaynak kodu:
+https://github.com/cykaan/sculta-tr (sürüm 85380f6af6ee15c792e71763a5be2edadba2cc4f)
