@@ -20,6 +20,27 @@ const LIMIT_LOWER: f32 = 1.7;
 const LIMIT_HEAD: f32 = 0.5;
 /// A limb's middle is kept this high over the ground, metres.
 const ABOVE: f32 = 0.1;
+/// The trunk bends at the hips: how far (radians), how stiffly it holds itself up (per second
+/// squared, standing; a limp body keeps only `SLACK` of it), and how high its middle stays over
+/// the ground.
+const LIMIT_WAIST: f32 = 1.1;
+const STIFF: f32 = 70.0;
+const SLACK: f32 = 0.35;
+const ABOVE_WAIST: f32 = 0.18;
+/// A head held up on its neck, as stiffly (it weighs above where it turns, so it would topple).
+const STIFF_NECK: f32 = 300.0;
+
+/// Where the trunk bends: at the hips, its weight the trunk and the head; everything but the
+/// legs bends with it.
+#[derive(Clone, Debug)]
+struct Waist {
+    node: usize,
+    pivot: Vec3,
+    weight: Vec3,
+    /// Every node that does not bend with it: the legs.
+    legs: Vec<usize>,
+    nodes: usize,
+}
 
 /// One limb: its node, every node that moves with it, where it turns (its top, or a head's
 /// bottom) and the middle of its weight, both in its node's own terms, and how far it bends.
@@ -30,12 +51,15 @@ struct Joint {
     pivot: Vec3,
     weight: Vec3,
     limit: f32,
+    /// How stiffly it holds its pose (a neck: 0 for arms and legs, which just hang).
+    stiff: f32,
 }
 
 /// A model's limbs, parents before their children.
 #[derive(Clone, Debug, Default)]
 pub struct Joints {
     joints: Vec<Joint>,
+    waist: Option<Waist>,
 }
 
 impl Joints {
@@ -119,6 +143,7 @@ impl Joints {
                 } else {
                     LIMIT_LIMB
                 },
+                stiff: if head { STIFF_NECK } else { 0.0 },
             });
             true
         };
@@ -131,7 +156,36 @@ impl Joints {
                 add(c, true, &mut joints);
             }
         }
-        Joints { joints }
+        // The trunk bends at its bottom, when it stands up (taller than it is wide or deep: not
+        // a horse's) and has legs below it: limbs reaching well under it.
+        let waist = bounds(&[root]).and_then(|(lo, hi)| {
+            let size = hi - lo;
+            if size.y <= size.x.max(size.z) {
+                return None;
+            }
+            let legs: Vec<usize> = kids(root)
+                .into_iter()
+                .filter(|&k| bounds(&under(k)).is_some_and(|(l, _)| l.y < lo.y - 0.25 * size.y))
+                .flat_map(&under)
+                .collect();
+            if legs.is_empty() {
+                return None;
+            }
+            let upper: Vec<usize> = (0..n).filter(|k| !legs.contains(k)).collect();
+            // Straight over the hips, as high as the middle of all that bends (the boxes of arms
+            // out at the sides would tip it).
+            let (ulo, uhi) = bounds(&upper)?;
+            let mid = (lo + hi) / 2.0;
+            let to_own = rest[root].inverse();
+            Some(Waist {
+                node: root,
+                pivot: to_own.transform_point3(Vec3::new(mid.x, lo.y, mid.z)),
+                weight: to_own.transform_point3(Vec3::new(mid.x, (ulo.y + uhi.y) / 2.0, mid.z)),
+                legs,
+                nodes: n,
+            })
+        });
+        Joints { joints, waist }
     }
 
     /// How many limbs.
@@ -142,6 +196,20 @@ impl Joints {
     pub fn is_empty(&self) -> bool {
         self.joints.is_empty()
     }
+
+    /// Whether its trunk bends at the hips.
+    pub fn bends(&self) -> bool {
+        self.waist.is_some()
+    }
+}
+
+/// How one joint swings: how far it bends, how stiffly it holds its pose, how high its weight
+/// stays over the ground.
+#[derive(Clone, Copy, Debug)]
+struct Swing {
+    limit: f32,
+    stiff: f32,
+    above: f32,
 }
 
 /// How one body's limbs swing just now.
@@ -160,65 +228,105 @@ impl Limp {
     /// height there.
     pub fn step(&mut self, joints: &Joints, mats: &mut [Mat4], dt: f32, how: f32, floor: f32) {
         let n = joints.joints.len();
-        if self.turn.len() != n {
-            self.turn = vec![Vec3::ZERO; n];
-            self.spin = vec![Vec3::ZERO; n];
-            self.was = vec![None; n];
+        if self.turn.len() != n + 1 {
+            self.turn = vec![Vec3::ZERO; n + 1];
+            self.spin = vec![Vec3::ZERO; n + 1];
+            self.was = vec![None; n + 1];
         }
         let dt = dt.clamp(1e-4, 0.05);
+        let slack = 1.0 - (1.0 - SLACK) * how.clamp(0.0, 1.0);
+        // The trunk first, so the limbs swing from where it has bent them to.
+        if let Some(w) = &joints.waist
+            && let Some(m) = mats.get(w.node).copied()
+        {
+            let joint = Swing {
+                limit: LIMIT_WAIST,
+                stiff: STIFF * slack,
+                above: ABOVE_WAIST,
+            };
+            if let Some(about) = self.swing(n, &m, w.pivot, w.weight, dt, how, floor, joint) {
+                for b in (0..w.nodes.min(mats.len())).filter(|b| !w.legs.contains(b)) {
+                    mats[b] = about * mats[b];
+                }
+            }
+        }
         for (k, j) in joints.joints.iter().enumerate() {
             let Some(m) = mats.get(j.node).copied() else {
                 continue;
             };
-            let pivot = m.transform_point3(j.pivot);
-            let r0 = m.transform_point3(j.weight) - pivot;
-            if r0.length_squared() < 1e-6 {
-                continue;
-            }
-            // How the joint itself is being moved: its swing feels that as a push the other way.
-            let (vel, acc) = match self.was[k] {
-                Some((p, v)) => {
-                    let vel = (pivot - p) / dt;
-                    (vel, ((vel - v) / dt).clamp_length_max(80.0))
-                }
-                None => (Vec3::ZERO, Vec3::ZERO),
+            let joint = Swing {
+                limit: j.limit,
+                stiff: j.stiff * slack,
+                above: ABOVE,
             };
-            self.was[k] = Some((pivot, vel));
-            let q = Quat::from_scaled_axis(self.turn[k]);
-            let r = q * r0;
-            let pull = Vec3::new(0.0, -FALL, 0.0) - acc;
-            let mut push = r.cross(pull) / r.length_squared();
-            // On the ground it stays: pushed back up, and rubbing.
-            let low = pivot.y + r.y - (floor + ABOVE);
-            if low < 0.0 {
-                push += r.cross(Vec3::Y) * (-low) * 400.0 / r.length_squared();
-                self.spin[k] *= (-dt * 12.0).exp();
-            }
-            self.spin[k] = (self.spin[k] + push * dt) * (-dt * DAMP).exp();
-            self.turn[k] += self.spin[k] * dt;
-            // Only so far: past it, it stops there.
-            let t = self.turn[k];
-            if t.length() > j.limit {
-                let dir = t.normalize();
-                self.turn[k] = dir * j.limit;
-                let out = self.spin[k].dot(dir);
-                if out > 0.0 {
-                    self.spin[k] -= dir * out * 1.3;
-                }
-            }
-            if how <= 0.0 {
-                continue;
-            }
-            let turn = Quat::from_scaled_axis(self.turn[k] * how.min(1.0));
-            let about = Mat4::from_translation(pivot)
-                * Mat4::from_quat(turn)
-                * Mat4::from_translation(-pivot);
-            for &b in &j.below {
-                if let Some(mb) = mats.get_mut(b) {
-                    *mb = about * *mb;
+            if let Some(about) = self.swing(k, &m, j.pivot, j.weight, dt, how, floor, joint) {
+                for &b in &j.below {
+                    if let Some(mb) = mats.get_mut(b) {
+                        *mb = about * *mb;
+                    }
                 }
             }
         }
+    }
+
+    /// Swings one joint (`k`, its node's matrix `m`, where it turns and the middle of its weight
+    /// in the node's own terms) on by `dt`; the turn to put on what moves with it, unless `how`
+    /// leaves it as posed.
+    #[allow(clippy::too_many_arguments)]
+    fn swing(
+        &mut self,
+        k: usize,
+        m: &Mat4,
+        pivot: Vec3,
+        weight: Vec3,
+        dt: f32,
+        how: f32,
+        floor: f32,
+        joint: Swing,
+    ) -> Option<Mat4> {
+        let pivot = m.transform_point3(pivot);
+        let r0 = m.transform_point3(weight) - pivot;
+        if r0.length_squared() < 1e-6 {
+            return None;
+        }
+        // How the joint itself is being moved: its swing feels that as a push the other way.
+        let (vel, acc) = match self.was[k] {
+            Some((p, v)) => {
+                let vel = (pivot - p) / dt;
+                (vel, ((vel - v) / dt).clamp_length_max(80.0))
+            }
+            None => (Vec3::ZERO, Vec3::ZERO),
+        };
+        self.was[k] = Some((pivot, vel));
+        let q = Quat::from_scaled_axis(self.turn[k]);
+        let r = q * r0;
+        let pull = Vec3::new(0.0, -FALL, 0.0) - acc;
+        let mut push = r.cross(pull) / r.length_squared();
+        // Holding itself as posed (a trunk's muscles), as stiffly as it is asked to.
+        push -= self.turn[k] * joint.stiff;
+        // On the ground it stays: pushed back up, and rubbing.
+        let low = pivot.y + r.y - (floor + joint.above);
+        if low < 0.0 {
+            push += r.cross(Vec3::Y) * (-low) * 400.0 / r.length_squared();
+            self.spin[k] *= (-dt * 12.0).exp();
+        }
+        self.spin[k] = (self.spin[k] + push * dt) * (-dt * DAMP).exp();
+        self.turn[k] += self.spin[k] * dt;
+        // Only so far: past it, it stops there.
+        let t = self.turn[k];
+        if t.length() > joint.limit {
+            let dir = t.normalize();
+            self.turn[k] = dir * joint.limit;
+            let out = self.spin[k].dot(dir);
+            if out > 0.0 {
+                self.spin[k] -= dir * out * 1.3;
+            }
+        }
+        if how <= 0.0 {
+            return None;
+        }
+        let turn = Quat::from_scaled_axis(self.turn[k] * how.min(1.0));
+        Some(Mat4::from_translation(pivot) * Mat4::from_quat(turn) * Mat4::from_translation(-pivot))
     }
 
     /// Back as posed: no swing left (for a body that stands up again).
@@ -345,5 +453,65 @@ mod tests {
         mats.clone_from(&posed);
         limp.step(&joints, &mut mats, 1.0 / 60.0, 0.0, -10.0);
         assert_eq!(mats, posed);
+    }
+
+    #[test]
+    fn the_trunk_bends_at_the_hips_and_the_legs_stay() {
+        let m = body();
+        let mut rig = Rig::new(&m);
+        let joints = Joints::of(&m, &mut rig);
+        assert!(joints.bends());
+        // Only the leg keeps out of the bend.
+        assert_eq!(joints.waist.as_ref().unwrap().legs, vec![4]);
+        let mut posed = Vec::new();
+        rig.pose(0.0, &mut posed);
+        let head_of = |mats: &[Mat4]| mats[1].transform_point3(Vec3::new(0.0, 0.35, 0.0));
+        // Tipped over at the hips (as it lands, half up): the limp trunk sags further down.
+        let hip = Vec3::new(0.0, 0.6, 0.0);
+        let tip = Mat4::from_translation(hip)
+            * Mat4::from_rotation_z(-0.8)
+            * Mat4::from_translation(-hip);
+        let tipped: Vec<Mat4> = posed.iter().map(|p| tip * *p).collect();
+        let mut limp = Limp::default();
+        let mut mats = tipped.clone();
+        for _ in 0..240 {
+            mats.copy_from_slice(&tipped);
+            limp.step(&joints, &mut mats, 1.0 / 60.0, 1.0, -10.0);
+        }
+        let sag = head_of(&tipped).y - head_of(&mats).y;
+        assert!(sag > 0.25, "the trunk sags: {sag}");
+        assert!(limp.turn[joints.len()].length() <= LIMIT_WAIST + 1e-4);
+        // The leg hangs from the same hip: its top does not move with the trunk.
+        let hip_of = |mats: &[Mat4]| mats[4].transform_point3(Vec3::ZERO);
+        assert!(hip_of(&mats).distance(hip_of(&tipped)) < 1e-4);
+        // With the ground just under the head, the trunk stops on it.
+        let floor = head_of(&tipped).y - 0.3;
+        let mut limp = Limp::default();
+        for _ in 0..240 {
+            mats.copy_from_slice(&tipped);
+            limp.step(&joints, &mut mats, 1.0 / 60.0, 1.0, floor);
+        }
+        assert!(
+            head_of(&mats).y > floor - 0.05,
+            "{} {floor}",
+            head_of(&mats)
+        );
+        // Standing again (not limp), it straightens up.
+        for _ in 0..600 {
+            mats.copy_from_slice(&posed);
+            limp.step(&joints, &mut mats, 1.0 / 60.0, 0.0, -10.0);
+        }
+        assert!(limp.turn[joints.len()].length() < 0.05, "{}", limp.most());
+        // A body lying along the ground (a horse's, wider than tall) has no waist.
+        let mut wide = body();
+        wide.parts[0] = Part {
+            node: 0,
+            vertices: [[-0.6, 0.1], [0.6, 0.1], [0.0, -0.1]]
+                .iter()
+                .map(|v| [v[0], v[1], 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0])
+                .collect(),
+        };
+        let mut rig = Rig::new(&wide);
+        assert!(!Joints::of(&wide, &mut rig).bends());
     }
 }
