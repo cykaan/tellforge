@@ -2470,6 +2470,8 @@ impl App {
             return;
         };
         self.built = rr_play::built::parse(&flat);
+        // Balls and crates are knocked about from where they are built (see `props`).
+        self.debris.0.props = rr_play::props::Props::from_built(&self.built);
         self.built_blocked = self.built_blocked.min(self.built.len());
         self.apply_built();
     }
@@ -2569,6 +2571,7 @@ impl App {
         if size > 0.0 {
             self.debris.0.explode(at, size);
         }
+        self.debris.0.props.blast(at, rr_play::BLAST_REACH);
         log(&format!("rr-boom {:.1} {:.1}", at.x, at.z));
         let c = [at.x, at.z];
         for (i, p) in self.others.clone().iter().enumerate() {
@@ -3267,6 +3270,18 @@ impl App {
                         })
                         .collect();
                     let hits = rr_play::strike::struck(hero.pos, hero.yaw, &blow, &targets);
+                    // Balls and crates in front fly off (a kick sends a ball far).
+                    if !blow.shot {
+                        let kicked = self.debris.0.props.kick(
+                            Vec3::new(hero.pos[0], hero.y, hero.pos[1]),
+                            [hero.yaw.sin(), hero.yaw.cos()],
+                            blow.reach,
+                            blow.push * 3.5,
+                        );
+                        if kicked > 0 {
+                            log(&format!("rr-kick props={kicked}"));
+                        }
+                    }
                     // A shot shows its streak, to whoever it hit or as far as it goes.
                     if blow.shot {
                         let from = Vec3::new(hero.pos[0], hero.y + 1.3, hero.pos[1]);
@@ -3447,6 +3462,68 @@ impl App {
         }
         let cars: Vec<([f32; 2], [f32; 2])> =
             self.traffic.iter().flat_map(|(t, _)| t.moving()).collect();
+        // Balls and crates: shoved by the character and the cars, knocking walkers over.
+        if !self.debris.0.props.all.is_empty() {
+            let y = self.hero.as_ref().map_or(0.0, |(h, ..)| h.y);
+            let wide = if self.driving.is_some() { 1.5 } else { 0.35 };
+            let mut pushers: Vec<rr_play::props::Pusher> = hero_guest
+                .iter()
+                .map(|(p, v)| rr_play::props::Pusher {
+                    at: Vec3::new(p[0], y, p[1]),
+                    vel: Vec3::new(v[0], 0.0, v[1]),
+                    radius: wide,
+                })
+                .collect();
+            pushers.extend(cars.iter().map(|(p, v)| {
+                let g = self
+                    .walkers
+                    .ground()
+                    .and_then(|g| g.height_at(*p))
+                    .unwrap_or(y);
+                rr_play::props::Pusher {
+                    at: Vec3::new(p[0], g, p[1]),
+                    vel: Vec3::new(v[0], 0.0, v[1]),
+                    radius: 1.5,
+                }
+            }));
+            let mut hits = Vec::new();
+            let walkers: Vec<[f32; 2]> = self
+                .others
+                .iter()
+                .enumerate()
+                .map(|(i, p)| {
+                    if self.walkers.is_down(i) || self.walkers.is_animal(i) {
+                        [f32::MAX; 2]
+                    } else {
+                        *p
+                    }
+                })
+                .collect();
+            self.debris
+                .0
+                .props
+                .step(dt, self.walkers.ground(), &pushers, &walkers, &mut hits);
+            for (k, way, speed) in hits {
+                self.walkers.throw(k, way, speed);
+                self.knocked_now += 1;
+            }
+            // Where they are (x, y, z each), for tests and the debug panel.
+            if let Some(w) = web_sys::window() {
+                let at: Vec<f32> = self
+                    .debris
+                    .0
+                    .props
+                    .all
+                    .iter()
+                    .flat_map(|p| p.pos.to_array())
+                    .collect();
+                let _ = js_sys::Reflect::set(
+                    &w,
+                    &"RR_PROPS".into(),
+                    &js_sys::Float32Array::from(&at[..]),
+                );
+            }
+        }
         // Chasers come after the character while the game is on.
         let on = self
             .game

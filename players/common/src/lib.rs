@@ -26,6 +26,7 @@ pub mod markings;
 pub mod pictures;
 pub mod pieces;
 pub mod prof;
+pub mod props;
 pub mod rules;
 pub mod save;
 pub mod script;

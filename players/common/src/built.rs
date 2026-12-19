@@ -82,6 +82,9 @@ pub enum Kind {
     /// A low fence, two taps like a wall (a car breaks through it).
     Fence,
     Bin,
+    /// Loose things the character and others knock about (see `props`): a ball, a crate.
+    Ball,
+    Crate,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -117,6 +120,8 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 11 => Kind::Stall,
                 12 => Kind::Fence,
                 13 => Kind::Bin,
+                14 => Kind::Ball,
+                15 => Kind::Crate,
                 _ => return None,
             };
             Some(Piece {
@@ -170,7 +175,9 @@ impl Piece {
             | Kind::Bench
             | Kind::Stall
             | Kind::Fence
-            | Kind::Bin => Mat4::IDENTITY,
+            | Kind::Bin
+            | Kind::Ball
+            | Kind::Crate => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -284,7 +291,8 @@ impl Piece {
         let (ax, az) = (self.a.x, self.a.z);
         let (bx, bz) = (self.b[0], self.b[1]);
         match self.kind {
-            Kind::Road | Kind::Hill | Kind::Pit => Vec::new(),
+            // Balls and crates move about (see `props`): the ground is not held for them.
+            Kind::Road | Kind::Hill | Kind::Pit | Kind::Ball | Kind::Crate => Vec::new(),
             Kind::Pond | Kind::River => self.rects_among(&[]),
             Kind::Barrel => vec![[ax - BARREL_R, az - BARREL_R, ax + BARREL_R, az + BARREL_R]],
             Kind::Bin => vec![[ax - 0.35, az - 0.35, ax + 0.35, az + 0.35]],
