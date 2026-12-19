@@ -233,6 +233,11 @@ fn prop_kind(w: &str) -> Option<crate::built::Kind> {
 /// How wide a door asked for without its other end is, metres.
 const DOOR_WIDE: f32 = 1.1;
 
+/// A number that can be carried on: an ordinary one.
+fn v_ok(v: f32) -> bool {
+    v.is_finite()
+}
+
 /// The code's own writing (`yaz`) kept for the debug panel: at most this many lines.
 pub const LOG: usize = 200;
 
@@ -1145,6 +1150,27 @@ impl Script {
         }
         self.viewed = Some(s.clone());
         Some(s)
+    }
+
+    /// The game's own numbers to carry on to the next level (a score), not the answer to the last
+    /// question.
+    pub fn carry_out(&self) -> Vec<(String, f32)> {
+        self.numbers
+            .iter()
+            .filter(|k| k.0 != ANSWER)
+            .cloned()
+            .collect()
+    }
+
+    /// Numbers carried on from the level before: they start where they were left, also those
+    /// this level's rules do not name (they are still shown).
+    pub fn carry_in(&mut self, from: &[(String, f32)]) {
+        for (k, v) in from.iter().filter(|k| k.0 != ANSWER && v_ok(k.1)) {
+            match self.numbers.iter_mut().find(|n| n.0 == *k) {
+                Some(n) => n.1 = *v,
+                None => self.numbers.push((k.clone(), *v)),
+            }
+        }
     }
 
     /// Where the rules blew things up since this was last asked.
@@ -2604,5 +2630,25 @@ mod tests {
             !out.iter()
                 .any(|d| matches!(d, Do::Prop(a) if a.kind == B::Door))
         );
+    }
+
+    #[test]
+    fn a_levels_numbers_are_carried_on() {
+        let mut one = Script::parse("thing a item 1 0 0 shown\nrule took a => puan +7").unwrap();
+        let mut out = Vec::new();
+        one.step(0.1, Vec3::new(1.0, 0.0, 0.0), &Seen::default(), &mut out);
+        let carried = one.carry_out();
+        assert_eq!(carried, [("puan".to_string(), 7.0)]);
+        // The next level counts on from 7; one that never names it still shows it.
+        let mut two = Script::parse("thing b item 1 0 0 shown\nrule took b => puan +3").unwrap();
+        two.carry_in(&carried);
+        two.step(0.1, Vec3::new(1.0, 0.0, 0.0), &Seen::default(), &mut out);
+        assert_eq!(two.numbers, [("puan".to_string(), 10.0)]);
+        let mut three = Script::parse("thing c zone 5 0 0 shown").unwrap();
+        three.carry_in(&carried);
+        assert!(three.board().contains("v puan 7"), "{}", three.board());
+        // Nonsense is not carried.
+        three.carry_in(&[("x".to_string(), f32::NAN)]);
+        assert!(three.numbers.iter().all(|n| n.0 != "x"));
     }
 }

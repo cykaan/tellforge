@@ -118,6 +118,8 @@ struct Config {
     glow: bool,
     /// Corners shaded (on unless the recipe or the page, `#...-noao`, says otherwise).
     ao: bool,
+    /// The game's own numbers carried on from the level before (a score), by name.
+    carry: Vec<(String, f32)>,
     /// A moving camera blurs (on unless the recipe or the page, `#...-noblur`, says otherwise).
     blur: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
@@ -370,6 +372,18 @@ fn game_config() -> Config {
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             glow: glow_asked(get(&c, "glow").and_then(|v| v.as_bool()).unwrap_or(true)),
             ao: ao_asked(get(&c, "ao").and_then(|v| v.as_bool()).unwrap_or(true)),
+            carry: get(&c, "carry")
+                .filter(|v| v.is_object())
+                .map(|o| {
+                    js_sys::Object::entries(&o.into())
+                        .iter()
+                        .filter_map(|e| {
+                            let e = js_sys::Array::from(&e);
+                            Some((e.get(0).as_string()?, e.get(1).as_f64()? as f32))
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
             blur: blur_asked(get(&c, "blur").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
@@ -461,6 +475,7 @@ fn game_config() -> Config {
         smooth: smooth_asked(true),
         glow: glow_asked(true),
         ao: ao_asked(true),
+        carry: Vec::new(),
         blur: blur_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
@@ -1367,6 +1382,8 @@ struct App {
     built_parts: [Effect; 3],
     built_counts: [usize; 3],
     built_blocked: usize,
+    /// Walls broken through and barrels blown up in play, in order (kept in a save).
+    breaks: Vec<rr_play::save::Break>,
     built_seen: f64,
     built_cfg: Vec<f32>,
     /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
@@ -2412,6 +2429,8 @@ impl App {
                         sc.place(g, [*x, *z]);
                     }
                     props_wait = sc.take_props();
+                    // A level after another: its numbers (a score) go on from there.
+                    sc.carry_in(&cfg.carry);
                     for (name, radius) in &reaches {
                         sc.look(name, *radius);
                     }
@@ -2556,6 +2575,7 @@ impl App {
             built_parts,
             built_counts: [0; 3],
             built_blocked: 0,
+            breaks: Vec::new(),
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
@@ -2769,6 +2789,7 @@ impl App {
                 self.script.as_ref().map(|s| &s.0),
                 self.walkers.chaser_count(),
                 Some(&self.debris.0.props),
+                &self.breaks,
             );
             log("rr-save");
             let _ = js_sys::Reflect::set(&w, &"RR_SAVED".into(), &text.as_str().into());
@@ -2788,6 +2809,11 @@ impl App {
                     }
                     let now = self.walkers.chaser_count() as i32;
                     self.walkers.add_chasers(got.chasers as i32 - now);
+                    // What was broken by then, broken again.
+                    let todo = rr_play::save::breaks_to_do(&got.breaks, &self.breaks).to_vec();
+                    for b in todo {
+                        self.break_again(b);
+                    }
                     "ok".to_string()
                 }
                 Err(e) => e,
@@ -3010,6 +3036,12 @@ impl App {
                 let board = sc.board();
                 if board != self.board {
                     let _ = js_sys::Reflect::set(&w, &"RR_BOARD".into(), &board.as_str().into());
+                    // The numbers themselves, for the page to carry on to the next level.
+                    let numbers = js_sys::Object::new();
+                    for (k, v) in sc.carry_out() {
+                        let _ = js_sys::Reflect::set(&numbers, &k.into(), &f64::from(v).into());
+                    }
+                    let _ = js_sys::Reflect::set(&w, &"RR_NUMBERS".into(), &numbers);
                     self.board = board;
                 }
             }
@@ -3081,6 +3113,8 @@ impl App {
             return;
         };
         self.built = rr_play::built::parse(&flat);
+        // Built afresh (by the page's editor): nothing broken in it yet.
+        self.breaks.clear();
         // Balls and crates are knocked about from where they are built (see `props`).
         self.debris.0.props = rr_play::props::Props::from_built(&self.built);
         self.built_blocked = self.built_blocked.min(self.built.len());
@@ -3209,18 +3243,28 @@ impl App {
     /// The barrel at `at` goes up: gone from the map (its ground open again), its bits flying,
     /// and an explosion where it stood.
     fn barrel_up(&mut self, at: Vec3) {
-        if !rr_play::barrels::remove(&mut self.built, at) {
+        if !self.barrel_gone(at) {
             return;
         }
         log(&format!("rr-barrel {:.1} {:.1}", at.x, at.z));
-        self.built_blocked = self.built.len();
-        self.reopen_near([at.x, at.z], 1.2);
         let mid = at + Vec3::Y * 0.6;
         self.debris
             .0
             .burst(mid, Vec3::Y * 2.0, 18, rr_play::debris::METAL, 0.16, 6.0);
-        self.apply_built();
         self.blast(mid, rr_play::barrels::SIZE);
+    }
+
+    /// The barrel at `at` gone from the map, its ground open again, kept to be gone again on
+    /// loading a save. Whether there was one.
+    fn barrel_gone(&mut self, at: Vec3) -> bool {
+        if !rr_play::barrels::remove(&mut self.built, at) {
+            return false;
+        }
+        self.built_blocked = self.built.len();
+        self.reopen_near([at.x, at.z], 1.2);
+        self.apply_built();
+        self.breaks.push(rr_play::save::Break::Barrel([at.x, at.z]));
+        true
     }
 
     /// The ground within `half` metres (each way) of `mid` walked on again where nothing built
@@ -3252,18 +3296,44 @@ impl App {
         let Some(wall) = self.built.get(k).copied() else {
             return;
         };
-        let (left, mid) = wall.broken(at, 3.4);
-        self.built.remove(k);
-        self.built.extend(left);
-        self.built_blocked = self.built.len();
-        let opened = self.reopen_near(mid, 2.6);
+        let (mid, opened) = self.wall_broken(k, at);
         let at3 = Vec3::new(mid[0], wall.a.y + wall.height * 0.4, mid[1]);
         let v = Vec3::new(vel[0], 0.0, vel[1]) * 0.6;
         self.debris
             .0
             .burst(at3, v, 26, rr_play::debris::WALL, 0.22, 3.5);
         log(&format!("rr-wall opened={opened}"));
+    }
+
+    /// Built wall `k` with a hole through it near `at`, the way through open, kept to be broken
+    /// again on loading a save: where the hole is, and how many cells opened.
+    fn wall_broken(&mut self, k: usize, at: [f32; 2]) -> ([f32; 2], usize) {
+        let Some(wall) = self.built.get(k).copied() else {
+            return (at, 0);
+        };
+        let (left, mid) = wall.broken(at, 3.4);
+        self.built.remove(k);
+        self.built.extend(left);
+        self.built_blocked = self.built.len();
+        let opened = self.reopen_near(mid, 2.6);
         self.apply_built();
+        self.breaks.push(rr_play::save::Break::Wall(at));
+        (mid, opened)
+    }
+
+    /// What a loaded save had broken, broken again here, quietly (no bits, no blasts): a barrel
+    /// that is gone, a wall with its hole.
+    fn break_again(&mut self, b: rr_play::save::Break) {
+        match b {
+            rr_play::save::Break::Barrel([x, z]) => {
+                self.barrel_gone(Vec3::new(x, 0.0, z));
+            }
+            rr_play::save::Break::Wall(at) => {
+                if let Some(k) = rr_play::built::Piece::wall_at(&self.built, at) {
+                    self.wall_broken(k, at);
+                }
+            }
+        }
     }
 
     fn block_solids(&mut self) {
