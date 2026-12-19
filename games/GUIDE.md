@@ -13,7 +13,7 @@ Setting names can be written in English, Turkish or Ukrainian. A full example:
 |---|---|
 | `name` | the game's name |
 | `[map]` | `osm` (a map file) or `place` (a place name, downloaded); `season` (summer, autumn, winter); `terrain` (a height file); `ruin`, `ruin_level` |
-| `[player]` | the character played: `model`, `stand`, `walk`, `run` (move names), `actions` (keys 1, 2, 3...), `heli = true` |
+| `[player]` | the character played: `model`, or `look` in Turkish words (`look = "kırmızı şapkalı dev bir şövalye"`: kımıltı makes it anew from one of the game's characters: colours, size, width, hat, crown, helmet, hair, beard, glasses, mask, horns, cape, wings, backpack, sword, shield, gun), `stand`, `walk`, `run` (move names), `actions` (keys 1, 2, 3...), `heli = true` |
 | `[characters.rabbit]` | other characters to play as instead, like `[player]`; `walk_speed`, `run_speed` |
 | `[[crowd]]` | the walkers: `model`, `count`, `spacing`; `chasers` (how many chase), `chaser_look` (zombie, police, soldier, ghost, bandit); `animals`, `animal` (dog, cat) |
 | `[bodies]` | models for chasers and animals: `zombie = "../bodies/zombi.kimilti"` |

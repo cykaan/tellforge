@@ -59,6 +59,9 @@ pub struct Plan {
     /// A real place to play in, by name ("Messina", "Kadıköy"): Fl0wers fetches its map from
     /// OpenStreetMap and builds the town (the game is made as for `base`, on that map).
     pub place: Option<String>,
+    /// A character told in words ("kırmızı şapkalı dev bir şövalye olarak oyna"), made anew
+    /// (see `kilik`); `play_as` is the game's own of that kind, for where it cannot be made.
+    pub look: Option<crate::kilik::Look>,
     pub night: bool,
     /// "rain" or "snow", and how much (0 to 1).
     pub weather: Option<(&'static str, f32)>,
@@ -119,6 +122,7 @@ impl Default for Plan {
         Plan {
             base: Base::Mahalle,
             place: None,
+            look: None,
             night: false,
             weather: None,
             walkers: 60,
@@ -1506,6 +1510,75 @@ pub fn title(s: &str) -> String {
     }
 }
 
+/// The game's own character of a kind, to play as where a told one cannot be made.
+fn fallback(base: &str) -> Option<&'static str> {
+    [
+        "şövalye",
+        "korsan",
+        "ninja",
+        "iskelet",
+        "kedi",
+        "köpek",
+        "tavşan",
+        "at",
+        "kurt",
+    ]
+    .into_iter()
+    .find(|b| *b == base)
+}
+
+/// A character told in words: before "olarak"/"olayım" ("kırmızı şapkalı dev bir şövalye
+/// olarak oyna"), or after "karakter"/"kahraman" ("karakterim mavi gömlekli şişman bir adam
+/// olsun"). Its words are marked used, all but the kind before "olarak" (the rest of `read`
+/// takes that, for whom to play as). Gives the character, and whether the kind was taken here
+/// (then whom to play as is not set by the rest).
+fn look_told(w: &[Word], used: &mut [bool]) -> Option<(crate::kilik::Look, bool)> {
+    use crate::kilik::Look;
+    for i in 0..w.len() {
+        let before = is(&w[i], &["olarak", "olayım", "olsam", "oynayayım"])
+            || eq(&w[i], &["ol", "olalım", "olayim"]);
+        let after = is(&w[i], &["karakter", "kahraman"]);
+        if !before && !after {
+            continue;
+        }
+        let span: Vec<usize> = if before {
+            let mut j = i;
+            while j > 0 && Look::is_word(&w[j - 1].text) {
+                j -= 1;
+            }
+            (j..i).collect()
+        } else {
+            (i + 1..w.len())
+                .take_while(|&j| Look::is_word(&w[j].text))
+                .collect()
+        };
+        let words: Vec<&str> = span.iter().map(|&j| w[j].text.as_str()).collect();
+        let Some(look) = Look::read(&words) else {
+            continue;
+        };
+        // Whether the rest of `read` takes the kind (the game's own, just before "olarak").
+        let theirs = before
+            && i > 0
+            && fallback(look.base).is_some()
+            && crate::kilik::kind(&w[i - 1].text) == Some(look.base);
+        for &j in &span {
+            if !(theirs && j == i - 1) {
+                used[j] = true;
+            }
+        }
+        if !theirs {
+            used[i] = true;
+            if after && let Some(u) = used.get_mut(span.last().map_or(i, |&l| l) + 1) {
+                *u |= w
+                    .get(span.last().map_or(i, |&l| l) + 1)
+                    .is_some_and(|x| is(x, &["olsun"]) || eq(x, &["ol"]));
+            }
+        }
+        return Some((look, !theirs));
+    }
+    None
+}
+
 /// Understands a description of a game.
 pub fn describe(text: &str) -> Plan {
     let (text, place) = place_of(text);
@@ -1694,6 +1767,14 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
             .find(|(stem, _)| x.text.starts_with(&fold(stem)))
             .map(|(_, look)| *look)
         });
+    // A character told in words.
+    if let Some((look, own)) = look_told(&w, &mut used) {
+        p.player = true;
+        if own {
+            p.play_as = fallback(look.base);
+        }
+        p.look = Some(look);
+    }
     // Things to knock about, before the story takes "kapı" for a door of its own.
     p.props = props_told(&w, &mut used, &not_part);
     let (things, rules) = story(&w, &mut used, lines);
@@ -2558,6 +2639,16 @@ impl Plan {
             }
         };
         out.push(sky);
+        if let Some(look) = &self.look {
+            out.push(match l {
+                Lang::Tr => look.summary(),
+                _ => format!(
+                    "{}: {} (kımıltı)",
+                    l.pick("", "Character", "Персонаж"),
+                    look.words()
+                ),
+            });
+        }
         out.push(match l {
             Lang::Tr => format!("{} robot sokaklarda yürüyor", self.walkers),
             Lang::En => format!(
@@ -3070,6 +3161,9 @@ impl Plan {
         if let Some(name) = &self.place {
             let name: String = name.chars().filter(|c| !"\"\\".contains(*c)).collect();
             s += &format!(",\"place\":\"{name}\"");
+        }
+        if let Some(l) = &self.look {
+            s += &format!(",\"look\":\"{}\"", l.words());
         }
         match self.weather {
             Some((kind, a)) => s += &format!(",\"weather\":[\"{kind}\",{a}]"),
@@ -4227,5 +4321,54 @@ mod tests {
         let (p, _) = describe_in("Collect 5 gems in Paris at night", None);
         assert_eq!((p.place.as_deref(), p.night), (Some("Paris"), true));
         assert!(!describe("gece 3 taş topla").settings().contains("place"));
+    }
+
+    #[test]
+    fn a_character_told_in_words_is_made_anew() {
+        use crate::kilik::Extra;
+        let p = describe("kırmızı şapkalı dev bir şövalye olarak oyna, gece 5 taş topla");
+        let l = p.look.clone().expect("a character");
+        assert_eq!(
+            (l.base, l.size, l.extras[0].0),
+            ("şövalye", 1.6, Extra::Hat)
+        );
+        assert_eq!(
+            (p.play_as, p.player, p.night),
+            (Some("şövalye"), true, true)
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        assert!(
+            p.summary()
+                .iter()
+                .any(|s| s.starts_with("Karakter: dev kırmızı şapkalı şövalye")),
+            "{:?}",
+            p.summary()
+        );
+        assert!(
+            p.settings()
+                .contains(",\"look\":\"dev kırmızı şapkalı şövalye\""),
+            "{}",
+            p.settings()
+        );
+        let p = describe("karakterim mavi gömlekli, sakallı, şişman bir adam olsun, 3 taş topla");
+        let l = p.look.clone().expect("a character");
+        assert_eq!((l.base, l.wide), ("insan", 1.35));
+        assert_eq!((p.play_as, p.player), (None, true));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        assert!(p.goal.is_some_and(|g| g.collect == 3));
+        // One the game has no file to play as: made anew, the person where it cannot be.
+        let p = describe("yeşil tenli kanatlı bir büyücü olarak oyna");
+        assert_eq!(
+            (p.look.as_ref().map(|l| l.base), p.play_as),
+            (Some("büyücü"), None)
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        // A plain kind is the game's own, as before.
+        let p = describe("şövalye olarak oyna");
+        assert_eq!((p.look, p.play_as), (None, Some("şövalye")));
+        // A place and a character together.
+        let p = describe("Messina'da altın taçlı minik bir kedi olarak oyna");
+        assert_eq!(p.place.as_deref(), Some("Messina"));
+        assert_eq!(p.look.map(|l| (l.base, l.size)), Some(("kedi", 0.6)));
     }
 }

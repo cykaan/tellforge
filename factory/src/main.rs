@@ -461,8 +461,19 @@ impl Default for Light {
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
 struct Player {
-    #[serde(alias = "модель")]
+    #[serde(alias = "модель", default)]
     model: PathBuf,
+    /// The character told in words instead ("kırmızı şapkalı dev bir şövalye"): one of the
+    /// game's own characters changed as told, made into a kımıltı model (see `rr_play::kilik`).
+    /// Its clips and speeds are those of the recipe's character of that kind, if it has one.
+    #[serde(
+        alias = "görünüş",
+        alias = "gorunus",
+        alias = "kılık",
+        alias = "kilik",
+        alias = "вигляд"
+    )]
+    look: Option<String>,
     /// Its clips for standing, walking and running.
     #[serde(default = "stand")]
     #[serde(alias = "dur", alias = "стоїть")]
@@ -759,10 +770,46 @@ fn same_words(r: &mut Recipe) {
         .collect();
 }
 
+/// A player told in words (`look`): its model written (as a kımıltı file in the system's
+/// temporary folder, named by what it says), and its clips and speeds taken from the recipe's
+/// character of the same kind.
+fn told_look(r: &mut Recipe) -> Result<(), String> {
+    let Some(p) = &mut r.player else {
+        return Ok(());
+    };
+    let Some(text) = p.look.clone() else {
+        if p.model.as_os_str().is_empty() {
+            return Err("player: needs model = \"file.kimilti\" or look = \"words\"".into());
+        }
+        return Ok(());
+    };
+    let look = rr_play::kilik::Look::from_text(&text).ok_or_else(|| {
+        format!("player: look: {text:?} says nothing about a character (colours, size, a hat...)")
+    })?;
+    let model = look.kimilti();
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in model.bytes() {
+        hash = (hash ^ u64::from(b)).wrapping_mul(0x100_0000_01b3);
+    }
+    let file = std::env::temp_dir().join(format!("rr-kilik-{hash:016x}.kimilti"));
+    fs::write(&file, model).map_err(|e| format!("{}: {e}", file.display()))?;
+    p.model = file;
+    if let Some(c) = r.characters.get(look.base) {
+        p.stand.clone_from(&c.stand);
+        p.walk.clone_from(&c.walk);
+        p.run.clone_from(&c.run);
+        p.actions.clone_from(&c.actions);
+        p.walk_speed = c.walk_speed;
+        p.run_speed = c.run_speed;
+    }
+    Ok(())
+}
+
 fn load(path: &Path) -> Result<Recipe, String> {
     let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let mut r: Recipe = toml::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     same_words(&mut r);
+    told_look(&mut r)?;
     let dir = path.parent().unwrap_or(Path::new("."));
     if let Some(f) = r.map.field {
         if r.map.osm.is_some() || r.map.place.is_some() || r.map.terrain.is_some() {
@@ -1030,7 +1077,10 @@ fn summary(r: &Recipe) -> String {
         s += &format!(
             "{}: {} ({}: {}, {}: {}, {}: {}",
             p3("Oyuncu", "Player", "Гравець"),
-            p.model.display(),
+            match &p.look {
+                Some(l) => format!("{l} (kımıltı)"),
+                None => p.model.display().to_string(),
+            },
             p3("durur", "stands", "стоїть"),
             p.stand,
             p3("yürür", "walks", "ходить"),
@@ -3625,5 +3675,30 @@ mod tests {
     #[test]
     fn names_are_escaped_for_the_page() {
         assert_eq!(json_str("a\"</script>"), "\"a\\\"\\u003c/script>\"");
+    }
+
+    #[test]
+    fn a_player_told_in_words_gets_a_model_made_for_it() {
+        let mut r: Recipe = toml::from_str(
+            "name='a'\n[harita]\nosm='a'\n[oyuncu]\ngorunus='kırmızı şapkalı dev bir şövalye'\n[characters.\"şövalye\"]\nmodel='s.kimilti'\nwalk='yürü2'\nactions=['savur']",
+        )
+        .unwrap();
+        same_words(&mut r);
+        told_look(&mut r).unwrap();
+        let p = r.player.as_ref().unwrap();
+        let text = fs::read_to_string(&p.model).unwrap();
+        assert!(text.starts_with("# dev kırmızı şapkalı şövalye"), "{text}");
+        assert!(text.contains("--- hareket ---") && text.contains("scale(1.600"));
+        // The knight's clips and actions, as the recipe gives them.
+        assert_eq!(
+            (p.walk.as_str(), p.actions.clone()),
+            ("yürü2", vec!["savur".to_string()])
+        );
+        // Words that say nothing about a character, and no model at all, are told so.
+        let mut r: Recipe =
+            toml::from_str("name='a'\n[map]\nosm='a'\n[player]\nlook='bir şey'").unwrap();
+        assert!(told_look(&mut r).unwrap_err().contains("says nothing"));
+        let mut r: Recipe = toml::from_str("name='a'\n[map]\nosm='a'\n[player]\nwalk='x'").unwrap();
+        assert!(told_look(&mut r).unwrap_err().contains("model"));
     }
 }
