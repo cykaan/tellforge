@@ -44,14 +44,14 @@ pub fn manifest(name: &str, json_str: impl Fn(&str) -> String) -> String {
 pub fn service_worker(version: &str) -> String {
     let files: Vec<String> = FILES.iter().map(|f| format!("'{f}'")).collect();
     format!(
-        r#"// Made by the Rustreal factory: keeps this game's files so it starts without the internet.
-const KEEP = 'rustreal-{version}';
+        r#"// Made by the Tellforge factory: keeps this game's files so it starts without the internet.
+const KEEP = 'tellforge-{version}';
 self.addEventListener('install', e => {{
   e.waitUntil(caches.open(KEEP).then(c => c.addAll([{files}])).then(() => self.skipWaiting()));
 }});
 self.addEventListener('activate', e => {{
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k.startsWith('rustreal-') && k !== KEEP).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('tellforge-') && k !== KEEP).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 }});
 self.addEventListener('fetch', e => {{
@@ -219,7 +219,7 @@ mod tests {
         assert!(m.contains("\"name\": \"Taş avı\"") && m.contains("icon-512.png"));
         let w = service_worker("abc");
         assert!(
-            w.contains("rustreal-abc") && w.contains("'rr_bg.wasm'") && w.contains("'game.js'")
+            w.contains("tellforge-abc") && w.contains("'rr_bg.wasm'") && w.contains("'game.js'")
         );
         assert_ne!(version(&[b"a"]), version(&[b"b"]));
     }

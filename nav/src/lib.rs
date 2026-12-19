@@ -1,4 +1,4 @@
-//! Rustreal walking.
+//! Tellforge walking.
 //!
 //! - [`NavGrid`]: the ground as a grid of 1 m cells (by default): the height to stand at in each
 //!   cell, or nothing where no one can walk (inside or on top of buildings, under trees, too
@@ -526,7 +526,7 @@ pub fn encode(g: &NavGrid) -> Vec<u8> {
 pub fn decode(b: &[u8], positions: &[[f32; 3]], indices: &[u32]) -> Result<NavGrid, String> {
     let cut = || "ground file (.rrn) is cut short".to_string();
     if b.get(..4) != Some(MAGIC) {
-        return Err("not a Rustreal ground file (.rrn)".into());
+        return Err("not a Tellforge ground file (.rrn)".into());
     }
     let f = |i: usize| -> Result<f32, String> {
         Ok(f32::from_le_bytes(

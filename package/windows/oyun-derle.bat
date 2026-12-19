@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-rem Rustreal: bir tarif dosyasindan (recipe.toml) oyun derler ve acar.
+rem Tellforge: bir tarif dosyasindan (recipe.toml) oyun derler ve acar.
 rem Kullanim: oyun-derle.bat kaynak\oyunlar\mahalle\recipe.toml
 rem Haritayi Fl0wers, karakter hareketlerini kimilti, esyalari Sculta-TR yapar.
 setlocal
@@ -25,4 +25,4 @@ if errorlevel 1 (
 )
 echo.
 echo Hazir: %CIKTI%
-"%KOK%Rustreal.exe" "%CIKTI%"
+"%KOK%Tellforge.exe" "%CIKTI%"

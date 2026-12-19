@@ -1,4 +1,4 @@
-//! Rustreal measurement player A: Bevy with only glTF, animation and 3D drawing turned on.
+//! Tellforge measurement player A: Bevy with only glTF, animation and 3D drawing turned on.
 //! Loads the Fl0wers map and N walking Sculta-TR/kımıltı robots, logs "rr-ready" and "rr-fps N".
 
 use bevy::asset::AssetMetaCheck;

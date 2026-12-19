@@ -1,4 +1,4 @@
-//! What both Rustreal players share: [`Walkers`], which puts
+//! What both Tellforge players share: [`Walkers`], which puts
 //! one drawn copy of the walker wherever each walker is.
 //!
 //! With a ground file (`.rrn`) walkers find their own way (`rr_nav::Crowd`): the animation still

@@ -252,7 +252,7 @@ impl Being {
             Body::Four | Body::Legless => self.four(&mut lines),
         };
         self.features(&mut lines, &mut ties, head, body);
-        let mut out = format!("# {} (Rustreal varlık tablosu)\n", self.name);
+        let mut out = format!("# {} (Tellforge varlık tablosu)\n", self.name);
         for l in &lines {
             out += l;
             out.push('\n');

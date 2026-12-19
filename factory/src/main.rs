@@ -1,4 +1,4 @@
-//! `rr`: Rustreal's factory. Reads a recipe, runs Fl0wers (level), kımıltı and Sculta-TR
+//! `rr`: Tellforge's factory. Reads a recipe, runs Fl0wers (level), kımıltı and Sculta-TR
 //! (moving models), and writes a folder that opens as the game in any browser.
 
 mod app;
@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::{env, fs};
 
-const HELP: &str = "rr - Rustreal factory: build a game from a recipe
+const HELP: &str = "rr - Tellforge factory: build a game from a recipe
 
 USAGE:
   rr check <recipe.toml>             check the recipe and say in plain words what it will build
@@ -1316,9 +1316,9 @@ fn serve(root: &Path, start: &str) -> Result<(), String> {
     println!(
         "{}",
         say::pick(
-            &format!("Rustreal açık: {url}\n(Bu pencereyi kapatınca durur.)"),
-            &format!("Rustreal is open: {url}\n(It stops when this window is closed.)"),
-            &format!("Rustreal відкрито: {url}\n(Зупиниться, коли закриєш це вікно.)"),
+            &format!("Tellforge açık: {url}\n(Bu pencereyi kapatınca durur.)"),
+            &format!("Tellforge is open: {url}\n(It stops when this window is closed.)"),
+            &format!("Tellforge відкрито: {url}\n(Зупиниться, коли закриєш це вікно.)"),
         )
     );
     open_browser(&url);
@@ -2166,8 +2166,8 @@ struct Opts {
     sculta: Option<String>,
 }
 
-/// Rustreal's NOTICE, put next to every game built (Apache License 2.0, section 4(d)): a game is
-/// made of Rustreal's player, so it carries the notice wherever it is shared.
+/// Tellforge's NOTICE, put next to every game built (Apache License 2.0, section 4(d)): a game is
+/// made of Tellforge's player, so it carries the notice wherever it is shared.
 const NOTICE: &str = include_str!("../../NOTICE");
 
 fn notice(out: &Path) -> Result<(), String> {
@@ -3245,12 +3245,12 @@ mod tests {
     }
 
     #[test]
-    fn every_game_carries_rustreals_notice() {
+    fn every_game_carries_tellforges_notice() {
         let out = std::env::temp_dir().join(format!("rr-notice-{}", std::process::id()));
         fs::create_dir_all(&out).unwrap();
         notice(&out).unwrap();
         let n = fs::read_to_string(out.join("NOTICE")).unwrap();
-        assert!(n.contains("Rustreal") && n.contains("https://github.com/cykaan/rustreal"));
+        assert!(n.contains("Tellforge") && n.contains("https://github.com/cykaan/tellforge"));
         assert_eq!(
             n,
             fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../NOTICE")).unwrap()

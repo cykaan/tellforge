@@ -1,4 +1,4 @@
-# Rustreal recipe: one small game, described in plain settings.
+# Tellforge recipe: one small game, described in plain settings.
 # Build it with:  rr build games/mahalle/recipe.toml -o out/mahalle
 # Paths are relative to this file.
 

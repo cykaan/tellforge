@@ -69,12 +69,12 @@ K. **Bringing things in**: real picture textures (photos), ready-made 3D models 
    - done (2026-12-18): a model's pictures drawn as real textures, sharp up close, in both
      players (at most 8 pictures a game, 4 a model). See measurement 85.
    - done (2026-12-18): models, their pictures and sounds carried in a game's file
-     (.rustreal.json) and put back in when it is opened in another browser. See measurement 86.
+     (.tellforge.json) and put back in when it is opened in another browser. See measurement 86.
      Links (the game in the address) still carry only the plan, so a game with its own models
      or sounds is sent as a file.
 L. **A real programming language**: besides the rules ("anahtarı alınca kapı açılsın"), a code
    language that can do anything, as in the big engines.
-   - step 1 (done 2026-12-19): the game's own code ("kod"), a language of Rustreal's own in
+   - step 1 (done 2026-12-19): the game's own code ("kod"), a language of Tellforge's own in
      Turkish, English or Ukrainian: numbers, text, lists, if, loops, functions, events that are
      rules, the rules' numbers shared, the game's actions; a "💻 Kod" panel in the editor; kept
      in saved games. See measurement 87.
@@ -152,7 +152,7 @@ N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambie
    - N is done: next are the leftovers of A–I and of 5–8 (multiplayer waits for a decision on
      the server).
 
-What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
+What Unity and Unreal let people do that Tellforge does not yet. **First, in this order** (asked
 for on 2026-12-17; these come before everything below):
 
 A. **A full editor**: drag and drop everything; draw your own map and ground (now maps come from
@@ -164,7 +164,7 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
    - step 3 (done 2026-12-17): an empty field with no OpenStreetMap (`field = 400`, "boş alan"
      on the "anlat" page), roads laid with two taps
    - step 4 (done 2026-12-17): keeping what was built: saved in the browser and as a
-     `.rustreal.json` file, listed on the "anlat" page to play, edit again, download or delete
+     `.tellforge.json` file, listed on the "anlat" page to play, edit again, download or delete
    - step 5 (done 2026-12-17): hills (3 to 20 m, kept gentle enough to walk up), the ground
      lifted under them for walkers and the character
    - step 6 (done 2026-12-17): trees (one tap), groves of seven, rocks (three sizes), in the way
@@ -372,13 +372,13 @@ Then, as before (the first three bring "make the game you want" closest):
    choice); see [CONTRIBUTING](../CONTRIBUTING.md).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
    - step 1 (done 2026-12-19): a Windows package to hand to someone (not a store release):
-     `Rustreal.exe` opens the "tell a game" page and its four maps with a double-click (it
+     `Tellforge.exe` opens the "tell a game" page and its four maps with a double-click (it
      serves them to that computer only and opens the browser), and the factory comes with its
      three tools for Windows (Fl0wers for maps, kımıltı for motion, Sculta-TR for things) and
      the example recipes, built with `oyun-derle.bat`. `scripts/package-windows.sh`; see
      measurement 112.
    - step 2 (done 2026-12-19): a game told in a real place ("Messina'da gece 5 taş topla"):
-     Rustreal.exe has Fl0wers fetch the map and the factory build the game, then the page opens
+     Tellforge.exe has Fl0wers fetch the map and the factory build the game, then the page opens
      it. Maps with their own road paint get no lines from the players. See measurement 113.
    - step 3 (done 2026-12-19): a character told in words ("kırmızı şapkalı dev bir şövalye
      olarak oyna"; `[oyuncu] gorunus` in recipes) is made anew by kımıltı from one of the
@@ -401,8 +401,10 @@ settings, one's own models, pictures and sounds, saving and levels, a profiler a
 games that run in any browser (installable as an app) and a Windows package. The one big gap left
 is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 
-- Licence (2026-12-19): Apache License 2.0; every game carries Rustreal's NOTICE and shows
-  "Rustreal ile yapıldı". See measurement 118.
+- Licence (2026-12-19): Apache License 2.0; every game carries Tellforge's NOTICE and shows
+  "Tellforge ile yapıldı". See measurement 118.
+
+- Name (2026-12-19): Rustreal is now Tellforge, before going public. See measurement 119.
 
 ## Later
 

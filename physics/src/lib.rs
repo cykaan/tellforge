@@ -1,4 +1,4 @@
-//! Rustreal physics (Rapier). Only games whose recipe has a `[physics]` part get it, so games
+//! Tellforge physics (Rapier). Only games whose recipe has a `[physics]` part get it, so games
 //! without it stay small.
 //!
 //! First piece: boxes dropped over the map. The map's own triangles are the ground and walls they

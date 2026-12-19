@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="tr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Rustreal</title>
+<title>Tellforge</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -9,7 +9,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="claude:search" content="A small 3D game built by the Rustreal engine, running in the browser. It draws a town with walking robots and shows load time and frames per second live. Buttons change the number of robots and the camera distance.">
+<meta name="claude:search" content="A small 3D game built by the Tellforge engine, running in the browser. It draws a town with walking robots and shows load time and frames per second live. Buttons change the number of robots and the camera distance.">
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -214,11 +214,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
     return 'saved';
   };
-  // Models and sounds brought in travel inside a game's file (.rustreal.json, "assets"): taken
+  // Models and sounds brought in travel inside a game's file (.tellforge.json, "assets"): taken
   // from this browser's store when it is saved as a file, put back in when it is opened, packed
   // with gzip and written as base64. The same in the game page and the "anlat" page.
   const assetStore = () => new Promise((ok, no) => {
-    const r = indexedDB.open('rustreal', 2);
+    const r = indexedDB.open('tellforge', 2);
     r.onupgradeneeded = () => { for (const n of ['models', 'sounds']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
@@ -434,7 +434,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
     language: pick3('Dil', 'Language', 'Мова'),
-    madeWith: pick3('Rustreal ile yapıldı', 'Made with Rustreal', 'Зроблено на Rustreal'),
+    madeWith: pick3('Tellforge ile yapıldı', 'Made with Tellforge', 'Зроблено на Tellforge'),
     settings: pick3('⚙ Ayarlar', '⚙ Settings', '⚙ Налаштування'), done: pick3('✓ Tamam', '✓ Done', '✓ Готово'),
     startGo: pick3('▶ Oyna', '▶ Play', '▶ Грати'), startNew: pick3('✖ Yeniden başla', '✖ Start again', '✖ Почати знову'),
     goOn: pick3('▶ Kaldığın yerden devam et', '▶ Go on from where you were', '▶ Продовжити з того місця'),
@@ -635,10 +635,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   $('prof-copy').textContent = pick3('📋 Raporu kopyala', '📋 Copy report', '📋 Копіювати звіт');
   $('prof-copy').onclick = () => {
     const hist = Array.from(window.RR_PROF_HIST || []).map(x => x.toFixed(1)).join(' ');
-    const text = `Rustreal ${location.pathname}\n${navigator.userAgent}\n${innerWidth}x${innerHeight} @${devicePixelRatio}\n\n${profText()}\n\nframes (ms): ${hist}\n`;
+    const text = `Tellforge ${location.pathname}\n${navigator.userAgent}\n${innerWidth}x${innerHeight} @${devicePixelRatio}\n\n${profText()}\n\nframes (ms): ${hist}\n`;
     window.RR_PROF_REPORT = text;
     const done = () => { $('prof-copy').textContent = pick3('✓ Kopyalandı', '✓ Copied', '✓ Скопійовано'); setTimeout(() => { $('prof-copy').textContent = pick3('📋 Raporu kopyala', '📋 Copy report', '📋 Копіювати звіт'); }, 1500); };
-    const save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'rustreal-olcum.txt'; a.click(); done(); };
+    const save = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'tellforge-olcum.txt'; a.click(); done(); };
     (navigator.clipboard ? navigator.clipboard.writeText(text).then(done, save) : save());
   };
   setInterval(prof, 500);
@@ -1012,7 +1012,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const startShown = () => !$('start').hidden;
     if (!skip) {
       window.RR_PAUSE = true;
-      $('start-name').textContent = RR_CONFIG.name || document.title || 'Rustreal';
+      $('start-name').textContent = RR_CONFIG.name || document.title || 'Tellforge';
       $('start-what').textContent = (series ? L.level(series.at + 1, series.levels.length) + ' · ' : '') + hint;
       $('start-go').textContent = L.startGo; $('start-set').textContent = L.settings;
       if (!$('start-made')) { const m = document.createElement('small'); m.id = 'start-made'; m.textContent = L.madeWith; m.style.cssText = 'opacity:.7;font-weight:500;font-size:13px'; $('start').append(m); }
@@ -1076,7 +1076,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   };
   // Models brought in by the person (`.glb` files): read here in the page, into the players'
   // own form (triangles of position, normal and colour, as `rr_play::baked` makes them), and kept
-  // in this browser (IndexedDB "rustreal"/"models") under an id; a game names them in its plan
+  // in this browser (IndexedDB "tellforge"/"models") under an id; a game names them in its plan
   // (`models: [{ name, id }]`). Colours come from the material, the vertices' colours, and the
   // picture texture if there is one (taken at each corner).
   const glbTriangles = async buf => {
@@ -1220,7 +1220,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     return tris;
   };
   const idb = () => new Promise((ok, no) => {
-    const r = indexedDB.open('rustreal', 2);
+    const r = indexedDB.open('tellforge', 2);
     r.onupgradeneeded = () => { for (const n of ['models', 'sounds']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n); };
     r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
   });
@@ -1847,8 +1847,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (at >= 0) games[at] = game; else games.unshift(game);
       try { localStorage.setItem('rr-games', JSON.stringify(games)); savedAs = id; return true; } catch (e) { return false; }
     };
-    const download = async name => { const plan = current(); return giveFile((name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.rustreal.json',
-      JSON.stringify({ rustreal: 1, name, base, plan, assets: await assetsOf(plan) })); };
+    const download = async name => { const plan = current(); return giveFile((name.replace(/[^\p{L}\p{N} _-]/gu, '').trim() || 'oyun') + '.tellforge.json',
+      JSON.stringify({ tellforge: 1, name, base, plan, assets: await assetsOf(plan) })); };
     // The view: dragged to move, pinched (or the wheel, or the buttons) to zoom; a tap that does
     // not move places. The player takes the camera from window.RR_EYE.
     const view = { x: 0, z: 0, d: 300, lo: null, hi: null };
@@ -2144,7 +2144,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.RR_CONFIG = c;
     if (c.name) document.title = c.name;
     // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
-    // And Rustreal, which every game made with it shows (its NOTICE file goes with the game too).
+    // And Tellforge, which every game made with it shows (its NOTICE file goes with the game too).
     $('credits').textContent = [L.madeWith, ...(c.credits || [])].join(' · '); $('credits').hidden = false;
     if (c.player) controls(c.actions || []);
     if (c.player && c.goal) rules({ ...c.goal, script: !!c.script });

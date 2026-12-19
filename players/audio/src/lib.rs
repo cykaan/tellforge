@@ -1,4 +1,4 @@
-//! Rustreal sound in the browser. Every sound is made on the spot from noise and tones (Web Audio),
+//! Tellforge sound in the browser. Every sound is made on the spot from noise and tones (Web Audio),
 //! so a game carries no sound files: footsteps, boxes bumping, and the sound of the place (wind or
 //! a far city hum). Sounds come from where they happen: louder near the camera, from the side
 //! they are on.

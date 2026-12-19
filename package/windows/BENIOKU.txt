@@ -1,7 +1,7 @@
-﻿RUSTREAL - Windows paketi
+﻿TELLFORGE - Windows paketi
 =========================
 
-Rustreal, oyunları bir tariften (recipe.toml) kuran bir oyun motoru. Bu pakette:
+Tellforge, oyunları bir tariften (recipe.toml) kuran bir oyun motoru. Bu pakette:
 - haritaları Fl0wers yapar (gerçek harita verisinden şehir, yol, tepe),
 - karakter hareketlerini kımıltı yapar (yürüme, koşma, tekme, takla...),
 - eşyaları Sculta-TR yapar.
@@ -10,7 +10,7 @@ Kurulum gerekmez. İnternet yalnızca gerçek bir yerin haritası için gerekir.
 
 1) OYNAMAK
 ----------
-Rustreal.exe dosyasına çift tıkla. Küçük siyah bir pencere açılır, oyun da
+Tellforge.exe dosyasına çift tıkla. Küçük siyah bir pencere açılır, oyun da
 tarayıcıda (Chrome, Edge ya da Firefox) açılır.
 
 - Açılan sayfa "Oyununu anlat": nasıl bir oyun istediğini yaz (örnek: "Gece
@@ -79,11 +79,11 @@ Not Defteri ile değiştir (harita, karakter, kalabalık, trafik, hava...).
 
 KLASÖRLER
 ---------
-Rustreal.exe            oyunu açar
+Tellforge.exe            oyunu açar
 oyunlar\                hazır "Oyununu anlat" sayfası ve 4 harita
 oyun-derle.bat          tariften oyun derler
 tarifi-kontrol-et.bat   tarifi kontrol eder
-motor\rr.exe            Rustreal fabrikası
+motor\rr.exe            Tellforge fabrikası
 motor\fl0wers.exe       harita (Fl0wers)
 motor\kimilti.exe       animasyon (kımıltı)
 motor\sculta.exe        modeller (Sculta-TR)
@@ -94,11 +94,11 @@ kendi-oyunlarim\        derlediğin oyunlar buraya gelir
 
 SÜRÜMLER
 --------
-Rustreal 509f314, Fl0wers 0.11.0 (3d5576c), kımıltı bb7ad0d, Sculta-TR 85380f6
-Hazırlayan: Kaan Aykol (cykaan). Rustreal henüz yayımlanmadı: bu paket kişisel
+Tellforge 509f314, Fl0wers 0.11.0 (3d5576c), kımıltı bb7ad0d, Sculta-TR 85380f6
+Hazırlayan: Kaan Aykol (cykaan). Tellforge henüz yayımlanmadı: bu paket kişisel
 paylaşım içindir, lütfen başkalarına dağıtma.
 
-Lisanslar: Rustreal Apache-2.0 (LICENSE, NOTICE). Rustreal ile yapılan her oyunun
+Lisanslar: Tellforge Apache-2.0 (LICENSE, NOTICE). Tellforge ile yapılan her oyunun
 yanında NOTICE dosyası durur; oyunu paylaşırsan onu da birlikte paylaş. Fl0wers ve
 kımıltı MIT ya da Apache-2.0 (motor\lisanslar). sculta.exe GPL-3.0 lisanslıdır
 (motor\lisanslar\sculta-tr-LICENSE); kaynak kodu:

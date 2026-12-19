@@ -1,6 +1,6 @@
 [package]
 name = "rr-webgl"
-description = "Rustreal trial player: the thin player drawing with WebGL2 directly, without wgpu"
+description = "Tellforge trial player: the thin player drawing with WebGL2 directly, without wgpu"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

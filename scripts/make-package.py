@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Makes Rustreal.zip: everything a friend needs to tell and build games on their own computer
+"""Makes Tellforge.zip: everything a friend needs to tell and build games on their own computer
 (Windows, Mac or Linux), with no AI and nothing to install.
 
-    python3 scripts/make-package.py --tools <dir> [--out out/Rustreal.zip]
+    python3 scripts/make-package.py --tools <dir> [--out out/Tellforge.zip]
 
 <dir> holds the programs for each system, as the cross-builds made them:
     <dir>/windows/{rr,fl0wers,kimilti,sculta}.exe
@@ -39,7 +39,7 @@ EXAMPLES = [
 
 START = """<!doctype html>
 <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Rustreal</title>
+<title>Tellforge</title>
 <style>
 body{font:17px/1.5 system-ui,sans-serif;max-width:740px;margin:30px auto;padding:0 20px;color:#1c2333;background:#f6f4ef}
 h1{font-size:32px;margin:0 0 4px}p{margin:8px 0}a.big{display:block;padding:18px 20px;margin:14px 0;border-radius:12px;background:#ff6a1a;color:#fff;font-size:21px;font-weight:600;text-decoration:none}
@@ -50,7 +50,7 @@ ul{padding-left:20px}li{margin:6px 0}code{background:#e8e4da;padding:1px 5px;bor
 pre{white-space:pre-wrap;background:#1c2333;color:#e8eef7;border-radius:8px;padding:10px;font-size:13px;max-height:320px;overflow:auto}
 </style></head><body>
 <div id="langs"></div>
-<h1>Rustreal</h1>
+<h1>Tellforge</h1>
 <p id="intro"></p>
 <a class="big" id="tell" href="anlat/index.html"></a>
 <p id="tellHow"></p>
@@ -126,10 +126,10 @@ draw(); mine();
 """
 
 READMES = {
-"OKU BENİ.txt": """RUSTREAL - kendi bilgisayarında oyun anlat, yap ve derle
+"OKU BENİ.txt": """TELLFORGE - kendi bilgisayarında oyun anlat, yap ve derle
 ==========================================================
 
-Bu klasörde her şey var: Rustreal oyun motoru, haritayı yapan Fl0wers, modelleri
+Bu klasörde her şey var: Tellforge oyun motoru, haritayı yapan Fl0wers, modelleri
 hareket ettiren kımıltı ve modelleri çizen Sculta-TR. Kurulum, internet ya da
 yapay zekâ gerekmez. Windows, Mac ve Linux'ta çalışır. Türkçe, İngilizce ve
 Ukraynaca: dil, sayfaların sağ üstünden seçilir.
@@ -143,7 +143,7 @@ Ukraynaca: dil, sayfaların sağ üstünden seçilir.
              bir kez geçer. Sonra çift tık yeter.)
    Linux   : terminalde  sh "Başlat - Start - Запуск (Linux).sh"
 
-   Tarayıcıda Rustreal açılır (adres http://127.0.0.1:8767 gibi). Açık kalan
+   Tarayıcıda Tellforge açılır (adres http://127.0.0.1:8767 gibi). Açık kalan
    siyah pencere sunucudur; oynarken kapatma, bitince kapat.
 
 2) OYUNUNU ANLAT
@@ -178,10 +178,10 @@ Ukraynaca: dil, sayfaların sağ üstünden seçilir.
 
 Harita verisi: (c) OpenStreetMap katkıcıları, ODbL.
 """,
-"README.txt": """RUSTREAL - tell, make and build games on your own computer
+"README.txt": """TELLFORGE - tell, make and build games on your own computer
 =============================================================
 
-Everything is in this folder: the Rustreal game engine, Fl0wers (it makes the
+Everything is in this folder: the Tellforge game engine, Fl0wers (it makes the
 maps), kimilti (it moves the models) and Sculta-TR (it draws them). Nothing to
 install, no internet and no AI needed. Works on Windows, Mac and Linux. In
 English, Turkish and Ukrainian: pick the language at the top right of the pages.
@@ -195,7 +195,7 @@ English, Turkish and Ukrainian: pick the language at the top right of the pages.
              Open gets past it once. After that a double-click is enough.)
    Linux   : in a terminal  sh "Başlat - Start - Запуск (Linux).sh"
 
-   Rustreal opens in your browser (an address like http://127.0.0.1:8767). The
+   Tellforge opens in your browser (an address like http://127.0.0.1:8767). The
    black window that stays open is the server: keep it while you play, close it
    when you are done.
 
@@ -231,10 +231,10 @@ English, Turkish and Ukrainian: pick the language at the top right of the pages.
 
 Map data: (c) OpenStreetMap contributors, ODbL.
 """,
-"ПРОЧИТАЙ.txt": """RUSTREAL - розказуй, створюй і збирай ігри на власному комп'ютері
+"ПРОЧИТАЙ.txt": """TELLFORGE - розказуй, створюй і збирай ігри на власному комп'ютері
 =====================================================================
 
-У цій теці є все: ігровий рушій Rustreal, Fl0wers (робить мапи), kimilti
+У цій теці є все: ігровий рушій Tellforge, Fl0wers (робить мапи), kimilti
 (рухає моделі) і Sculta-TR (малює їх). Нічого встановлювати не треба, інтернет
 і ШІ не потрібні. Працює на Windows, Mac і Linux. Українською, англійською й
 турецькою: мову обирають угорі праворуч на сторінках.
@@ -248,7 +248,7 @@ Map data: (c) OpenStreetMap contributors, ODbL.
              один раз це обходить. Далі вистачить подвійного кліку.)
    Linux   : у терміналі  sh "Başlat - Start - Запуск (Linux).sh"
 
-   Rustreal відкриється у браузері (адреса на кшталт http://127.0.0.1:8767).
+   Tellforge відкриється у браузері (адреса на кшталт http://127.0.0.1:8767).
    Чорне вікно, що лишається відкритим, — це сервер: не закривай його, поки
    граєш, а потім закрий.
 
@@ -360,9 +360,9 @@ fi
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tools", required=True, type=Path)
-    ap.add_argument("--out", type=Path, default=ROOT / "out" / "Rustreal.zip")
+    ap.add_argument("--out", type=Path, default=ROOT / "out" / "Tellforge.zip")
     a = ap.parse_args()
-    stage = ROOT / "out" / "paket" / "Rustreal"
+    stage = ROOT / "out" / "paket" / "Tellforge"
     if stage.exists():
         shutil.rmtree(stage)
     stage.mkdir(parents=True)
@@ -399,8 +399,8 @@ def main():
     lic = stage / "lisanslar"
     lic.mkdir()
     for src, name in [
-        (ROOT / "LICENSE", "Rustreal-LICENSE-APACHE"),
-        (ROOT / "NOTICE", "Rustreal-NOTICE"),
+        (ROOT / "LICENSE", "Tellforge-LICENSE-APACHE"),
+        (ROOT / "NOTICE", "Tellforge-NOTICE"),
         (Path("/home/claude/fl0wers/LICENSE-MIT"), "Fl0wers-LICENSE-MIT"),
         (Path("/home/claude/fl0wers/LICENSE-APACHE"), "Fl0wers-LICENSE-APACHE"),
         (Path("/home/claude/kimilti/LICENSE-MIT"), "kimilti-LICENSE-MIT"),
@@ -429,7 +429,7 @@ def main():
         for f in sorted(stage.rglob("*")):
             if f.is_dir():
                 continue
-            arc = "Rustreal/" + f.relative_to(stage).as_posix()
+            arc = "Tellforge/" + f.relative_to(stage).as_posix()
             info = zipfile.ZipInfo.from_file(f, arc)
             runnable = f.parent.parent.name == "araclar" or f.suffix in (".command", ".sh")
             info.external_attr = (0o100755 if runnable else 0o100644) << 16
