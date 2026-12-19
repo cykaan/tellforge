@@ -56,7 +56,7 @@ J. **Menus**: a start screen and a settings menu in the game itself, so nothing 
      Kaldığın yerden devam et", "⚙ Ayarlar") and a settings window (walkers, view, shadows,
      weather, day or night, panels, edges) from the start screen, the pause screen and a ⚙
      button; how games look on this device is kept for the next ones. See measurement 82.
-   - next: the language and sound in the settings; a main menu listing a recipe's games.
+   - done (2026-12-19): the language and the sound in the settings (see measurement 117).
 K. **Bringing things in**: real picture textures (photos), ready-made 3D models downloaded from
    elsewhere, and one's own sound files; now patterns and sounds are made by the engine.
    - done (2026-12-18): one's own 3D models (.glb) in the editor ("📦 Model ekle"): read in the
@@ -186,6 +186,9 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      crates and doors turned; houses and laid ground turned a quarter and made bigger or
      smaller; hills, ponds and pits wider or narrower; trees and rocks bigger; walls, houses and
      hills taller or lower. "Geri al" undoes each. See measurement 111.
+   - step 13 (done 2026-12-19): several pieces chosen at once (an area, two taps), dragged
+     together, copied and pasted (also into another game), turned, deleted; groups kept as
+     prefabs for every game; Ctrl+C, Ctrl+V, Ctrl+Z, Delete. See measurement 117.
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
    - step 1 (done 2026-12-17): numbers (`puan +1`, `puan >= 10`, `{puan}` on screen), joined
@@ -365,7 +368,8 @@ Then, as before (the first three bring "make the game you want" closest):
    - done (2026-12-19): sharper shadows near the camera (see N, step 4).
    - done (2026-12-19): solid lines along both edges of wide roads, and zebra crossings a little
      before each junction. See measurement 109.
-7. **Playing together**: several players in one game (needs a server: to be decided).
+7. **Playing together**: several players in one game. Left to contributors (2026-12-19, Kaan's
+   choice); see [CONTRIBUTING](../CONTRIBUTING.md).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
    - step 1 (done 2026-12-19): a Windows package to hand to someone (not a store release):
      `Rustreal.exe` opens the "tell a game" page and its four maps with a double-click (it
@@ -386,6 +390,16 @@ Then, as before (the first three bring "make the game you want" closest):
      night and day, rain, snow and a clear sky, running faster or slower, numbers of the game's
      own ("10 altın kazan"), lives, chasers, being caught, and rules on the game's clock ("3
      saniye sonra …"). See measurement 116.
+
+## Where it stands (2026-12-19)
+
+Kaan called this the last version he builds himself; what is left goes to contributors. Against
+Unity and Unreal, every gap on the lists above has a working first version: an editor (building,
+shaping, selecting, copying, prefabs), code of one's own and rules told in words, physics, blended
+animation, enemies that see and hear, placed sound and music, fire and explosions, menus and
+settings, one's own models, pictures and sounds, saving and levels, a profiler and a debugger, and
+games that run in any browser (installable as an app) and a Windows package. The one big gap left
+is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 
 ## Later
 

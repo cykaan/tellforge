@@ -3,9 +3,11 @@
 A tiny, very fast Rust game engine that builds games from [Sculta-TR](https://github.com/cykaan/sculta-tr),
 [Fl0wers](https://github.com/cykaan/fl0wers) and [kımıltı](https://github.com/cykaan/kimilti) files.
 
-Early work. Plan: you describe a game in plain words, AI turns it into a recipe you approve, and the
-factory runs the three tools, packs their `.glb` files into small formats of its own and builds a player with only the parts
-the recipe asks for: as fast and as small as that game can be.
+You describe a game in plain words (Turkish, English or Ukrainian), a rule-based translator turns
+it into a recipe you see and approve, and the factory runs the three tools, packs their `.glb`
+files into small formats of its own and builds a player with only the parts the recipe asks for:
+as fast and as small as that game can be. An editor in the page lets you build and change the
+game by hand.
 
 ## Make a game
 
@@ -203,6 +205,10 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 
 Games built from OpenStreetMap data (by `osm` file or `place`) show the credit on screen by
 themselves, and so do games with a terrain file that has a `.source.txt` next to it.
+
+## Contributing
+
+What is open, and how the work is done here: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 

@@ -70,6 +70,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #settings #btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:min(92vw,560px)}
 #settings #btns button{min-width:0;min-height:40px;font-size:15px}
 #settings #btns button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
+#settings #set-lang button{min-width:0;min-height:40px;font-size:15px}
+#settings #set-lang button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
 #settings #set-done{background:#ff6a1a;border-color:#ff6a1a}
 #gear{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 180px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
@@ -111,6 +113,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #zoom{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;gap:6px;z-index:2}
 #zoom button{min-width:44px;background:rgba(10,16,28,.75)}
 #marks i{position:absolute;transform:translate(-50%,-100%);font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
+#marks i.chosen{background:#2a5bd7;border-color:#9cc0ff}
 #marks i.held{background:#ff6a1a;transform:translate(-50%,-110%) scale(1.15)}
 #marks i.person{border-color:#c58bff}#marks i.piece{border-color:#b9a78f}#marks i.small{font-size:10px;padding:1px 4px;border-width:1px}
 #tools .del{background:#5a1f24;border-color:#b3434d}
@@ -310,6 +313,26 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       'Вибери, що поставити, і торкнись мапи. Утримуй і тягни поставлене: перемістити. Тягни порожнє місце: зсув; два пальці або + −: масштаб.'),
     addPerson: pick3('+ Kişi', '+ Person', '+ Людина'), whichPerson: pick3('Kim? Seç.', 'Who? Pick one.', 'Хто? Вибери.'),
     moved: n => pick3(`${n} taşındı.`, `${n} moved.`, `${n} переміщено.`),
+    select: pick3('⬚ Seç', '⬚ Select', '⬚ Вибрати'),
+    selectSay: pick3('Seçmek istediğin yerin bir köşesine, sonra karşı köşesine dokun. İçindeki her yapı seçilir.', 'Tap one corner of the area to select, then the opposite corner. Everything built inside it is selected.', 'Торкнись одного кута ділянки, потім протилежного. Усе збудоване всередині буде вибрано.'),
+    selected: n => pick3(`${n} parça seçildi. Birini sürüklersen hepsi gider.`, `${n} pieces selected. Drag one and they all go.`, `Вибрано частин: ${n}. Тягни одну, і всі рушать.`),
+    noneSelected: pick3('O alanda yapı yok.', 'Nothing built in that area.', 'У цій ділянці нічого немає.'),
+    copy: pick3('📋 Kopyala', '📋 Copy', '📋 Копіювати'),
+    copied: n => pick3(`${n} parça kopyalandı. "Yapıştır"a bas, sonra haritaya dokun.`, `${n} pieces copied. Press "Paste", then tap the map.`, `Скопійовано частин: ${n}. Натисни «Вставити» і торкнись мапи.`),
+    paste: n => pick3(`📌 Yapıştır (${n})`, `📌 Paste (${n})`, `📌 Вставити (${n})`),
+    pasteSay: pick3('Nereye? Haritaya dokun (her dokunuşta bir kopya daha).', 'Where? Tap the map (one more copy each tap).', 'Куди? Торкнись мапи (ще одна копія з кожним дотиком).'),
+    pasted: n => pick3(`${n} parça kondu.`, `${n} pieces placed.`, `Поставлено частин: ${n}.`),
+    delAll: n => pick3(`🗑 Seçileni sil (${n})`, `🗑 Delete selected (${n})`, `🗑 Видалити вибране (${n})`),
+    turnAll: pick3('↻ Seçileni çevir', '↻ Turn selected', '↻ Повернути вибране'),
+    turnedAll: n => pick3(`${n} parça çeyrek tur döndü.`, `${n} pieces turned a quarter.`, `Частин повернуто на чверть: ${n}.`),
+    deletedAll: n => pick3(`${n} parça silindi (Geri al ile geri gelir).`, `${n} pieces deleted (Undo brings them back).`, `Видалено частин: ${n} (Скасувати поверне).`),
+    clearSel: pick3('✕ Seçimi bırak', '✕ Clear selection', '✕ Зняти вибір'),
+    prefabSave: pick3('⭐ Hazır parça yap', '⭐ Make a prefab', '⭐ Зробити заготовку'),
+    prefabName: pick3('Hazır parçanın adı', 'Name of the prefab', 'Назва заготовки'),
+    prefabSaved: n => pick3(`"${n}" hazır parçalara eklendi; her oyunda kullanabilirsin.`, `"${n}" added to prefabs; use it in any game.`, `«${n}» додано до заготовок; можна вживати в будь-якій грі.`),
+    prefabs: n => pick3(`⭐ Hazır parçalar (${n})`, `⭐ Prefabs (${n})`, `⭐ Заготовки (${n})`),
+    prefabsSay: pick3('Birini seç, sonra haritaya dokun. ✕ siler.', 'Pick one, then tap the map. ✕ deletes it.', 'Вибери одну і торкнись мапи. ✕ видаляє.'),
+    prefabNone: pick3('Henüz hazır parça yok: birkaç yapıyı seç, "Hazır parça yap"a bas.', 'No prefabs yet: select a few pieces and press "Make a prefab".', 'Заготовок ще немає: вибери кілька частин і натисни «Зробити заготовку».'),
     deleted: n => pick3(`${n} silindi (Geri al ile geri gelir).`, `${n} deleted (Undo brings it back).`, `${n} видалено (Скасувати поверне).`),
     lock: n => pick3(`🔒 Kilit: ${n}`, `🔒 Lock: ${n}`, `🔒 Замок: ${n}`), lockNone: pick3('yok', 'none', 'немає'),
     locked2: (a, b) => pick3(`${a} artık ${b} ister.`, `The ${a} now needs the ${b}.`, `${a}: тепер потрібно ${b}.`),
@@ -410,6 +433,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('☀ açık', '☀ clear', '☀ ясно'), rain: pick3('🌧 yağmur', '🌧 rain', '🌧 дощ'), snow: pick3('❄ kar', '❄ snow', '❄ сніг') })[w],
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
+    language: pick3('Dil', 'Language', 'Мова'),
     settings: pick3('⚙ Ayarlar', '⚙ Settings', '⚙ Налаштування'), done: pick3('✓ Tamam', '✓ Done', '✓ Готово'),
     startGo: pick3('▶ Oyna', '▶ Play', '▶ Грати'), startNew: pick3('✖ Yeniden başla', '✖ Start again', '✖ Почати знову'),
     goOn: pick3('▶ Kaldığın yerden devam et', '▶ Go on from where you were', '▶ Продовжити з того місця'),
@@ -951,6 +975,29 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const settingsOpen = () => {
       $('set-title').textContent = L.settings; $('set-done').textContent = L.done;
       $('set-list').append($('btns'));
+      // The language (kept for the next games; the page opens again in it) and the sound.
+      if (!$('set-lang')) {
+        const row = document.createElement('div'); row.id = 'set-lang';
+        row.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;justify-content:center;margin-top:8px';
+        const head = document.createElement('span'); head.textContent = L.language + ':'; row.append(head);
+        for (const [code, name] of [['tr', 'Türkçe'], ['en', 'English'], ['uk', 'Українська']]) {
+          const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+          b.setAttribute('aria-pressed', code === LANG);
+          b.onclick = () => {
+            if (code === LANG) return;
+            try { localStorage.setItem('rr-lang', code); } catch (e) {}
+            const q = new URLSearchParams(location.search); q.set('lang', code); location.search = q.toString();
+          };
+          row.append(b);
+        }
+        if (!$('snd').hidden) {
+          const b = document.createElement('button'); b.type = 'button'; b.id = 'set-snd';
+          const show = () => { b.textContent = $('snd').textContent; };
+          b.onclick = () => { $('snd').click(); show(); };
+          show(); row.append(b);
+        }
+        $('set-list').append(row);
+      } else if ($('set-snd')) $('set-snd').textContent = $('snd').textContent;
       $('settings').hidden = false; $('set-done').focus();
     };
     $('set-done').onclick = () => { $('settings').hidden = true; };
@@ -1290,6 +1337,29 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     let floors = 2, first = null, sent = '';
     const flat = () => pieces.flatMap(p => [p.kind, ...p.a, ...p.b, p.h]);
     const undo = [];
+    // Several pieces chosen at once (two taps, a box), moved, copied, turned or deleted together;
+    // copies kept in this browser ("rr-clip"), and named groups to use in any game ("rr-prefabs").
+    const SELECT = { name: 'seçim', kind: 'select' }, PASTE = { name: 'yapıştır', kind: 'paste' };
+    let chosen = [], dropping = null, naming = false, prefabbing = false;
+    const markOf = p => [3, 4, 5, 6, 8].includes(p.kind) ? [p.a[0], p.a[1], p.a[2]] : [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
+    // Pieces as they are, about their middle (so they can be put down anywhere).
+    const lift = list => {
+      const ms = list.map(markOf), c = [0, 1, 2].map(k => ms.reduce((s, m) => s + m[k], 0) / ms.length);
+      return list.map(p => ({ kind: p.kind, a: [p.a[0] - c[0], p.a[1] - c[1], p.a[2] - c[2]], b: [p.b[0] - c[0], p.b[1] - c[2]], h: p.h }));
+    };
+    const putDown = (group, at) => group.map(g => ({ kind: g.kind, a: [g.a[0] + at[0], g.a[1] + at[1], g.a[2] + at[2]], b: [g.b[0] + at[0], g.b[1] + at[2]], h: g.h }));
+    const store2 = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); return true; } catch (e) { return false; } };
+    const read2 = (key, empty) => { try { const v = JSON.parse(localStorage.getItem(key) || 'null'); return v && typeof v === 'object' ? v : empty; } catch (e) { return empty; } };
+    const clip = () => { const c = read2('rr-clip', []); return Array.isArray(c) ? c.filter(g => g && Number.isInteger(g.kind) && g.kind >= 0 && g.kind < 19) : []; };
+    const prefabs = () => read2('rr-prefabs', {});
+    const copySel = () => { if (!chosen.length) return; store2('rr-clip', lift(chosen)); say(L.copied(chosen.length)); tools(); };
+    const delSel = () => {
+      if (!chosen.length) return;
+      const gone = chosen.map(p => [pieces.indexOf(p), p]).filter(x => x[0] >= 0).sort((a, b) => b[0] - a[0]);
+      gone.forEach(([i]) => pieces.splice(i, 1));
+      undo.push(() => gone.slice().reverse().forEach(([i, p]) => pieces.splice(i, 0, p)));
+      say(L.deletedAll(gone.length)); chosen = []; pick = start; tools();
+    };
     let pick = start, waiting = false, ruling = false, coding = false, choosing = null;
     const say = t => { $('edit-say').textContent = t; };
     const button = (text, on, pressed) => {
@@ -1310,6 +1380,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     };
     const tools = () => {
       const box = $('tools'); box.replaceChildren();
+      chosen = chosen.filter(p => pieces.includes(p));
       if (ruling) return rulesPanel(box);
       if (coding) return codePanel(box);
       if (saving) {
@@ -1325,6 +1396,36 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         box.append(button(L.toFile, async () => { const r = await download(n()); say(r === 'saved' ? L.filed(n()) : r === 'declined' ? L.cancelled : L.noFile); }));
         box.append(button(L.cancel, () => { saving = false; say(L.editSay); tools(); }));
         say(L.saveSay);
+        return;
+      }
+      if (naming) {
+        const name = document.createElement('input'); name.id = 'prefab-name';
+        name.placeholder = L.prefabName;
+        name.style.cssText = 'min-height:44px;border-radius:10px;background:#121b2b;color:#fff;border:1px solid #5d6b82;padding:0 10px;font:15px system-ui,sans-serif;min-width:200px';
+        box.append(name);
+        const ok = button(L.keep, () => {
+          const n = name.value.trim().slice(0, 40);
+          if (!n || !chosen.length) return;
+          const all = prefabs(); all[n] = lift(chosen); store2('rr-prefabs', all);
+          naming = false; say(L.prefabSaved(n)); tools();
+        });
+        ok.className = 'play'; box.append(ok, button(L.cancel, () => { naming = false; say(L.editSay); tools(); }));
+        say(L.prefabName); setTimeout(() => name.focus(), 0);
+        return;
+      }
+      if (prefabbing) {
+        const all = prefabs(), names = Object.keys(all);
+        say(names.length ? L.prefabsSay : L.prefabNone);
+        for (const n of names) {
+          const b = button('⭐ ' + n + ' (' + all[n].length + ')', () => {
+            dropping = all[n]; pick = PASTE; prefabbing = false; say(L.pasteSay); tools();
+          });
+          b.className = 'model';
+          const x = button('✕', () => { const a = prefabs(); delete a[n]; store2('rr-prefabs', a); tools(); });
+          x.setAttribute('aria-label', L.del + n);
+          box.append(b, x);
+        }
+        box.append(button(L.cancel, () => { prefabbing = false; say(L.editSay); tools(); }));
         return;
       }
       if (choosing) {
@@ -1442,6 +1543,24 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         });
         del.className = 'del'; box.append(del);
       }
+      box.append(button(L.select, () => { pick = SELECT; first = null; say(L.selectSay); tools(); }, pick === SELECT));
+      if (chosen.length) {
+        box.append(button(L.copy, copySel));
+        box.append(button(L.turnAll, () => {
+          const was = chosen.map(p => ({ p, a: p.a.slice(), b: p.b.slice() }));
+          const ms = chosen.map(markOf), c = [ms.reduce((s, m) => s + m[0], 0) / ms.length, ms.reduce((s, m) => s + m[2], 0) / ms.length];
+          // A quarter turn about the group's middle: x, z → -z, x.
+          const q = (x, z) => [c[0] - (z - c[1]), c[1] + (x - c[0])];
+          for (const p of chosen) { const a = q(p.a[0], p.a[2]), b = q(p.b[0], p.b[1]); p.a = [a[0], p.a[1], a[1]]; p.b = b; }
+          undo.push(() => was.forEach(w => { w.p.a = w.a; w.p.b = w.b; }));
+          say(L.turnedAll(chosen.length)); tools();
+        }));
+        box.append(button(L.prefabSave, () => { naming = true; tools(); }));
+        const d = button(L.delAll(chosen.length), delSel); d.className = 'del'; box.append(d);
+        box.append(button(L.clearSel, () => { chosen = []; say(L.editSay); tools(); }));
+      }
+      if (clip().length) box.append(button(L.paste(clip().length), () => { dropping = clip(); pick = PASTE; say(L.pasteSay); tools(); }, pick === PASTE && !prefabbing));
+      box.append(button(L.prefabs(Object.keys(prefabs()).length), () => { prefabbing = true; tools(); }));
       box.append(button('💎 ' + N('taş') + (gems.length ? ' ' + gems.length : ''), () => { pick = GEM; say(L.gemSay); tools(); }, pick === GEM));
       box.append(button('👹 ' + N('kovalayan') + (chasers.length ? ' ' + chasers.length : ''), () => { pick = CHASER; say(L.chaserSay); tools(); }, pick === CHASER));
       const add = kind => box.append(button(kind === 'zone' ? L.addPlace : L.addThing, () => {
@@ -1839,7 +1958,19 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         waiting = false;
         if (got[3]) {
           const at = [got[0], got[1], got[2]];
-          if (ONE.includes(pick)) {
+          if (pick === SELECT) {
+            if (!first) { first = at; say(L.second); return; }
+            const [x0, x1] = [Math.min(first[0], at[0]), Math.max(first[0], at[0])], [z0, z1] = [Math.min(first[2], at[2]), Math.max(first[2], at[2])];
+            first = null;
+            chosen = pieces.filter(p => { const m = markOf(p); return m[0] >= x0 - 1 && m[0] <= x1 + 1 && m[2] >= z0 - 1 && m[2] <= z1 + 1; });
+            say(chosen.length ? L.selected(chosen.length) : L.noneSelected);
+            pick = chosen.length ? start : SELECT;
+          } else if (pick === PASTE && dropping && dropping.length) {
+            const made = putDown(dropping, at);
+            pieces.push(...made); chosen = made;
+            undo.push(() => made.forEach(p => { const i = pieces.indexOf(p); if (i >= 0) pieces.splice(i, 1); }));
+            say(L.pasted(made.length));
+          } else if (ONE.includes(pick)) {
             // A tree a little taller or shorter each time; a grove of seven round the tap.
             const tall = () => 5 + Math.random() * 5;
             const made = pick === ROCK ? [{ kind: 5, a: at, b: [at[0], at[2]], h: SIZES[size] }]
@@ -1895,7 +2026,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             const m = mid();
             return {
               name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + (p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.kind === 5 ? p.h * 0.5 : p.kind === 8 ? 1 : p.kind === 18 ? 0.2 : p.h), m[2]], obj: p, get: mid, small: p.kind >= 4,
-              set: at => { const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2]; p.a = [p.a[0] + dx, p.kind === 3 || p.kind === 8 ? p.a[1] : at[1], p.a[2] + dz]; p.b = [p.b[0] + dx, p.b[1] + dz]; },
+              chosen: chosen.includes(p),
+              // One of the chosen dragged: they all go along, by as much.
+              set: at => {
+                const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2], dy = at[1] - m[1];
+                for (const q of chosen.includes(p) ? chosen : [p]) {
+                  q.a = [q.a[0] + dx, q.kind === 3 || q.kind === 8 ? q.a[1] : q === p ? at[1] : q.a[1] + dy, q.a[2] + dz]; q.b = [q.b[0] + dx, q.b[1] + dz];
+                }
+              },
             };
           }),
           ...(first ? [{ name: '•', kind: 'start', at: first, get: () => first, set: () => {} }] : []),
@@ -1914,12 +2052,23 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           i.className = t.kind + (t.small ? ' small' : ''); i.textContent = N(t.name);
           i.style.left = ((sx + 1) / 2 * innerWidth) + 'px'; i.style.top = ((1 - sy) / 2 * innerHeight) + 'px';
           if (drag && moved > 6 && drag.name === N(t.name)) i.classList.add('held');
+          else if (t.chosen) i.classList.add('chosen');
           box.append(i); els.push([i, t]);
         }
         spots = els.map(([i, t]) => ({ r: i.getBoundingClientRect(), obj: t.obj, get: t.get, set: t.set, name: N(t.name) }));
       }
       requestAnimationFrame(marks);
     };
+    // Keys for what is chosen: Ctrl+C copies, Ctrl+V pastes (then a tap), Delete deletes, Esc lets go.
+    addEventListener('keydown', e => {
+      if (!document.body.classList.contains('editing') || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (ctrl && e.code === 'KeyC' && chosen.length) { e.preventDefault(); copySel(); }
+      else if (ctrl && e.code === 'KeyV' && clip().length) { e.preventDefault(); dropping = clip(); pick = PASTE; say(L.pasteSay); tools(); }
+      else if (ctrl && e.code === 'KeyZ') { e.preventDefault(); const last = undo.pop(); if (last) { last(); say(L.undone); tools(); } }
+      else if ((e.code === 'Delete' || e.code === 'Backspace') && chosen.length) { e.preventDefault(); delSel(); }
+      else if (e.code === 'Escape' && (chosen.length || pick === SELECT || pick === PASTE)) { chosen = []; first = null; pick = start; say(L.editSay); tools(); }
+    });
     tools(); marks();
   };
   const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
