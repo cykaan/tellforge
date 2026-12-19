@@ -98,7 +98,8 @@ Rustreal 509f314, Fl0wers 0.11.0 (3d5576c), kımıltı bb7ad0d, Sculta-TR 85380f
 Hazırlayan: Kaan Aykol (cykaan). Rustreal henüz yayımlanmadı: bu paket kişisel
 paylaşım içindir, lütfen başkalarına dağıtma.
 
-Lisanslar: Rustreal, Fl0wers ve kımıltı MIT ya da Apache-2.0 (LICENSE-MIT,
-LICENSE-APACHE, motor\lisanslar). sculta.exe GPL-3.0 lisanslıdır
+Lisanslar: Rustreal Apache-2.0 (LICENSE, NOTICE). Rustreal ile yapılan her oyunun
+yanında NOTICE dosyası durur; oyunu paylaşırsan onu da birlikte paylaş. Fl0wers ve
+kımıltı MIT ya da Apache-2.0 (motor\lisanslar). sculta.exe GPL-3.0 lisanslıdır
 (motor\lisanslar\sculta-tr-LICENSE); kaynak kodu:
 https://github.com/cykaan/sculta-tr (sürüm 85380f6af6ee15c792e71763a5be2edadba2cc4f)

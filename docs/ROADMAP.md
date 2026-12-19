@@ -401,6 +401,9 @@ settings, one's own models, pictures and sounds, saving and levels, a profiler a
 games that run in any browser (installable as an app) and a Windows package. The one big gap left
 is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 
+- Licence (2026-12-19): Apache License 2.0; every game carries Rustreal's NOTICE and shows
+  "Rustreal ile yapıldı". See measurement 118.
+
 ## Later
 
 - Pick one player (WebGL2 or wgpu) after phone measurements, and settle defaults (shadows, smooth

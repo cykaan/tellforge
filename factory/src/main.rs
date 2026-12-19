@@ -2166,6 +2166,15 @@ struct Opts {
     sculta: Option<String>,
 }
 
+/// Rustreal's NOTICE, put next to every game built (Apache License 2.0, section 4(d)): a game is
+/// made of Rustreal's player, so it carries the notice wherever it is shared.
+const NOTICE: &str = include_str!("../../NOTICE");
+
+fn notice(out: &Path) -> Result<(), String> {
+    fs::write(out.join("NOTICE"), NOTICE)
+        .map_err(|e| format!("{}: {e}", out.join("NOTICE").display()))
+}
+
 /// Who must be credited for the data a game is made of, as the game shows it: OpenStreetMap for a
 /// map from it (by place, or an .osm file that is not one of Fl0wers' own made-up samples), and the
 /// source of a terrain file when a `<terrain>.source.txt` next to it says.
@@ -2768,6 +2777,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     js += "};\n";
     fs::write(o.out.join("game.js"), &js).map_err(|e| e.to_string())?;
     fs::remove_dir_all(&work).ok();
+    notice(&o.out)?;
 
     // 6. What makes it an app: a manifest, an icon, and a service worker that keeps its files.
     let write = |f: &str, data: &[u8]| fs::write(o.out.join(f), data).map_err(|e| e.to_string());
@@ -3232,6 +3242,20 @@ mod tests {
             let e = load(&f).unwrap_err();
             assert!(e.contains(says), "{crowd}: {e}");
         }
+    }
+
+    #[test]
+    fn every_game_carries_rustreals_notice() {
+        let out = std::env::temp_dir().join(format!("rr-notice-{}", std::process::id()));
+        fs::create_dir_all(&out).unwrap();
+        notice(&out).unwrap();
+        let n = fs::read_to_string(out.join("NOTICE")).unwrap();
+        assert!(n.contains("Rustreal") && n.contains("https://github.com/cykaan/rustreal"));
+        assert_eq!(
+            n,
+            fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../NOTICE")).unwrap()
+        );
+        fs::remove_dir_all(&out).ok();
     }
 
     #[test]

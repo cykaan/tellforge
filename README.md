@@ -212,4 +212,8 @@ What is open, and how the work is done here: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-MIT OR Apache-2.0 ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+Apache License 2.0 ([LICENSE](LICENSE)).
+
+Games made with Rustreal must keep its [NOTICE](NOTICE): the factory puts a copy next to every
+game it builds, and the game shows "Rustreal ile yapıldı" (Made with Rustreal) on its start screen.
+Keep the NOTICE file with the game wherever you share it.

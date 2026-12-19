@@ -4,7 +4,7 @@ members = ["anim", "factory", "format", "nav", "package/open", "physics", "playe
 
 [workspace.package]
 edition = "2024"
-license = "MIT OR Apache-2.0"
+license = "Apache-2.0"
 version = "0.0.1"
 
 # Speed first; size is measured on this same profile.

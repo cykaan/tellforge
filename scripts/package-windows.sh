@@ -29,7 +29,7 @@ cp -r players/thin/pkg-physics "$p/motor/oynatici/wgpu-physics"
 cp -r players/webgl/pkg "$p/motor/oynatici/webgl"
 cp -r games "$p/kaynak/oyunlar"
 cp package/windows/oyun-derle.bat package/windows/tarifi-kontrol-et.bat package/windows/BENIOKU.txt \
-  LICENSE-MIT LICENSE-APACHE "$p/"
+  LICENSE NOTICE "$p/"
 for r in "$fl0wers" "$kimilti" "$sculta"; do
   for f in "$r"/LICENSE*; do cp "$f" "$p/motor/lisanslar/$(basename "$r")-$(basename "$f")"; done
 done

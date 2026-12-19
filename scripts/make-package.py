@@ -399,8 +399,8 @@ def main():
     lic = stage / "lisanslar"
     lic.mkdir()
     for src, name in [
-        (ROOT / "LICENSE-MIT", "Rustreal-LICENSE-MIT"),
-        (ROOT / "LICENSE-APACHE", "Rustreal-LICENSE-APACHE"),
+        (ROOT / "LICENSE", "Rustreal-LICENSE-APACHE"),
+        (ROOT / "NOTICE", "Rustreal-NOTICE"),
         (Path("/home/claude/fl0wers/LICENSE-MIT"), "Fl0wers-LICENSE-MIT"),
         (Path("/home/claude/fl0wers/LICENSE-APACHE"), "Fl0wers-LICENSE-APACHE"),
         (Path("/home/claude/kimilti/LICENSE-MIT"), "kimilti-LICENSE-MIT"),
