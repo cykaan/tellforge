@@ -52,9 +52,27 @@ In the browser (Chromium, WebGL2 player, "alan"):
   own rule made it 8; the board shows "puan 8" (right).
 - No errors in the console. The wgpu player has the same code; it was checked but not run here.
 
+## Later the same day: mended, and a wall broken by a car in the browser
+
+- **Mended on loading.** A save loaded into a game that broke something it did not (broken after
+  the save was made) first puts everything built back as it was before anything broke
+  (`built_base`): walls whole, barrels back, all of it in the way again (`rr-mend`). Then the
+  save's own breaks are done again.
+- Breaking again now says so (`rr-again wall opened=…`, `rr-again barrel …`), so a test can tell.
+
+Measured in the browser ("mahalle", a 50 m wall across the road, the character next to a car,
+driving into the wall at full speed; it took three tries for the car to reach the wall):
+
+1. Saved with the wall whole: no `broke` lines.
+2. Driven into it: `rr-wall opened=18`, the wall now 2 pieces with a hole, and the save has
+   `broke wall 162.19 -154.34`. `105b-duvar-yeniden.png`, left.
+3. The first save loaded in the middle of that game: "ok", `rr-mend 1`, the wall 1 piece again
+   and 9 cells of ground in the way again. Middle: the wall whole behind the car.
+4. The second save loaded: the hole again, `rr-again wall opened=Some(18)`, the same 18 cells as
+   the first time, 2 pieces.
+5. A fresh start of the game with the second save loaded: the same, at once.
+6. No errors in the console.
+
 ## Not yet
 
-- A save loaded in the middle of a game does not mend what was broken after it was saved: a
-  wall broken since stays broken.
-- Breaking a wall again was checked in the unit tests only; no wall was broken by a car in the
-  browser test.
+- A car or walker standing where a mended wall comes back stays inside it until it moves out.

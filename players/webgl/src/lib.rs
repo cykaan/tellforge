@@ -1332,6 +1332,8 @@ struct App {
     built_blocked: usize,
     /// Walls broken through and barrels blown up in play, in order (kept in a save).
     breaks: Vec<rr_play::save::Break>,
+    /// The built pieces before anything was broken (to mend them, loading a save).
+    built_base: Vec<rr_play::built::Piece>,
     built_seen: f64,
     built_cfg: Vec<f32>,
     /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
@@ -2385,6 +2387,7 @@ impl App {
             built_counts: [0; 3],
             built_blocked: 0,
             breaks: Vec::new(),
+            built_base: Vec::new(),
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
@@ -2748,6 +2751,10 @@ impl App {
                     }
                     let now = self.walkers.chaser_count() as i32;
                     self.walkers.add_chasers(got.chasers as i32 - now);
+                    // Broken since the save, in a game that went another way: mended first.
+                    if !got.breaks.starts_with(&self.breaks) {
+                        self.mend();
+                    }
                     // What was broken by then, broken again.
                     let todo = rr_play::save::breaks_to_do(&got.breaks, &self.breaks).to_vec();
                     for b in todo {
@@ -3064,6 +3071,7 @@ impl App {
         self.built = rr_play::built::parse(&flat);
         // Built afresh (by the page's editor): nothing broken in it yet.
         self.breaks.clear();
+        self.built_base = self.built.clone();
         // Balls and crates are knocked about from where they are built (see `props`).
         self.debris.0.props = rr_play::props::Props::from_built(&self.built);
         self.built_blocked = self.built_blocked.min(self.built.len());
@@ -3284,17 +3292,30 @@ impl App {
         (mid, opened)
     }
 
+    /// Everything built as it was before anything broke: walls whole and barrels back, in the way
+    /// again.
+    fn mend(&mut self) {
+        let broke = self.breaks.len();
+        self.built = self.built_base.clone();
+        self.breaks.clear();
+        // All of it in the way once more (what still stands already was: no harm).
+        self.built_blocked = 0;
+        self.apply_built();
+        log(&format!("rr-mend {broke}"));
+    }
+
     /// What a loaded save had broken, broken again here, quietly (no bits, no blasts): a barrel
     /// that is gone, a wall with its hole.
     fn break_again(&mut self, b: rr_play::save::Break) {
         match b {
             rr_play::save::Break::Barrel([x, z]) => {
-                self.barrel_gone(Vec3::new(x, 0.0, z));
+                let gone = self.barrel_gone(Vec3::new(x, 0.0, z));
+                log(&format!("rr-again barrel {gone}"));
             }
             rr_play::save::Break::Wall(at) => {
-                if let Some(k) = rr_play::built::Piece::wall_at(&self.built, at) {
-                    self.wall_broken(k, at);
-                }
+                let opened = rr_play::built::Piece::wall_at(&self.built, at)
+                    .map(|k| self.wall_broken(k, at).1);
+                log(&format!("rr-again wall opened={opened:?}"));
             }
         }
     }
