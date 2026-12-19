@@ -181,6 +181,11 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      paving or a wooden deck, following the ground under it. Paving is drawn as slabs and a deck
      as boards; steps sound of it (boards hollow), laid grass burns and paving does not. See
      measurement 110.
+   - step 12 (done 2026-12-19): what is built is turned and sized after it is placed: walls,
+     roads, rivers and fences turned 15° at a time and made longer or shorter; benches, stalls,
+     crates and doors turned; houses and laid ground turned a quarter and made bigger or
+     smaller; hills, ponds and pits wider or narrower; trees and rocks bigger; walls, houses and
+     hills taller or lower. "Geri al" undoes each. See measurement 111.
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
    - step 1 (done 2026-12-17): numbers (`puan +1`, `puan >= 10`, `{puan}` on screen), joined

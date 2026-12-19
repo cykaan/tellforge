@@ -354,6 +354,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     tall: n => pick3(`Yükseklik: ${n} m`, `Height: ${n} m`, `Висота: ${n} м`),
     roadSay: pick3('Yolun bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the road, then the other.', 'Торкнись одного кінця дороги, потім іншого.'),
     floors: n => pick3(`Kat: ${n}`, `Floors: ${n}`, `Поверхів: ${n}`),
+    turnL: pick3('↺ 15°', '↺ 15°', '↺ 15°'), turnR: pick3('↻ 15°', '↻ 15°', '↻ 15°'), turn90: pick3('↻ 90°', '↻ 90°', '↻ 90°'),
+    bigger: pick3('➕ Büyüt', '➕ Bigger', '➕ Більше'), smaller: pick3('➖ Küçült', '➖ Smaller', '➖ Менше'),
+    taller: pick3('⬆ Yükselt', '⬆ Taller', '⬆ Вище'), lower: pick3('⬇ Alçalt', '⬇ Lower', '⬇ Нижче'),
+    shaped: (n, how) => pick3(`${n}: ${how}`, `${n}: ${how}`, `${n}: ${how}`),
     patch: pick3('🎨 Zemin', '🎨 Ground', '🎨 Покриття'),
     patchSay: pick3('Zeminin bir köşesine dokun, sonra karşı köşesine. Çim yanar, tahtada adımlar tok çıkar.', 'Tap one corner of the ground, then the opposite one. Grass burns; steps on boards sound hollow.', 'Торкнись одного кута покриття, потім протилежного. Трава горить, по дошках кроки гучні.'),
     cover: k => pick3('Zemin: ' + ['çim', 'toprak', 'kum', 'taş döşeme', 'tahta'][k], 'Ground: ' + ['grass', 'earth', 'sand', 'paving', 'wooden deck'][k], 'Покриття: ' + ['трава', 'земля', 'пісок', 'бруківка', 'дерев\'яний настил'][k]),
@@ -1386,6 +1390,52 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (pick === HOUSE) box.append(button(L.floors(floors), () => { floors = FLOORS[(FLOORS.indexOf(floors) + 1) % FLOORS.length]; tools(); }));
       if (pieces.includes(pick)) {
         const p = pick, at = pieces.indexOf(p), name = L.piece(p.kind) + ' ' + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1);
+        // Turned and sized: what can be changed depends on what it is (round things are not
+        // turned; a bench's size is its own).
+        const shape = (label, change) => box.append(button(label, () => {
+          const was = { a: p.a.slice(), b: p.b.slice(), h: p.h };
+          change();
+          undo.push(() => { p.a = was.a; p.b = was.b; p.h = was.h; });
+          say(L.shaped(name, label)); tools();
+        }));
+        const mid = () => [(p.a[0] + p.b[0]) / 2, (p.a[2] + p.b[1]) / 2];
+        const spin = (x, z, c, deg) => {
+          const r = deg * Math.PI / 180, dx = x - c[0], dz = z - c[1];
+          return [c[0] + dx * Math.cos(r) - dz * Math.sin(r), c[1] + dx * Math.sin(r) + dz * Math.cos(r)];
+        };
+        const len = () => Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]);
+        // Both ends about the middle (a wall, a road, a river, a fence).
+        const turnBoth = deg => { const c = mid(), a = spin(p.a[0], p.a[2], c, deg), b = spin(p.b[0], p.b[1], c, deg); p.a = [a[0], p.a[1], a[1]]; p.b = b; };
+        // The way it faces, about where it stands (a bench, a stall, a crate, a door's hinge).
+        const turnFace = deg => { p.b = spin(p.b[0], p.b[1], [p.a[0], p.a[2]], deg); };
+        // Stretched about the middle, kept between `lo` and `hi` metres long.
+        const stretch = (k, lo, hi) => {
+          const c = mid(), l = len(), f = Math.min(Math.max(l * k, lo), hi) / Math.max(l, 1e-3);
+          p.a = [c[0] + (p.a[0] - c[0]) * f, p.a[1], c[1] + (p.a[2] - c[1]) * f];
+          p.b = [c[0] + (p.b[0] - c[0]) * f, c[1] + (p.b[1] - c[1]) * f];
+        };
+        // A rectangle (a house, ground laid): a quarter turn swaps its sides; sized each way.
+        const box2 = (k, lo) => {
+          const c = mid(), hx = Math.max(Math.abs(p.b[0] - p.a[0]) / 2 * k, lo / 2), hz = Math.max(Math.abs(p.b[1] - p.a[2]) / 2 * k, lo / 2);
+          p.a = [c[0] - Math.min(hx, 200), p.a[1], c[1] - Math.min(hz, 200)]; p.b = [c[0] + Math.min(hx, 200), c[1] + Math.min(hz, 200)];
+        };
+        const quarter = () => { const c = mid(), hx = Math.abs(p.b[0] - p.a[0]) / 2, hz = Math.abs(p.b[1] - p.a[2]) / 2; p.a = [c[0] - hz, p.a[1], c[1] - hx]; p.b = [c[0] + hz, c[1] + hx]; };
+        // Round things: their radius (from the middle to the edge).
+        const radius = k => {
+          const l = len(), f = Math.min(Math.max(l * k, 1), 200) / Math.max(l, 1e-3);
+          p.b = [p.a[0] + (p.b[0] - p.a[0]) * f, p.a[2] + (p.b[1] - p.a[2]) * f];
+        };
+        const tall = (k, lo, hi) => { p.h = Math.min(Math.max(p.h * k, lo), hi); };
+        const K = p.kind;
+        if ([0, 2, 7, 12].includes(K)) { shape(L.turnL, () => turnBoth(-15)); shape(L.turnR, () => turnBoth(15)); }
+        if ([10, 11, 15, 16].includes(K)) { shape(L.turnL, () => turnFace(-15)); shape(L.turnR, () => turnFace(15)); }
+        if ([1, 18].includes(K)) shape(L.turn90, quarter);
+        if ([0, 2, 7, 12].includes(K)) { shape(L.bigger, () => stretch(1.25, 1, 400)); shape(L.smaller, () => stretch(0.8, 1, 400)); }
+        if ([1, 18].includes(K)) { shape(L.bigger, () => box2(1.25, K === 1 ? 2 : 1)); shape(L.smaller, () => box2(0.8, K === 1 ? 2 : 1)); }
+        if ([3, 6, 8].includes(K)) { shape(L.bigger, () => radius(1.25)); shape(L.smaller, () => radius(0.8)); }
+        if ([4, 5].includes(K)) { shape(L.bigger, () => tall(1.25, 0.5, K === 4 ? 30 : 8)); shape(L.smaller, () => tall(0.8, 0.5, K === 4 ? 30 : 8)); }
+        if ([0, 1].includes(K)) { shape(L.taller, () => tall(1.25, 1, 60)); shape(L.lower, () => tall(0.8, 1, 60)); }
+        if (K === 3) { shape(L.taller, () => tall(1.25, 1, 20)); shape(L.lower, () => tall(0.8, 1, 20)); }
         const del = button('🗑 ' + L.del + name, () => {
           pieces.splice(at, 1); undo.push(() => pieces.splice(at, 0, p));
           pick = start; say(L.deleted(name)); tools();
