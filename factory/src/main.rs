@@ -1472,6 +1472,16 @@ fn base64(data: &[u8]) -> String {
 }
 
 /// The level as one `.rrm` mesh: every mesh moved to its place, one colour group per primitive.
+/// Whether a map from Fl0wers has its own road paint (lane lines, crossings).
+fn paints_roads(glb: &[u8]) -> bool {
+    gltf::Gltf::from_slice(glb).is_ok_and(|g| {
+        g.materials()
+            .filter_map(|m| m.name())
+            .chain(g.nodes().filter_map(|n| n.name()))
+            .any(|n| n.starts_with("road_paint") || n.starts_with("lane_marking"))
+    })
+}
+
 fn map_from_glb(glb: &[u8]) -> Result<rr_format::MapMesh, String> {
     use glam::{Mat4, Vec3};
     let g = gltf::Gltf::from_slice(glb).map_err(|e| format!("map .glb: {e}"))?;
@@ -2131,6 +2141,7 @@ fn fl0wers_map(
     r: &Recipe,
     o: &Opts,
     work: &Path,
+    painted: &mut bool,
 ) -> Result<rr_format::MapMesh, String> {
     let map_glb = work.join("map.glb");
     let mut c = Command::new(&o.fl0wers);
@@ -2165,6 +2176,7 @@ fn fl0wers_map(
     c.args(&r.map.extra);
     run("map (Fl0wers)", c)?;
     let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
+    *painted = paints_roads(&glb);
     map_from_glb(&glb)
 }
 
@@ -2213,12 +2225,15 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
     let work = o.out.join(".work");
     fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
     // 1. The level: an empty field, or a town from Fl0wers.
+    // Whether the map paints its own road lines (Fl0wers 0.11 and later): then the players
+    // draw none of theirs over them.
+    let mut painted = false;
     let map = match r.map.field {
         Some(f) => {
             say::tell(&format!("  field {f:.0} m"));
             field(f, r.map.season.as_deref())
         }
-        None => fl0wers_map(dir, r, o, &work)?,
+        None => fl0wers_map(dir, r, o, &work, &mut painted)?,
     };
     let mut spots = Vec::new();
     let mut eye = None;
@@ -2630,6 +2645,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             .collect();
         format!(",\"lamps\":[{}]", list.join(","))
     };
+    let painted = if painted { ",\"painted\":true" } else { "" };
     let credits = credits(dir, r);
     let credits = if credits.is_empty() {
         String::new()
@@ -2679,7 +2695,7 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
         format!(",\"eye\":[{a:.2},{b:.2},{c:.2},{x:.2},{y:.2},{z:.2}]")
     });
     let mut js = format!(
-        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{night}{credits}{lamps}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
+        "export const config = {{\"name\":{},\"walkers\":{walkers},\"spacing\":{spacing},\"near\":{}{light}{night}{credits}{painted}{lamps}{sound}{weather}{physics}{spots}{walk}{eye}{hero}}};\nexport const files = {{\n",
         json_str(&r.name),
         r.camera.view == View::Near
     );

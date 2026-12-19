@@ -56,6 +56,9 @@ pub struct Goal {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub base: Base,
+    /// A real place to play in, by name ("Messina", "Kadıköy"): Fl0wers fetches its map from
+    /// OpenStreetMap and builds the town (the game is made as for `base`, on that map).
+    pub place: Option<String>,
     pub night: bool,
     /// "rain" or "snow", and how much (0 to 1).
     pub weather: Option<(&'static str, f32)>,
@@ -115,6 +118,7 @@ impl Default for Plan {
     fn default() -> Plan {
         Plan {
             base: Base::Mahalle,
+            place: None,
             night: false,
             weather: None,
             walkers: 60,
@@ -1504,8 +1508,140 @@ pub fn title(s: &str) -> String {
 
 /// Understands a description of a game.
 pub fn describe(text: &str) -> Plan {
-    let (text, lines) = quotes(text, true);
-    read(&text, &lines)
+    let (text, place) = place_of(text);
+    let (text, lines) = quotes(&text, true);
+    let mut p = read(&text, &lines);
+    p.told_place(place);
+    p
+}
+
+/// The real place a description names, taken out of it: a name written with a capital and its
+/// ending after an apostrophe ("Messina'da", "New York'ta", "Kadıköy'de", "Roma'dan"), or after
+/// "in"/"at" in English ("in Messina"), or after "yer:", "harita:", "place:" or "місто:".
+/// The name's words are its capitalised words (not a common word that starts a sentence:
+/// "Gece New York'ta").
+pub fn place_of(text: &str) -> (String, Option<String>) {
+    let endings = [
+        "da", "de", "ta", "te", "dan", "den", "tan", "ten", "nda", "nde", "ında", "inde", "unda",
+        "ünde", "ya", "ye", "a", "e",
+    ];
+    let words: Vec<(usize, &str)> = text
+        .split_inclusive(char::is_whitespace)
+        .scan(0, |at, w| {
+            let start = *at;
+            *at += w.len();
+            Some((start, w))
+        })
+        .collect();
+    let capital = |w: &str| w.chars().next().is_some_and(char::is_uppercase);
+    let clean = |w: &str| {
+        w.trim()
+            .trim_matches(|c: char| ",.;:!?()\"«»“”".contains(c))
+            .to_string()
+    };
+    // Whether word `i` starts a sentence.
+    let starts = |i: usize| {
+        i == 0
+            || words[i - 1]
+                .1
+                .trim_end()
+                .ends_with(|c: char| ".!?\n".contains(c))
+    };
+    let take = |from: usize, to: usize, name: String| {
+        let (a, b) = (words[from].0, words[to].0 + words[to].1.len());
+        let rest = format!("{} {}", &text[..a], &text[b..]);
+        let name: String = name
+            .chars()
+            .filter(|c| !"\"\\\n\r".contains(*c))
+            .take(80)
+            .collect();
+        (
+            rest.split_whitespace().collect::<Vec<_>>().join(" "),
+            Some(name),
+        )
+    };
+    for (i, (_, w)) in words.iter().enumerate() {
+        let w = clean(w);
+        // "yer: Messina", "harita: Kadıköy, İstanbul" (to the end of the part).
+        let lw = w.to_lowercase();
+        if ["yer:", "harita:", "place:", "map:", "місто:", "мапа:"].contains(&lw.as_str())
+            || (["yer", "harita", "place", "map", "місто", "мапа"].contains(&lw.as_str())
+                && words[i].1.trim_end().ends_with(':'))
+        {
+            let mut j = i + 1;
+            let mut name = Vec::new();
+            while j < words.len() {
+                let raw = words[j].1.trim_end();
+                name.push(raw.trim_end_matches(['.', ';', '!', '?']).to_string());
+                if raw.ends_with(['.', ';', '!', '?']) {
+                    break;
+                }
+                j += 1;
+            }
+            let name = name.join(" ").trim_end_matches(',').to_string();
+            if !name.is_empty() {
+                return take(i, j.min(words.len() - 1), name);
+            }
+        }
+        // "Messina'da".
+        if let Some((stem, end)) = w.split_once(['\'', '’'])
+            && capital(stem)
+            && endings.contains(&end.to_lowercase().as_str())
+        {
+            let mut first = i;
+            let mut name = vec![stem.to_string()];
+            // Words that start a sentence anyway, never a place's.
+            let common = [
+                "gece",
+                "gündüz",
+                "sabah",
+                "akşam",
+                "öğle",
+                "bu",
+                "bir",
+                "karlı",
+                "yağmurlu",
+                "sisli",
+                "kar",
+                "yağmur",
+                "ben",
+                "biz",
+                "the",
+                "a",
+                "at",
+                "night",
+                "day",
+            ];
+            while first > 0 {
+                let before = clean(words[first - 1].1);
+                if !capital(&before)
+                    || words[first - 1].1.trim_end().ends_with(',')
+                    || (starts(first - 1) && common.contains(&before.to_lowercase().as_str()))
+                {
+                    break;
+                }
+                name.insert(0, before);
+                first -= 1;
+            }
+            return take(first, i, name.join(" "));
+        }
+        // "in Messina", "at Piazza Duomo".
+        if ["in", "at"].contains(&lw.as_str()) && i + 1 < words.len() {
+            let mut j = i + 1;
+            let mut name = Vec::new();
+            while j < words.len() && capital(&clean(words[j].1)) {
+                name.push(clean(words[j].1));
+                if words[j].1.trim_end().ends_with([',', '.', ';', '!', '?']) {
+                    break;
+                }
+                j += 1;
+            }
+            if !name.is_empty() {
+                return take(i, i + name.len(), name.join(" "));
+            }
+        }
+    }
+    (text.to_string(), None)
 }
 
 /// A game told in Turkish, its quoted lines taken out already.
@@ -2338,8 +2474,10 @@ pub fn describe_in(text: &str, lang: Option<Lang>) -> (Plan, Lang) {
     if lang == Lang::Tr {
         return (describe(text), lang);
     }
-    let (text, lines) = quotes(text, lang == Lang::Tr);
+    let (text, place) = place_of(text);
+    let (text, lines) = quotes(&text, lang == Lang::Tr);
     let mut p = read(&to_turkish(&text, lang), &lines);
+    p.told_place(place);
     p.unknown = p
         .unknown
         .iter()
@@ -2349,6 +2487,15 @@ pub fn describe_in(text: &str, lang: Option<Lang>) -> (Plan, Lang) {
 }
 
 impl Plan {
+    /// Plays in a real place: on a town built from its map, so a town's ground (a field, hills or
+    /// ruins asked for as well are the place's own).
+    fn told_place(&mut self, place: Option<String>) {
+        if let Some(name) = place {
+            self.base = Base::Mahalle;
+            self.place = Some(name);
+        }
+    }
+
     /// What was understood, line by line, in plain Turkish.
     pub fn summary(&self) -> Vec<String> {
         self.summary_in(Lang::Tr)
@@ -2356,18 +2503,27 @@ impl Plan {
 
     /// What was understood, line by line, in a language.
     pub fn summary_in(&self, l: Lang) -> Vec<String> {
-        let mut out = vec![match (self.base, l) {
-            (b, Lang::Tr) => b.told().to_string(),
-            (Base::Mahalle, Lang::En) => "A town in autumn".into(),
-            (Base::Tepe, Lang::En) => "A hilly town in Malatya".into(),
-            (Base::Harabe, Lang::En) => {
-                "A ruined town after the end of the world, in winter".into()
-            }
-            (Base::Mahalle, _) => "Осіннє місто".into(),
-            (Base::Alan, Lang::En) => "An empty, flat field (build on it in the editor)".into(),
-            (Base::Alan, _) => "Порожнє рівне поле (будуй на ньому в редакторі)".into(),
-            (Base::Tepe, _) => "Місто на пагорбах у Малатії".into(),
-            (Base::Harabe, _) => "Зруйноване місто після кінця світу, взимку".into(),
+        let mut out = vec![match (&self.place, self.base, l) {
+            (Some(name), _, l) => l
+                .pick(
+                    "{} (gerçek harita: Fl0wers internetten indirip kurar)",
+                    "{} (real map: Fl0wers downloads and builds it)",
+                    "{} (справжня мапа: Fl0wers завантажує і будує її)",
+                )
+                .replace("{}", name),
+            (None, b, l) => match (b, l) {
+                (b, Lang::Tr) => b.told().to_string(),
+                (Base::Mahalle, Lang::En) => "A town in autumn".into(),
+                (Base::Tepe, Lang::En) => "A hilly town in Malatya".into(),
+                (Base::Harabe, Lang::En) => {
+                    "A ruined town after the end of the world, in winter".into()
+                }
+                (Base::Mahalle, _) => "Осіннє місто".into(),
+                (Base::Alan, Lang::En) => "An empty, flat field (build on it in the editor)".into(),
+                (Base::Alan, _) => "Порожнє рівне поле (будуй на ньому в редакторі)".into(),
+                (Base::Tepe, _) => "Місто на пагорбах у Малатії".into(),
+                (Base::Harabe, _) => "Зруйноване місто після кінця світу, взимку".into(),
+            },
         }];
         let sky = match (self.night, self.weather) {
             (false, None) => l
@@ -2911,6 +3067,10 @@ impl Plan {
             self.cars,
             self.night
         );
+        if let Some(name) = &self.place {
+            let name: String = name.chars().filter(|c| !"\"\\".contains(*c)).collect();
+            s += &format!(",\"place\":\"{name}\"");
+        }
         match self.weather {
             Some((kind, a)) => s += &format!(",\"weather\":[\"{kind}\",{a}]"),
             None => s += ",\"weather\":null",
@@ -3999,5 +4159,73 @@ mod tests {
         let (d, _) = describe_in("три м'ячі і ланцюг", Some(Lang::Uk));
         assert_eq!(d.props, vec![("ball", 3), ("chain", 1)]);
         assert!(d.summary_in(Lang::Uk).iter().any(|l| l.contains("3 м'ячі")));
+    }
+
+    #[test]
+    fn a_real_place_is_taken_out_and_played_on_its_own_map() {
+        let cases = [
+            (
+                "Messina'da gece 10 taş topla",
+                Some("Messina"),
+                "gece 10 taş topla",
+            ),
+            (
+                "Gece New York'ta zombiler kovalasın",
+                Some("New York"),
+                "Gece zombiler kovalasın",
+            ),
+            (
+                "Gece İstanbul Kadıköy'de yarış",
+                Some("İstanbul Kadıköy"),
+                "Gece yarış",
+            ),
+            (
+                "Roma'ya ulaş, yağmur olsun",
+                Some("Roma"),
+                "ulaş, yağmur olsun",
+            ),
+            (
+                "yer: Piazza Duomo, Messina. 5 taş topla",
+                Some("Piazza Duomo, Messina"),
+                "5 taş topla",
+            ),
+            (
+                "Collect 5 gems in Paris at night",
+                Some("Paris"),
+                "Collect 5 gems at night",
+            ),
+            ("In Rome, police chase me", Some("Rome"), "police chase me"),
+            // Not places: no capital, or a capital that starts the sentence with no ending.
+            (
+                "gece mahallede 3 taş topla",
+                None,
+                "gece mahallede 3 taş topla",
+            ),
+            ("Gece yağmurlu tepede", None, "Gece yağmurlu tepede"),
+            ("Brug'un hazinesini bul", None, "Brug'un hazinesini bul"),
+            ("Piazza Duomo'da 3 taş", Some("Piazza Duomo"), "3 taş"),
+        ];
+        for (text, place, rest) in cases {
+            let (r, p) = place_of(text);
+            assert_eq!((p.as_deref(), r.as_str()), (place, rest), "{text}");
+        }
+        let p = describe("Messina'da gece karlı harabede 4 taş topla");
+        assert_eq!(p.place.as_deref(), Some("Messina"));
+        assert_eq!(p.base, Base::Mahalle, "the place is the map, not the ruins");
+        assert!(
+            p.summary()[0].starts_with("Messina (gerçek harita"),
+            "{:?}",
+            p.summary()
+        );
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        assert!(p.night && p.goal.is_some_and(|g| g.collect == 4));
+        assert!(
+            p.settings().contains(",\"place\":\"Messina\""),
+            "{}",
+            p.settings()
+        );
+        let (p, _) = describe_in("Collect 5 gems in Paris at night", None);
+        assert_eq!((p.place.as_deref(), p.night), (Some("Paris"), true));
+        assert!(!describe("gece 3 taş topla").settings().contains("place"));
     }
 }
