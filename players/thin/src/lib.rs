@@ -872,6 +872,8 @@ struct App {
     /// Rules of the game's own, with the meshes of its things to take and places to reach, and
     /// how many of each are drawn.
     script: Option<(rr_play::script::Script, Effect, Effect, [usize; 2])>,
+    /// Props the game's lines put down, not added yet (see `props_wait` where it is made).
+    props_wait: Vec<rr_play::script::PropAsk>,
     /// Walkers knocked down since the rules last looked.
     knocked_now: u32,
     /// Seconds till the tyres squeal again, and whether the driven car was rolling and on its
@@ -1803,6 +1805,9 @@ impl App {
             }
         }
         // Rules of the game's own: only with someone to play and a game going.
+        // Balls, crates, doors and chains the game's lines put down: added once the built pieces
+        // are read (the first frame).
+        let mut props_wait = Vec::new();
         let script = match (&cfg.script, &hero, &game) {
             (Some(text), Some(_), Some(_)) => match rr_play::script::Script::parse(text) {
                 Ok(mut sc) => {
@@ -1810,6 +1815,7 @@ impl App {
                     if let (Some(g), [_, _, _, _, x, z, ..]) = (walkers.ground(), &cfg.player[..]) {
                         sc.place(g, [*x, *z]);
                     }
+                    props_wait = sc.take_props();
                     for (name, radius) in &reaches {
                         sc.look(name, *radius);
                     }
@@ -1839,6 +1845,15 @@ impl App {
             },
             _ => None,
         };
+        // With no game going (no one to play, no goal), the lines' props are still put down.
+        if script.is_none()
+            && let Some(Ok(mut sc)) = cfg.script.as_deref().map(rr_play::script::Script::parse)
+        {
+            if let (Some(g), [_, _, _, _, x, z, ..]) = (walkers.ground(), &cfg.player[..]) {
+                sc.place(g, [*x, *z]);
+            }
+            props_wait = sc.take_props();
+        }
         // People of the game stand where they are met: their looks keep still (a body made in
         // kımıltı may walk a round of its own). Mills, doors and the like move.
         if let Some((sc, ..)) = &script {
@@ -1946,6 +1961,7 @@ impl App {
             lifts: Default::default(),
             mark_cap,
             script,
+            props_wait,
             knocked_now: 0,
             squeal: 0.0,
             rolled: (false, false),
@@ -2150,6 +2166,7 @@ impl App {
                 self.game.as_ref().map(|g| &g.0),
                 self.script.as_ref().map(|s| &s.0),
                 self.walkers.chaser_count(),
+                Some(&self.debris.0.props),
             );
             log("rr-save");
             let _ = js_sys::Reflect::set(&w, &"RR_SAVED".into(), &text.as_str().into());
@@ -2159,6 +2176,7 @@ impl App {
                 &text,
                 self.game.as_mut().map(|g| &mut g.0),
                 self.script.as_mut().map(|s| &mut s.0),
+                Some(&mut self.debris.0.props),
             ) {
                 Ok(got) => {
                     if let Some((hero, ground, _)) = &mut self.hero {
@@ -2256,6 +2274,14 @@ impl App {
                         self.walkers.places3(&mut w);
                         w
                     },
+                    props: self
+                        .debris
+                        .0
+                        .props
+                        .all
+                        .iter()
+                        .map(|p| p.pos.to_array())
+                        .collect(),
                 };
                 let mut todo = Vec::new();
                 sc.step(dt, me, &seen, &mut todo);
@@ -2300,6 +2326,11 @@ impl App {
                     _ => None,
                 });
                 said = rr_play::script::apply(game, &mut self.walkers, &todo);
+                // Balls, crates, doors and chains the lines or the code put down or push.
+                let put = rr_play::script::apply_props(sc, &mut self.debris.0.props, &todo);
+                if put > 0 {
+                    log(&format!("rr-props +{put}"));
+                }
                 if let Some(a) = &mut self.audio {
                     if sc.drawn(Kind::Item) < before {
                         a.chime();
@@ -3504,10 +3535,14 @@ impl App {
             .prey(hero_guest.map(|g| g.0).filter(|_| on && !hiding));
         self.walkers.guests(hero_guest.into_iter().chain(cars));
         self.prof.lap(Stage::Cars, now());
+        // Built pieces first: they set the balls and crates afresh, before the rules add theirs.
+        self.read_built();
+        for a in std::mem::take(&mut self.props_wait) {
+            self.debris.0.props.add(&a.piece());
+        }
         self.save_and_load();
         self.play_rules(dt);
         self.block_solids();
-        self.read_built();
         self.debug_view();
         self.prof.lap(Stage::Rules, now());
         if let Some((hero, ground, parts)) = &self.hero {

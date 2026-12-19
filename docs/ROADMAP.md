@@ -129,7 +129,11 @@ M. **Physics for everything**: any object knocking into others and rolling, and 
      (its trunk and head swing over its legs, held up only weakly while limp, stopped by the
      ground), a head nods on a stiff neck. People only; horses and dogs stay one piece. See
      measurement 99.
-   - next: props from code and the "anlat" page (and saved with the game).
+   - step 4 (done 2026-12-19): balls, crates, doors and chains from the code (`top`, `kasa`,
+     `menteşe`, `zincir`, `nesneler()`, `it`), from the game's lines (`prop ball @8`) and from
+     the "anlat" page ("3 top, birkaç kasa, zincir ve menteşeli kapı"), in three languages; kept
+     where they got to in a saved game. See measurement 100.
+   - next: whatever M still lacks is left for later; N (effects after the picture) comes next.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
    motion blur; sharper shadows near the camera.
 

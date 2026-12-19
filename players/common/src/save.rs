@@ -2,9 +2,12 @@
 //! gems), how its rules stand (things shown and taken, the bag, its numbers, which rules have
 //! happened) and how many chasers there are, as a few lines of text the page keeps.
 //!
+//! Balls, crates, doors and chains are kept where they are (and those the code made), at rest.
+//!
 //! What is not kept: where the walkers, chasers and cars are (they start again from their own
 //! places), walls and barrels broken in play, and actions the rules put off with `wait`.
 
+use crate::props::Props;
 use crate::rules::Game;
 use crate::script::Script;
 
@@ -19,7 +22,13 @@ pub struct Place {
 }
 
 /// The saved game as text.
-pub fn save(place: Place, game: Option<&Game>, script: Option<&Script>, chasers: usize) -> String {
+pub fn save(
+    place: Place,
+    game: Option<&Game>,
+    script: Option<&Script>,
+    chasers: usize,
+    props: Option<&Props>,
+) -> String {
     let mut out = vec![
         HEAD.to_string(),
         format!("hero {} {} {}", place.pos[0], place.pos[1], place.yaw),
@@ -30,6 +39,9 @@ pub fn save(place: Place, game: Option<&Game>, script: Option<&Script>, chasers:
     }
     if let Some(s) = script {
         out.extend(s.save_lines());
+    }
+    if let Some(p) = props {
+        out.extend(p.save_lines());
     }
     out.join("\n") + "\n"
 }
@@ -48,6 +60,7 @@ pub fn load(
     text: &str,
     game: Option<&mut Game>,
     script: Option<&mut Script>,
+    props: Option<&mut Props>,
 ) -> Result<Loaded, String> {
     let mut lines = text.lines().filter(|l| !l.trim().is_empty());
     if lines.next() != Some(HEAD) {
@@ -57,6 +70,7 @@ pub fn load(
     let mut chasers = 0;
     let mut game_line = None;
     let mut script_lines = Vec::new();
+    let mut prop_lines = Vec::new();
     for line in lines {
         let words: Vec<&str> = line.split_whitespace().collect();
         match words.first().copied() {
@@ -79,6 +93,7 @@ pub fn load(
                     .ok_or_else(|| format!("chasers: {line:?}"))?;
             }
             Some("game") => game_line = Some(words[1..].to_vec()),
+            Some("prop") => prop_lines.push(line),
             _ => script_lines.push(line),
         }
     }
@@ -101,6 +116,8 @@ pub fn load(
     } else if !script_lines.is_empty() {
         return Err("another game's save".into());
     }
+    let mut kept = Props::default();
+    kept.load_lines(&prop_lines)?;
     if let (Some(g), Some(w)) = (game, &game_line) {
         g.load_line(w)?;
     }
@@ -108,6 +125,15 @@ pub fn load(
         for l in &script_lines {
             s.load_line(l)?;
         }
+        // The props the lines put down are in the save already, where they had got to.
+        if !prop_lines.is_empty() {
+            s.props.clear();
+        }
+    }
+    if let Some(p) = props
+        && !prop_lines.is_empty()
+    {
+        *p = kept;
     }
     Ok(Loaded { place, chasers })
 }
@@ -150,7 +176,7 @@ mod tests {
             pos: [10.0, 0.5],
             yaw: 1.2,
         };
-        let text = save(place, Some(&game), Some(&script), 6);
+        let text = save(place, Some(&game), Some(&script), 6, None);
 
         // A new start of the same game, loaded.
         let mut game2 = Game::new(
@@ -159,7 +185,7 @@ mod tests {
             Some(3),
         );
         let mut script2 = Script::parse(RULES).unwrap();
-        let got = load(&text, Some(&mut game2), Some(&mut script2)).unwrap();
+        let got = load(&text, Some(&mut game2), Some(&mut script2), None).unwrap();
         assert_eq!(got, Loaded { place, chasers: 6 });
         assert_eq!(game2.taken(), 1);
         assert_eq!(game2.state, State::Playing);
@@ -168,7 +194,7 @@ mod tests {
         assert!(script2.things[1].shown, "the door stays open");
         assert_eq!(script2.numbers, script.numbers);
         // The same saved again is the same.
-        assert_eq!(save(place, Some(&game2), Some(&script2), 6), text);
+        assert_eq!(save(place, Some(&game2), Some(&script2), 6, None), text);
         // Rules that happened do not happen again.
         let mut again = Vec::new();
         script2.step(0.1, Vec3::new(10.0, 0.0, 0.0), &Seen::default(), &mut again);
@@ -190,16 +216,17 @@ mod tests {
             Some(&game),
             Some(&script),
             0,
+            None,
         );
         // Fewer gems: refused.
         let mut other = Game::new(vec![Vec3::ZERO, Vec3::X], None, None);
-        assert!(load(&text, Some(&mut other), Some(&mut script)).is_err());
+        assert!(load(&text, Some(&mut other), Some(&mut script), None).is_err());
         // Other rules: refused, and the game is not touched.
         let mut fewer = Script::parse("thing a item 1 0 0 shown\nrule took a => kazan").unwrap();
         let before = game.save_line();
-        assert!(load(&text, Some(&mut game), Some(&mut fewer)).is_err());
+        assert!(load(&text, Some(&mut game), Some(&mut fewer), None).is_err());
         assert_eq!(game.save_line(), before);
-        assert!(load("hello", Some(&mut game), None).is_err());
+        assert!(load("hello", Some(&mut game), None, None).is_err());
         // A game with no gems at all saves and loads too.
         let mut bare = Game::new(Vec::new(), Some(60.0), Some(2));
         let text = save(
@@ -210,11 +237,39 @@ mod tests {
             Some(&bare),
             None,
             1,
+            None,
         );
         let mut again = Game::new(Vec::new(), Some(60.0), Some(2));
-        assert!(load(&text, Some(&mut again), None).is_ok(), "{text}");
+        assert!(load(&text, Some(&mut again), None, None).is_ok(), "{text}");
         assert_eq!(again.save_line(), bare.save_line());
         bare.lives = Some(1);
         assert_ne!(again.save_line(), bare.save_line());
+    }
+
+    #[test]
+    fn balls_and_doors_are_kept_where_they_got_to() {
+        let mut script = Script::parse("prop ball 1 0 1\nprop door 0 0 4").unwrap();
+        let mut props = Props::default();
+        crate::script::apply_props(&mut script, &mut props, &[]);
+        props.all[0].pos = Vec3::new(5.0, 0.35, 7.0);
+        props.doors[0].open = -0.8;
+        let place = Place {
+            pos: [0.0, 0.0],
+            yaw: 0.0,
+        };
+        let text = save(place, None, Some(&script), 0, Some(&props));
+        // A new start of the same game: its lines would put the ball back where it began.
+        let mut script2 = Script::parse("prop ball 1 0 1\nprop door 0 0 4").unwrap();
+        let mut props2 = Props::default();
+        load(&text, None, Some(&mut script2), Some(&mut props2)).unwrap();
+        crate::script::apply_props(&mut script2, &mut props2, &[]);
+        assert_eq!(props2.all.len(), 1);
+        assert_eq!(props2.all[0].pos, Vec3::new(5.0, 0.35, 7.0));
+        assert!((props2.doors[0].open + 0.8).abs() < 1e-6);
+        // A spoilt prop line: refused, nothing changed.
+        let bad = text.replace("prop door", "prop dooor");
+        let mut props3 = Props::default();
+        assert!(load(&bad, None, Some(&mut script2), Some(&mut props3)).is_err());
+        assert!(props3.all.is_empty());
     }
 }
