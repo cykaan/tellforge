@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="sky" cx="50%" cy="36%" r="72%">
+      <stop offset="0" stop-color="#FFF3E2"/>
+      <stop offset="0.55" stop-color="#FFD2A8"/>
+      <stop offset="1" stop-color="#F4A07A"/>
+    </radialGradient>
+    <linearGradient id="anvilTop" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5A6B8C"/><stop offset="1" stop-color="#3B4A68"/>
+    </linearGradient>
+    <linearGradient id="anvilBody" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#46577A"/><stop offset="1" stop-color="#2F3B55"/>
+    </linearGradient>
+    <linearGradient id="tileTop" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8FD19E"/><stop offset="1" stop-color="#5DB27A"/>
+    </linearGradient>
+    <linearGradient id="bubble" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#FFEBD6"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFB547"/><stop offset="1" stop-color="#FF6A1A"/>
+    </linearGradient>
+  </defs>
+
+  <!-- the round ground -->
+  <circle cx="256" cy="256" r="240" fill="url(#sky)" stroke="#2E2A3D" stroke-width="14"/>
+
+  <!-- sparkles -->
+  <g fill="#FFFFFF" opacity="0.95">
+    <path d="M104 150 l6 16 16 6 -16 6 -6 16 -6 -16 -16 -6 16 -6 z"/>
+    <path d="M412 132 l5 13 13 5 -13 5 -5 13 -5 -13 -13 -5 13 -5 z"/>
+    <path d="M420 262 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z"/>
+  </g>
+
+  <!-- the speech bubble: the game told in words -->
+  <g stroke="#2E2A3D" stroke-width="10" stroke-linejoin="round">
+    <path d="M168 66 H344 a30 30 0 0 1 30 30 V150 a30 30 0 0 1 -30 30 H286 L256 212 L238 180 H168 a30 30 0 0 1 -30 -30 V96 a30 30 0 0 1 30 -30 Z" fill="url(#bubble)"/>
+  </g>
+  <g fill="#2E2A3D">
+    <rect x="172" y="102" width="92" height="12" rx="6"/>
+    <rect x="276" y="102" width="62" height="12" rx="6" fill="#FF6A1A"/>
+    <rect x="172" y="132" width="56" height="12" rx="6"/>
+    <rect x="240" y="132" width="98" height="12" rx="6"/>
+  </g>
+
+  <!-- sparks where it is forged -->
+  <g stroke="#FF8A2A" stroke-width="7" stroke-linecap="round">
+    <path d="M150 262 l-30 -18"/>
+    <path d="M146 290 l-38 -2"/>
+    <path d="M362 262 l30 -18"/>
+    <path d="M366 290 l38 -2"/>
+  </g>
+  <g fill="#FFC24A">
+    <circle cx="112" cy="232" r="6"/>
+    <circle cx="400" cy="232" r="6"/>
+    <circle cx="96" cy="300" r="5"/>
+    <circle cx="416" cy="300" r="5"/>
+  </g>
+
+  <!-- the little game world, made on the anvil -->
+  <g stroke="#2E2A3D" stroke-width="8" stroke-linejoin="round">
+    <path d="M256 232 L346 268 L256 304 L166 268 Z" fill="url(#tileTop)"/>
+    <path d="M166 268 L256 304 L256 318 L166 282 Z" fill="#3F8F5C"/>
+    <path d="M346 268 L256 304 L256 318 L346 282 Z" fill="#2F7A4C"/>
+  </g>
+  <g stroke="#F1EDE4" stroke-width="7" stroke-linecap="round" opacity="0.95">
+    <path d="M196 256 L300 292"/>
+    <path d="M300 246 L224 284"/>
+  </g>
+  <!-- a tower -->
+  <g stroke="#2E2A3D" stroke-width="6" stroke-linejoin="round">
+    <path d="M272 214 L292 222 L292 262 L272 270 Z" fill="#E86A4E"/>
+    <path d="M292 222 L308 214 L308 254 L292 262 Z" fill="#C24E38"/>
+    <path d="M272 214 L288 206 L308 214 L292 222 Z" fill="#FF9A76"/>
+  </g>
+  <g fill="#FFE7A8"><rect x="278" y="230" width="6" height="8" rx="1"/><rect x="278" y="246" width="6" height="8" rx="1"/></g>
+  <!-- trees -->
+  <g stroke="#2E2A3D" stroke-width="5">
+    <circle cx="206" cy="268" r="11" fill="#3FA46A"/>
+    <circle cx="322" cy="276" r="10" fill="#3FA46A"/>
+    <circle cx="232" cy="248" r="9" fill="#3FA46A"/>
+  </g>
+  <!-- someone to play as, with a gem -->
+  <g stroke="#2E2A3D" stroke-width="5" stroke-linejoin="round">
+    <rect x="245" y="268" width="14" height="18" rx="3" fill="#2A5BD7"/>
+    <circle cx="252" cy="262" r="7" fill="#F1D3B0"/>
+    <path d="M318 246 l8 -8 8 8 -8 10 z" fill="#5FD3E8"/>
+  </g>
+
+  <!-- the anvil -->
+  <g stroke="#2E2A3D" stroke-width="10" stroke-linejoin="round">
+    <path d="M128 330 H350 C380 330 404 322 420 306 C412 336 388 352 352 356 H330 V372 H182 V356 H150 C136 356 128 346 128 330 Z" fill="url(#anvilTop)"/>
+    <path d="M198 372 H314 L330 418 H182 Z" fill="url(#anvilBody)"/>
+    <path d="M160 418 H352 a10 10 0 0 1 10 10 V440 H150 V428 a10 10 0 0 1 10 -10 Z" fill="#2F3B55"/>
+  </g>
+  <!-- the glow on the anvil's face -->
+  <path d="M150 336 H340" stroke="url(#glow)" stroke-width="6" stroke-linecap="round" opacity="0.9"/>
+</svg>

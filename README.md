@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/logo.svg" alt="Tellforge: a speech bubble above an anvil, with a little game world forged on it" width="260">
+</p>
+
 <h1 align="center">Tellforge</h1>
 
 <p align="center"><strong>Tell it the game. It forges it.</strong><br>
@@ -113,7 +117,8 @@ sh scripts/build-anlat.sh          # the page and four example games, in out/anl
 - The walkers and characters (`.kimilti`) and everything else here were made for this project.
 
 Games built from OpenStreetMap data (by `osm` file or `place`) show the credit on screen by
-themselves, and so do games with a terrain file that has a `.source.txt` next to it.
+themselves, and so do games with a terrain file that has a `.source.txt` next to it. Pictures
+and data in this repository: [docs/CREDITS.md](docs/CREDITS.md).
 
 ## Standing on
 
@@ -139,6 +144,8 @@ Tellforge", and this badge is welcome wherever you write about it:
 
 [![Made with Tellforge](assets/made-with-tellforge.svg)](https://github.com/cykaan/tellforge)
 
+Badge code and the dark version: [full guide](docs/GUIDE.md#credit).
+
 ## License
 
 Apache License 2.0 ([LICENSE](LICENSE)). Use it in any project, open or closed.
@@ -147,7 +154,7 @@ Games made with Tellforge must keep its [NOTICE](NOTICE): the factory puts a cop
 game it builds, and the game shows "Tellforge ile yapıldı" (Made with Tellforge) on its start
 screen. Keep the NOTICE file with the game wherever you share it. A changed version of
 Tellforge, or a part of its code, keeps the NOTICE and the copyright line at the top of each
-file too, and says which files were changed (Apache-2.0, section 4). The Tellforge name is not
+file too, and says which files were changed (Apache-2.0, section 4). The Tellforge name and logo are not
 licensed with the code ([TRADEMARKS.md](TRADEMARKS.md)).
 
 © 2026 Kaan Aykol and the Tellforge contributors.

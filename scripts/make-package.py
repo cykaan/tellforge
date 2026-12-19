@@ -362,6 +362,8 @@ fi
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tools", required=True, type=Path)
+    ap.add_argument("--repos", type=Path, default=ROOT.parent,
+                    help="the folder holding the fl0wers, kimilti and sculta-tr clones (their licences)")
     ap.add_argument("--out", type=Path, default=ROOT / "out" / "Tellforge.zip")
     a = ap.parse_args()
     stage = ROOT / "out" / "paket" / "Tellforge"
@@ -403,11 +405,11 @@ def main():
     for src, name in [
         (ROOT / "LICENSE", "Tellforge-LICENSE-APACHE"),
         (ROOT / "NOTICE", "Tellforge-NOTICE"),
-        (Path("/home/claude/fl0wers/LICENSE-MIT"), "Fl0wers-LICENSE-MIT"),
-        (Path("/home/claude/fl0wers/LICENSE-APACHE"), "Fl0wers-LICENSE-APACHE"),
-        (Path("/home/claude/kimilti/LICENSE-MIT"), "kimilti-LICENSE-MIT"),
-        (Path("/home/claude/kimilti/LICENSE-APACHE"), "kimilti-LICENSE-APACHE"),
-        (Path("/home/claude/sculta-tr/LICENSE"), "Sculta-TR-LICENSE-GPL-3.0"),
+        (a.repos / "fl0wers" / "LICENSE-MIT", "Fl0wers-LICENSE-MIT"),
+        (a.repos / "fl0wers" / "LICENSE-APACHE", "Fl0wers-LICENSE-APACHE"),
+        (a.repos / "kimilti" / "LICENSE-MIT", "kimilti-LICENSE-MIT"),
+        (a.repos / "kimilti" / "LICENSE-APACHE", "kimilti-LICENSE-APACHE"),
+        (a.repos / "sculta-tr" / "LICENSE", "Sculta-TR-LICENSE-GPL-3.0"),
         (a.tools / "sculta-tr-kaynak.zip", "Sculta-TR-kaynak-kodu.zip"),
     ]:
         shutil.copy2(src, lic / name)

@@ -204,3 +204,14 @@ write about your game, this badge is welcome too:
 ```markdown
 [![Made with Tellforge](https://raw.githubusercontent.com/cykaan/tellforge/main/assets/made-with-tellforge.svg)](https://github.com/cykaan/tellforge)
 ```
+
+On a dark page, the dark one:
+
+[![Made with Tellforge](../assets/made-with-tellforge-dark.svg)](https://github.com/cykaan/tellforge)
+
+```markdown
+[![Made with Tellforge](https://raw.githubusercontent.com/cykaan/tellforge/main/assets/made-with-tellforge-dark.svg)](https://github.com/cykaan/tellforge)
+```
+
+PNG copies for places that do not show SVG: `assets/made-with-tellforge.png` and
+`assets/made-with-tellforge-dark.png`.
