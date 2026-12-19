@@ -104,6 +104,48 @@ pub fn glow_asked(hash: &str, recipe: bool) -> bool {
 /// How strongly the glow is added over the picture.
 pub const GLOW_STRENGTH: f32 = 1.3;
 
+/// Whether corners are shaded (ambient occlusion): the recipe's choice, unless the page's address
+/// says `noao`.
+pub fn ao_asked(hash: &str, recipe: bool) -> bool {
+    recipe && !hash.contains("noao")
+}
+
+/// Shade in corners, worked out from the picture's depth after it is drawn (the players' shaders
+/// do the same as `crease`): how far round each pixel it looks, metres; how dark a full corner
+/// gets; and how far from the camera it fades out.
+pub const AO_REACH: [f32; 2] = [0.15, 0.4];
+pub const AO_STRENGTH: f32 = 0.55;
+pub const AO_FADE: [f32; 2] = [35.0, 60.0];
+/// A dip smaller than this share of the depth counts for nothing (the depth picture is only so
+/// fine).
+pub const AO_BIAS: f32 = 0.002;
+
+/// How shut in a point is by one pair of neighbours across it, from 0 (open: on a plane, or a
+/// bump) to 1 (in a corner): `centre`, `a` and `b` are depths from the camera (metres) of the
+/// pixel and of two pixels the same way on either side, about `reach` metres away there.
+///
+/// On a plane, 1 / depth changes evenly across the screen, so the middle's matches the mean of
+/// its neighbours'; in a corner the middle lies behind them. A middle far behind both (a wall
+/// seen past someone) is not in a corner but behind a gap: it counts for nothing.
+pub fn crease(centre: f32, a: f32, b: f32, reach: f32) -> f32 {
+    // A neighbour far nearer or further than the middle is something else (a person in front
+    // of the ground, a wall seen past them): it says nothing about a corner here.
+    if centre <= 0.0
+        || a <= 0.0
+        || b <= 0.0
+        || (a - centre).abs().max((b - centre).abs()) > 2.0 * reach
+    {
+        return 0.0;
+    }
+    let dip = (0.5 * (1.0 / a + 1.0 / b) - 1.0 / centre) * centre * centre - AO_BIAS * centre;
+    if dip <= 0.0 {
+        return 0.0;
+    }
+    let edge = ((dip - reach) / reach).clamp(0.0, 1.0);
+    let gap = 1.0 - edge * edge * (3.0 - 2.0 * edge);
+    (dip / (0.5 * reach)).min(1.0) * gap
+}
+
 /// Texels on a side of the shadow map.
 pub const SHADOW_SIZE: u32 = 2048;
 
@@ -201,5 +243,34 @@ mod tests {
         assert!(glow_asked("n20-far", true));
         assert!(!glow_asked("n20-far-noglow", true));
         assert!(!glow_asked("", false));
+    }
+
+    #[test]
+    fn corners_are_shut_in_planes_and_bumps_are_not() {
+        // A camera 2 m over the ground, looking level along -z; a ray through screen height y
+        // (at 1 m from the eye) meets the ground at depth 2 / -y, a wall at z = -10 at depth 10.
+        let ground = |y: f32| 2.0 / -y;
+        let wall = |_y: f32| 10.0;
+        let at = |y: f32| ground(y).min(wall(y));
+        let reach = AO_REACH[1];
+        let px = 0.01; // the neighbours, this far up and down the screen
+        // On the open ground, and on the wall: nothing.
+        for y in [-0.6f32, -0.3, -0.25] {
+            let c = crease(ground(y), ground(y + px), ground(y - px), reach);
+            assert!(c < 0.02, "ground at {y}: {c}");
+        }
+        assert!(crease(10.0, 10.0, 10.0, reach) == 0.0);
+        // Where the wall meets the ground (y = -0.2): shut in.
+        let y = -0.2;
+        let c = crease(at(y), at(y + px), at(y - px), reach);
+        assert!(c > 0.3, "corner: {c}");
+        // A bump (a ridge nearer than both sides): open.
+        assert_eq!(crease(4.0, 4.5, 4.5, reach), 0.0);
+        // A wall seen past someone 3 m nearer: a gap, not a corner; nor the ground seen next to
+        // someone standing on it a metre and a half nearer.
+        assert!(crease(10.0, 7.0, 7.0, reach) < 0.01);
+        assert_eq!(crease(10.0, 8.4, 9.9, reach), 0.0);
+        // The settings.
+        assert!(ao_asked("n20", true) && !ao_asked("n20-noao", true) && !ao_asked("", false));
     }
 }
