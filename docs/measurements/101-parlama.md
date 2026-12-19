@@ -53,6 +53,6 @@ thing 9 m ahead, and the picture was taken a quarter of a second later:
 
 ## Not yet
 
-- Car headlights are not lamps of their own, so they do not glow.
+- Cars have no headlights yet, so nothing on them glows.
 - A picture whose size changes (the window turned) keeps the size the game started with, as
   before.
