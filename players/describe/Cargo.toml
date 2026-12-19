@@ -1,6 +1,6 @@
 [package]
 name = "rr-describe"
-description = "Rustreal in the browser: a game told in plain Turkish, turned into its settings (no AI, no network)"
+description = "Tellforge in the browser: a game told in plain Turkish, turned into its settings (no AI, no network)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

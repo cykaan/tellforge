@@ -1,10 +1,10 @@
-//! `Rustreal`: opens a built game on this computer. It serves the folder `oyunlar` beside it (or
+//! `Tellforge`: opens a built game on this computer. It serves the folder `oyunlar` beside it (or
 //! the folder given) to this computer only, on a free port, and opens it in the default browser.
 //! A browser will not run a game's WebAssembly from a file opened by double-click, so this small
 //! server is what a double-click needs. It stops when its window is closed.
 //!
 //! It also builds games on real places for the "tell a game" page: `GET /rr/yer?ad=Messina`
-//! (with the header `X-Rustreal: 1`, which other sites' pages cannot send to it) makes a recipe
+//! (with the header `X-Tellforge: 1`, which other sites' pages cannot send to it) makes a recipe
 //! from the town's (`kaynak/oyunlar/anlat/mahalle/recipe.toml`) with the place's map instead,
 //! builds it with the factory beside it (`motor/rr`, which runs Fl0wers to fetch and build the
 //! map, kımıltı and Sculta-TR) into the folder served, as `yer-<name>`, and answers
@@ -45,7 +45,7 @@ fn main() {
         "http://127.0.0.1:{}/",
         listener.local_addr().unwrap().port()
     );
-    println!("Rustreal: {url}");
+    println!("Tellforge: {url}");
     println!("Oyun tarayıcıda açılıyor. Bitince bu pencereyi kapat.");
     println!("The game opens in your browser. Close this window when done.");
     open(&url);
@@ -115,7 +115,7 @@ fn serve(stream: TcpStream, root: &Path) -> std::io::Result<()> {
                 body = v.trim().parse().unwrap_or(0);
             }
             if let Some((k, v)) = h.split_once(':')
-                && k.eq_ignore_ascii_case("x-rustreal")
+                && k.eq_ignore_ascii_case("x-tellforge")
                 && v.trim() == "1"
             {
                 ours = true;
@@ -243,7 +243,7 @@ fn place(root: &Path, target: &str) -> (u16, String) {
     let (Ok(recipe), true) = (std::fs::read_to_string(&town), rr.is_file()) else {
         return (
             501,
-            err("the factory is not here (motor, kaynak beside Rustreal.exe)"),
+            err("the factory is not here (motor, kaynak beside Tellforge.exe)"),
         );
     };
     // The map's recipe: on the place's map, with the character told.

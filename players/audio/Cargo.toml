@@ -1,6 +1,6 @@
 [package]
 name = "rr-audio"
-description = "Rustreal sound in the browser: footsteps, bumps and the sound of the place, made on the spot (no sound files)"
+description = "Tellforge sound in the browser: footsteps, bumps and the sound of the place, made on the spot (no sound files)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

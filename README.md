@@ -1,4 +1,4 @@
-# Rustreal
+# Tellforge
 
 A tiny, very fast Rust game engine that builds games from [Sculta-TR](https://github.com/cykaan/sculta-tr),
 [Fl0wers](https://github.com/cykaan/fl0wers) and [kımıltı](https://github.com/cykaan/kimilti) files.
@@ -125,7 +125,7 @@ What comes next: [ROADMAP](docs/ROADMAP.md).
 ## Parts
 
 - `factory`: `rr`, reads a recipe and builds the game
-- `format`: Rustreal's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
+- `format`: Tellforge's two small file formats, `.rrm` (a level) and `.rra` (a moving model)
 - `anim`: plays a model's clips and eases from one into the next; shared by the players
 - `physics`: Rapier, built into the player only when the recipe has `[physics]`; the factory also
   uses it to find the ground walkers can use
@@ -214,6 +214,6 @@ What is open, and how the work is done here: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 Apache License 2.0 ([LICENSE](LICENSE)).
 
-Games made with Rustreal must keep its [NOTICE](NOTICE): the factory puts a copy next to every
-game it builds, and the game shows "Rustreal ile yapıldı" (Made with Rustreal) on its start screen.
+Games made with Tellforge must keep its [NOTICE](NOTICE): the factory puts a copy next to every
+game it builds, and the game shows "Tellforge ile yapıldı" (Made with Tellforge) on its start screen.
 Keep the NOTICE file with the game wherever you share it.

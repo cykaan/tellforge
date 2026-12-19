@@ -1,4 +1,4 @@
-"""Rustreal measurement: open each player in headless Chrome, time loading and count frames.
+"""Tellforge measurement: open each player in headless Chrome, time loading and count frames.
 Runs on the cloud machine's CPU (SwiftShader, no GPU): numbers compare the players with each
 other, they are not what a phone with a GPU will show."""
 import json, re, subprocess, sys, time, threading, http.server, functools, os

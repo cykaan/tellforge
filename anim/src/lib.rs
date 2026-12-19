@@ -1,4 +1,4 @@
-//! Rustreal animation, the same for every player: plays a model's clips in the order its show
+//! Tellforge animation, the same for every player: plays a model's clips in the order its show
 //! gives, easing from each into the next. The pose depends only on the time, so a game that skips
 //! frames ends up in the same place.
 //!

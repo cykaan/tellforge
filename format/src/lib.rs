@@ -140,7 +140,7 @@ pub fn decode(b: &[u8]) -> Result<MapMesh, String> {
     let magic = take(4)?;
     let with_material = magic == MAGIC;
     if !with_material && magic != MAGIC_1 {
-        return Err("not a Rustreal map (.rrm) file".into());
+        return Err("not a Tellforge map (.rrm) file".into());
     }
     let mut u32s = |n: usize| -> Result<Vec<u32>, String> {
         Ok(take(n.checked_mul(4).ok_or("map file is broken")?)?
@@ -349,7 +349,7 @@ pub fn encode_model(m: &Model) -> Vec<u8> {
 pub fn decode_model(b: &[u8]) -> Result<Model, String> {
     let mut rd = Reader { b, at: 0 };
     if rd.take(4)? != MODEL_MAGIC {
-        return Err("not a Rustreal model (.rra) file".into());
+        return Err("not a Tellforge model (.rra) file".into());
     }
     let mut model = Model::default();
     // Counts come from the file; every read is checked, so a broken count only ends in an error.

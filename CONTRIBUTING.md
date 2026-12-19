@@ -1,6 +1,6 @@
-# Contributing to Rustreal
+# Contributing to Tellforge
 
-Rustreal builds small, fast games from words, recipes and three tools' files ([Sculta-TR](https://github.com/cykaan/sculta-tr),
+Tellforge builds small, fast games from words, recipes and three tools' files ([Sculta-TR](https://github.com/cykaan/sculta-tr),
 [Fl0wers](https://github.com/cykaan/fl0wers), [kımıltı](https://github.com/cykaan/kimilti)). Its first
 author has finished his part. What is left is listed below, and anyone is welcome to take it on.
 
@@ -34,7 +34,7 @@ cargo run -p rr-play --example anlat -- "kuleye varınca gece olsun"
 - **Both players.** The WebGL2 player (`players/webgl`) and the wgpu player (`players/thin`)
   share `players/common` and one page (`players/thin/web/index.html`). A change to what is drawn
   goes into both.
-- **The tools stay apart.** Rustreal talks to Fl0wers, kımıltı and Sculta-TR only through their
+- **The tools stay apart.** Tellforge talks to Fl0wers, kımıltı and Sculta-TR only through their
   files and command lines, never through their code.
 - **No AI needed.** The describe page reads words with rules and tables. An AI may rewrite a
   description for it, but never decides what is built.

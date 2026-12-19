@@ -1,4 +1,4 @@
-//! Rustreal measurement player B: a thin player on wgpu, written for this one job.
+//! Tellforge measurement player B: a thin player on wgpu, written for this one job.
 //! The static map is merged into one vertex buffer and drawn in one call; every part of the
 //! walking robot is drawn for all robots at once (instancing). Logs "rr-ready" and "rr-fps N".
 
