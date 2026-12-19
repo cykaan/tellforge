@@ -118,6 +118,8 @@ struct Config {
     glow: bool,
     /// Corners shaded (on unless the recipe or the page, `#...-noao`, says otherwise).
     ao: bool,
+    /// A moving camera blurs (on unless the recipe or the page, `#...-noblur`, says otherwise).
+    blur: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
     /// How many cars drive on the roads.
@@ -150,6 +152,13 @@ fn hash_has(word: &str) -> bool {
 }
 
 /// Smooth edges: the recipe's, unless the page's address says `rough`.
+fn blur_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::blur_asked(&hash, recipe)
+}
+
 fn ao_asked(recipe: bool) -> bool {
     let hash = web_sys::window()
         .and_then(|w| w.location().hash().ok())
@@ -361,6 +370,7 @@ fn game_config() -> Config {
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             glow: glow_asked(get(&c, "glow").and_then(|v| v.as_bool()).unwrap_or(true)),
             ao: ao_asked(get(&c, "ao").and_then(|v| v.as_bool()).unwrap_or(true)),
+            blur: blur_asked(get(&c, "blur").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
@@ -451,6 +461,7 @@ fn game_config() -> Config {
         smooth: smooth_asked(true),
         glow: glow_asked(true),
         ao: ao_asked(true),
+        blur: blur_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
@@ -780,12 +791,15 @@ const POST_SHADER: &str = r#"
 // a: xy a texel or a blur's step, z how strong the glow is, w how dark corners get;
 // b (shade in corners): pixels a metre covers a metre away, how far round it looks (two
 // reaches); c: where it has faded out (two), the smallest dip that counts (a share of depth).
-struct Post { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
+// m: the last frame's view times this one's inverse; d (motion blur): x how much of the movement
+// smears (0: none), y at most how long, zw where it starts and is whole (metres ahead).
+struct Post { a: vec4<f32>, b: vec4<f32>, c: vec4<f32>, m: mat4x4<f32>, d: vec4<f32> };
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var<uniform> post: Post;
 @group(0) @binding(3) var glow_pic: texture_2d<f32>;
 @group(0) @binding(4) var ao_pic: texture_2d<f32>;
+@group(0) @binding(5) var ahead_pic: texture_2d<f32>;
 struct FOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn vs_full(@builtin(vertex_index) i: u32) -> FOut {
     let c = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -849,7 +863,29 @@ fn ahead_at(p: vec2<i32>) -> f32 {
 // The picture, its corners shaded (never what glows) and its glow over it (what is bright
 // already gets less).
 @fragment fn fs_compose(i: FOut) -> @location(0) vec4<f32> {
-    let p = textureSample(pic, smp, i.uv);
+    var p = textureSample(pic, smp, i.uv);
+    // Smeared as the camera moved (see `rr_play::light::smear`).
+    if (post.d.x > 0.0) {
+        let size = vec2<f32>(textureDimensions(ahead_pic));
+        let at = clamp(vec2<i32>(i.uv * size), vec2<i32>(0), vec2<i32>(size) - 1);
+        var w = textureLoad(ahead_pic, at, 0).r;
+        if (w <= 0.0) { w = 2000.0; }
+        // Back to where the camera's projection put it (depth 0 to 1, near 1 m, far 2000 m).
+        let r = 2000.0 / (1.0 - 2000.0);
+        let ndc = vec2<f32>(i.uv.x * 2.0 - 1.0, 1.0 - i.uv.y * 2.0);
+        let was = post.m * vec4<f32>(ndc * w, -r * w + r, w);
+        var v = (ndc - was.xy / was.w) * 0.5 * post.d.x * vec2<f32>(1.0, -1.0);
+        v *= smoothstep(post.d.z, post.d.w, w);
+        let l = length(v);
+        if (l > post.d.y) { v *= post.d.y / l; }
+        if (l * size.x > 0.5) {
+            var sum = vec3<f32>(0.0);
+            for (var k = 0; k < 8; k++) {
+                sum += textureSample(pic, smp, i.uv + v * (f32(k) / 7.0 - 0.5)).rgb;
+            }
+            p = vec4<f32>(sum / 8.0, p.a);
+        }
+    }
     let a = textureSample(ao_pic, smp, i.uv).r;
     // Darkened as the WebGL2 player darkens the screen's sRGB colour (this is linear light).
     let c = p.rgb * pow(mix(1.0, a, post.a.w * (1.0 - p.a)), 2.2);
@@ -878,6 +914,10 @@ struct Glow {
         wgpu::TextureView,
         [wgpu::BindGroup; 2],
     )>,
+    /// The settings the passes read (the motion blur's change every frame), and whether the
+    /// camera's moving blurs.
+    strength: wgpu::Buffer,
+    smear: bool,
     glow: bool,
     bright: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
@@ -897,6 +937,7 @@ impl Glow {
         samples: u32,
         glow: bool,
         ao: bool,
+        smear: bool,
     ) -> Glow {
         let tex = |label, w: u32, h: u32, format| {
             device
@@ -958,6 +999,7 @@ impl Glow {
                 entry(2, numbers),
                 entry(3, picture),
                 entry(4, picture),
+                entry(5, picture),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -993,7 +1035,11 @@ impl Glow {
             })
         };
         let numbers = |a: [f32; 4]| {
-            let mut all = [0.0f32; 12];
+            let mut all = [0.0f32; 32];
+            // The motion blur's last frame: as this one, until the first is drawn.
+            all[12..28].copy_from_slice(&glam::Mat4::IDENTITY.to_cols_array());
+            let [n0, n1] = rr_play::light::BLUR_NEAR;
+            all[28..32].copy_from_slice(&[0.0, rr_play::light::BLUR_MOST, n0, n1]);
             all[..4].copy_from_slice(&a);
             let [r0, r1] = rr_play::light::AO_REACH;
             let [f0, f1] = rr_play::light::AO_FADE;
@@ -1003,13 +1049,13 @@ impl Glow {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
                 contents: bytemuck::cast_slice(&all),
-                usage: wgpu::BufferUsages::UNIFORM,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             })
         };
         let bind = |layout,
                     pic: &wgpu::TextureView,
                     n: &wgpu::Buffer,
-                    over: Option<[&wgpu::TextureView; 2]>| {
+                    over: Option<[&wgpu::TextureView; 3]>| {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -1024,7 +1070,11 @@ impl Glow {
                     resource: n.as_entire_binding(),
                 },
             ];
-            if let Some([g, a]) = over {
+            if let Some([g, a, d]) = over {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(d),
+                });
                 entries.push(wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(g),
@@ -1058,9 +1108,11 @@ impl Glow {
             },
             if ao { rr_play::light::AO_STRENGTH } else { 0.0 },
         ]);
+        // In place of how far ahead each pixel is, when nothing needs it.
+        let none = tex("no depth", 1, 1, DEEP);
         // How open each pixel is, half as wide and high (all open when corners are not shaded).
         let open = tex("corners", w / 2, h / 2, wgpu::TextureFormat::Rgba8Unorm);
-        let deep = ao.then(|| {
+        let deep = (ao || smear).then(|| {
             let resolved = tex("ahead", w, h, DEEP);
             let many = (samples > 1).then(|| msaa_view(device, DEEP, w, h, samples));
             (resolved, many)
@@ -1093,7 +1145,14 @@ impl Glow {
                 bind(&one, &small[0], &steps[2], None),
                 bind(&one, &small[1], &steps[3], None),
             ],
-            compose_bind: bind(&two, &scene, &strength, Some([&small[0], &open])),
+            compose_bind: bind(
+                &two,
+                &scene,
+                &strength,
+                Some([&small[0], &open, deep.as_ref().map_or(&none, |(d, _)| d)]),
+            ),
+            strength,
+            smear,
             scene,
             small,
             deep,
@@ -1101,6 +1160,15 @@ impl Glow {
             ao_blur,
             glow,
         }
+    }
+
+    /// The motion blur for this frame: `reproj`, the last frame's view times this one's inverse,
+    /// and how much of the movement smears.
+    fn smear_frame(&self, queue: &wgpu::Queue, reproj: glam::Mat4, k: f32) {
+        let k = if self.smear { k } else { 0.0 };
+        let mut d = reproj.to_cols_array().to_vec();
+        d.push(k);
+        queue.write_buffer(&self.strength, 48, bytemuck::cast_slice(&d));
     }
 
     /// After the scene is drawn into `scene`: the glow, and the picture with it onto `screen`.
@@ -1177,6 +1245,8 @@ struct App {
     msaa: Option<wgpu::TextureView>,
     /// Glow and shade in corners: the scene drawn off screen first, then laid over the screen.
     glow: Option<Glow>,
+    /// The last frame's view and projection (for motion blur).
+    last_vp: Option<Mat4>,
     map: (wgpu::Buffer, u32),
     pieces: rr_play::pieces::Pieces,
     /// Runs of the map's corners to draw this frame: in the sun's view, in the camera's.
@@ -1947,10 +2017,12 @@ impl App {
                     .flags
                     .sample_count_supported(samples));
         let ao = cfg.ao && deep_ok;
-        if cfg.ao && !deep_ok {
+        let smear = cfg.blur && deep_ok;
+        if (cfg.ao || cfg.blur) && !deep_ok {
             log("rr-ao off: this device cannot keep the depth picture");
         }
-        let post = cfg.glow || ao;
+        let post = cfg.glow || ao || smear;
+        let deep_on = ao || smear;
         let depth_state = |write, compare, bias| {
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
@@ -1964,7 +2036,7 @@ impl App {
         // shaders write alpha 1 (`fs_opaque`), so the screen stays opaque.
         let target = wgpu::ColorTargetState::from(format);
         let deep_target = wgpu::ColorTargetState::from(DEEP);
-        let targets: Vec<Option<wgpu::ColorTargetState>> = if ao {
+        let targets: Vec<Option<wgpu::ColorTargetState>> = if deep_on {
             vec![Some(target.clone()), Some(deep_target.clone())]
         } else {
             vec![Some(target.clone())]
@@ -1978,7 +2050,7 @@ impl App {
                 })
             })
             .collect();
-        let (fs_main, fs_sky) = match (post, ao) {
+        let (fs_main, fs_sky) = match (post, deep_on) {
             (_, true) => ("fs_deep", "fs_sky_deep"),
             (true, false) => ("fs", "fs_sky"),
             _ => ("fs_opaque", "fs_sky_opaque"),
@@ -2105,7 +2177,7 @@ impl App {
         });
         let depth = depth_view(&device, w, h, samples);
         let msaa = (samples > 1).then(|| msaa_view(&device, format, w, h, samples));
-        let glow = post.then(|| Glow::new(&device, format, [w, h], samples, cfg.glow, ao));
+        let glow = post.then(|| Glow::new(&device, format, [w, h], samples, cfg.glow, ao, smear));
         let effects = rr_play::effects::Effects::new(
             cfg.weather.map(|w| w.0),
             cfg.weather.map_or(0.0, |w| w.1),
@@ -2355,6 +2427,7 @@ impl App {
             depth,
             msaa,
             glow,
+            last_vp: None,
             map: (map_buf, verts.len() as u32),
             pieces,
             runs: [Vec::new(), Vec::new()],
@@ -4258,8 +4331,12 @@ impl App {
         }
         // 3. After the picture: the glow over it, onto the screen.
         if let Some(g) = &self.glow {
+            // How the camera moved since the last frame (nothing on the first).
+            let reproj = self.last_vp.unwrap_or(vp) * vp.inverse();
+            g.smear_frame(&self.queue, reproj, rr_play::light::BLUR_SHUTTER);
             g.finish(&mut enc, &view);
         }
+        self.last_vp = Some(vp);
         self.queue.submit([enc.finish()]);
         self.queue.present(out);
 

@@ -146,6 +146,31 @@ pub fn crease(centre: f32, a: f32, b: f32, reach: f32) -> f32 {
     (dip / (0.5 * reach)).min(1.0) * gap
 }
 
+/// Whether a moving camera blurs what it sees (motion blur): the recipe's choice, unless the
+/// page's address says `noblur`.
+pub fn blur_asked(hash: &str, recipe: bool) -> bool {
+    recipe && !hash.contains("noblur")
+}
+
+/// Motion blur: the picture is smeared along the way each point moved on the screen since the
+/// last frame, this share of it (as a film camera's shutter, open half of each frame: a slow
+/// frame rate smears more, which also hides its jerks).
+pub const BLUR_SHUTTER: f32 = 0.5;
+/// Nearer than the first distance nothing smears (the character and what it rides move with
+/// the camera); from the second, all of it (metres).
+pub const BLUR_NEAR: [f32; 2] = [8.0, 15.0];
+/// At most this long a smear, as a share of the screen's width or height.
+pub const BLUR_MOST: f32 = 0.04;
+
+/// How a point at `ndc` (the screen from -1 to 1, and its depth as the camera's projection puts
+/// it) moved on the screen since the last frame, in shares of the screen (0 to 1 across), given
+/// `reproj`: the last frame's view and projection times the inverse of this one's.
+pub fn smear(reproj: glam::Mat4, ndc: glam::Vec3) -> glam::Vec2 {
+    let was = reproj * ndc.extend(1.0);
+    let was = was.truncate().truncate() / was.w;
+    (ndc.truncate() - was) * 0.5
+}
+
 /// Texels on a side of the shadow map.
 pub const SHADOW_SIZE: u32 = 2048;
 
@@ -272,5 +297,29 @@ mod tests {
         assert_eq!(crease(10.0, 8.4, 9.9, reach), 0.0);
         // The settings.
         assert!(ao_asked("n20", true) && !ao_asked("n20-noao", true) && !ao_asked("", false));
+    }
+
+    #[test]
+    #[allow(deprecated)] // glam's older camera functions, as the players use
+    fn the_camera_turning_or_going_smears_and_standing_still_does_not() {
+        use glam::{Mat4, Vec3};
+        let proj = Mat4::perspective_rh_gl(0.8, 1.0, 1.0, 2000.0);
+        let look = |eye: Vec3, at: Vec3| proj * Mat4::look_at_rh(eye, at, Vec3::Y);
+        let now = look(Vec3::ZERO, Vec3::new(0.0, 0.0, -1.0));
+        // A point straight ahead, 20 m away, as this frame sees it.
+        let p = now.project_point3(Vec3::new(0.0, 0.0, -20.0));
+        // Standing still: nothing.
+        assert!(smear(now * now.inverse(), p).length() < 1e-5);
+        // Turned a little left since the last frame: the point was further left then, so it
+        // moved right on the screen.
+        let before = look(Vec3::ZERO, Vec3::new(0.05, 0.0, -1.0));
+        let s = smear(before * now.inverse(), p);
+        assert!(s.x > 0.01 && s.y.abs() < 1e-4, "{s}");
+        // Going ahead: a point off to the side moves outwards; the one straight ahead stays.
+        let before = look(Vec3::new(0.0, 0.0, 1.0), Vec3::new(0.0, 0.0, -1.0));
+        let side = now.project_point3(Vec3::new(5.0, 0.0, -20.0));
+        assert!(smear(before * now.inverse(), side).x > 0.002);
+        assert!(smear(before * now.inverse(), p).length() < 1e-4);
+        assert!(blur_asked("n3", true) && !blur_asked("n3-noblur", true));
     }
 }

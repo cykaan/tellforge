@@ -394,6 +394,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     walking: n => pick3(`${n} robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.`, `${n} robots walking. The first seconds are a warm-up; wait 10 s, then look at the average.`, `${n} роботів ходять. Перші секунди — розминка; зачекай 10 с і дивись на середнє.`),
     error: pick3('Hata: ', 'Error: ', 'Помилка: '), badTold: pick3('Anlatılan oyun okunamadı', 'The told game could not be read', 'Не вдалося прочитати описану гру'),
     farView: pick3('Görüş: uzak', 'View: far', 'Огляд: далекий'), nearView: pick3('Görüş: yakın', 'View: near', 'Огляд: близький'),
+    blurOff: pick3('Hareket bulanıklığı: kapalı', 'Motion blur: off', 'Розмиття руху: вимк.'), blurOn: pick3('Hareket bulanıklığı: açık', 'Motion blur: on', 'Розмиття руху: увімк.'),
     aoOff: pick3('Köşe gölgesi: kapalı', 'Corner shade: off', 'Тіні в кутах: вимк.'), aoOn: pick3('Köşe gölgesi: açık', 'Corner shade: on', 'Тіні в кутах: увімк.'),
     glowOff: pick3('Parlama: kapalı', 'Glow: off', 'Сяйво: вимк.'), glowOn: pick3('Parlama: açık', 'Glow: on', 'Сяйво: увімк.'),
     shadowsOff: pick3('Gölge: kapalı', 'Shadows: off', 'Тіні: вимк.'), shadowsOn: pick3('Gölge: açık', 'Shadows: on', 'Тіні: увімк.'),
@@ -528,7 +529,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   }
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
-  const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough'), noglow = h.includes('noglow'), noao = h.includes('noao');
+  const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough'), noglow = h.includes('noglow'), noao = h.includes('noao'), noblur = h.includes('noblur');
   // "Ölçüm": where each frame's time goes, from window.RR_PROF and RR_PROF_HIST (see the
   // players' `report`): the stages of a frame, the slowest frame and what made it slow, how many
   // things there are, and a graph of the last frames.
@@ -658,13 +659,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   });
   addEventListener('keyup', e => { const k = keyOf(e); window.RR_KEYS = window.RR_KEYS.filter(x => x !== k); });
   addEventListener('blur', () => { window.RR_KEYS = []; });
-  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough, ng = noglow, na = noao) => {
+  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough, ng = noglow, na = noao, nb = noblur) => {
     try {
-      localStorage.setItem('rr-look', [nr ? 'near' : 'far', fl && 'flat', r && 'rough', ng && 'noglow', na && 'noao'].filter(Boolean).join('-'));
+      localStorage.setItem('rr-look', [nr ? 'near' : 'far', fl && 'flat', r && 'rough', ng && 'noglow', na && 'noao', nb && 'noblur'].filter(Boolean).join('-'));
       // Changed in the middle of a game: it starts again at once, without the start screen.
       if (window.RR_STARTED) sessionStorage.setItem('rr-go', '1');
     } catch (e) {}
-    location.hash = 'n' + nn + (nr ? '-near' : '-far') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : '') + (ng ? '-noglow' : '') + (na ? '-noao' : '');
+    location.hash = 'n' + nn + (nr ? '-near' : '-far') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : '') + (ng ? '-noglow' : '') + (na ? '-noao' : '') + (nb ? '-noblur' : '');
     location.reload();
   };
   const hint = matchMedia('(pointer:fine)').matches
@@ -1979,6 +1980,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const ab = document.createElement('button');
     ab.textContent = shaded ? L.aoOn : L.aoOff;
     ab.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, hour, rough, noglow, shaded); $('btns').append(ab);
+    // Motion blur: on unless the recipe or the page turns it off.
+    const smearing = c.blur !== false && !noblur;
+    const mb = document.createElement('button');
+    mb.textContent = smearing ? L.blurOn : L.blurOff;
+    mb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, hour, rough, noglow, noao, smearing); $('btns').append(mb);
     // A test page may carry the other player in a "wgpu" folder: one button switches between them.
     if (g.config.compare) {
       const inWgpu = location.pathname.includes('/wgpu/');

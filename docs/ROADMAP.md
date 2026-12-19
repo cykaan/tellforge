@@ -143,7 +143,10 @@ N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambie
      ground, between walls, round a crate against a wall and under feet, worked out from the
      picture's depth, in both players; "Köşe gölgesi: açık/kapalı" in the settings
      (`#...-noao`). See measurement 102.
-   - next: motion blur.
+   - step 3 (done 2026-12-19): motion blur: what the camera turns past or goes by is smeared the
+     way it moved (the character and what is near stay sharp), in both players; "Hareket
+     bulanıklığı: açık/kapalı" in the settings (`#...-noblur`). See measurement 103.
+   - next: sharper shadows near the camera.
 
 What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
 for on 2026-12-17; these come before everything below):

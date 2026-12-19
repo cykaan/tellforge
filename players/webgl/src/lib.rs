@@ -69,6 +69,8 @@ struct Config {
     glow: bool,
     /// Corners shaded (on unless the recipe or the page, `#...-noao`, says otherwise).
     ao: bool,
+    /// A moving camera blurs (on unless the recipe or the page, `#...-noblur`, says otherwise).
+    blur: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
     /// How many cars drive on the roads.
@@ -106,6 +108,13 @@ fn smooth_asked(recipe: bool) -> bool {
         .and_then(|w| w.location().hash().ok())
         .unwrap_or_default();
     rr_play::light::smooth_asked(&hash, recipe)
+}
+
+fn blur_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::blur_asked(&hash, recipe)
 }
 
 fn ao_asked(recipe: bool) -> bool {
@@ -312,6 +321,7 @@ fn game_config() -> Config {
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             glow: glow_asked(get(&c, "glow").and_then(|v| v.as_bool()).unwrap_or(true)),
             ao: ao_asked(get(&c, "ao").and_then(|v| v.as_bool()).unwrap_or(true)),
+            blur: blur_asked(get(&c, "blur").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
@@ -402,6 +412,7 @@ fn game_config() -> Config {
         smooth: smooth_asked(true),
         glow: glow_asked(true),
         ao: ao_asked(true),
+        blur: blur_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
@@ -811,11 +822,32 @@ void main() {
 const COMPOSE_FS: &str = r#"#version 300 es
 precision mediump float;
 uniform sampler2D pic, glow, ao;
+uniform highp sampler2D depth;
 uniform float strength, shade;
+// Motion blur (see `rr_play::light::smear`): the last frame's view times this one's inverse,
+// how much of the movement smears (0: none), where it starts and is whole, how long at most.
+uniform highp mat4 reproj;
+uniform float smear_k, most;
+uniform vec2 near_blur;
 in vec2 uv;
 out vec4 o;
 void main() {
     vec4 p = texture(pic, uv);
+    if (smear_k > 0.0) {
+        float d = texture(depth, uv).r;
+        vec3 ndc = vec3(uv * 2.0 - 1.0, d * 2.0 - 1.0);
+        vec4 was = reproj * vec4(ndc, 1.0);
+        vec2 v = (ndc.xy - was.xy / was.w) * 0.5 * smear_k;
+        float ahead = d >= 1.0 ? 2000.0 : 2.0 * 2000.0 / (2001.0 - ndc.z * 1999.0);
+        v *= smoothstep(near_blur.x, near_blur.y, ahead);
+        float l = length(v);
+        if (l > most) v *= most / l;
+        if (l * float(textureSize(pic, 0).x) > 0.5) {
+            vec3 sum = vec3(0.0);
+            for (int i = 0; i < 8; i++) sum += texture(pic, uv + v * (float(i) / 7.0 - 0.5)).rgb;
+            p.rgb = sum / 8.0;
+        }
+    }
     // Shade in corners, never on what glows (alpha), a little blurred (four looks).
     vec2 t = vec2(textureSize(ao, 0));
     float a = 0.0;
@@ -883,10 +915,21 @@ struct Post {
     ao_size: [i32; 2],
     depth: WebGlTexture,
     compose: WebGlProgram,
+    /// Motion blur: whether, and where its per-frame settings go.
+    smear: bool,
+    reproj: WebGlUniformLocation,
+    smear_k: WebGlUniformLocation,
 }
 
 impl Post {
-    fn new(gl: &GL, w: i32, h: i32, smooth: bool, glow: bool, ao: bool) -> Result<Post, JsValue> {
+    fn new(
+        gl: &GL,
+        [w, h]: [i32; 2],
+        smooth: bool,
+        glow: bool,
+        ao: bool,
+        smear: bool,
+    ) -> Result<Post, JsValue> {
         let (resolve, pic) = picture(gl, w, h)?;
         // The depth, as a texture the shade in corners reads.
         let depth = gl.create_texture().ok_or("no texture")?;
@@ -961,6 +1004,16 @@ impl Post {
         gl.uniform1i(Some(&uniform(gl, &compose, "pic")?), 0);
         gl.uniform1i(Some(&uniform(gl, &compose, "glow")?), 1);
         gl.uniform1i(Some(&uniform(gl, &compose, "ao")?), 2);
+        gl.uniform1i(Some(&uniform(gl, &compose, "depth")?), 3);
+        gl.uniform1f(
+            Some(&uniform(gl, &compose, "most")?),
+            rr_play::light::BLUR_MOST,
+        );
+        let [n0, n1] = rr_play::light::BLUR_NEAR;
+        gl.uniform2f(Some(&uniform(gl, &compose, "near_blur")?), n0, n1);
+        let reproj = uniform(gl, &compose, "reproj")?;
+        let smear_k = uniform(gl, &compose, "smear_k")?;
+        gl.uniform1f(Some(&smear_k), 0.0);
         let strength = if glow {
             rr_play::light::GLOW_STRENGTH
         } else {
@@ -1005,18 +1058,22 @@ impl Post {
             ao_blur,
             depth,
             compose,
+            smear,
+            reproj,
+            smear_k,
         })
     }
 
-    /// After the scene is drawn into `scene`: its corners shaded and its glow, onto the screen.
-    fn finish(&self, gl: &GL) {
+    /// After the scene is drawn into `scene`: its corners shaded, its glow, and smeared as the
+    /// camera moved (`reproj`, the share of it `smear_k`), onto the screen.
+    fn finish(&self, gl: &GL, reproj: Mat4, smear_k: f32) {
         let [w, h] = self.size;
         let [sw, sh] = self.small_size;
         if let Some(r) = &self.resolve {
             gl.bind_framebuffer(GL::READ_FRAMEBUFFER, Some(&self.scene));
             gl.bind_framebuffer(GL::DRAW_FRAMEBUFFER, Some(r));
             let what = GL::COLOR_BUFFER_BIT
-                | if self.ao.is_some() {
+                | if self.ao.is_some() || self.smear {
                     GL::DEPTH_BUFFER_BIT
                 } else {
                     0
@@ -1071,7 +1128,11 @@ impl Post {
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
         gl.viewport(0, 0, w, h);
         gl.use_program(Some(&self.compose));
+        gl.uniform_matrix4fv_with_f32_array(Some(&self.reproj), false, &reproj.to_cols_array());
+        gl.uniform1f(Some(&self.smear_k), if self.smear { smear_k } else { 0.0 });
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.pic));
+        gl.active_texture(GL::TEXTURE3);
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.depth));
         gl.active_texture(GL::TEXTURE1);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.small[0].1));
         gl.active_texture(GL::TEXTURE2);
@@ -1079,6 +1140,8 @@ impl Post {
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
         gl.bind_texture(GL::TEXTURE_2D, None);
         gl.active_texture(GL::TEXTURE1);
+        gl.bind_texture(GL::TEXTURE_2D, None);
+        gl.active_texture(GL::TEXTURE3);
         gl.bind_texture(GL::TEXTURE_2D, None);
         gl.active_texture(GL::TEXTURE0);
         gl.depth_mask(true);
@@ -1136,6 +1199,8 @@ struct App {
     /// Glow and shade in corners: the picture drawn off screen first (none when both are off,
     /// or it cannot be).
     post: Option<Post>,
+    /// The last frame's view and projection (for motion blur).
+    last_vp: Option<Mat4>,
     sky: Sky,
     map: (WebGlBuffer, i32),
     pieces: rr_play::pieces::Pieces,
@@ -1378,12 +1443,10 @@ impl App {
         let cfg = game_config();
         // Smooth edges: the browser's own multisampling of the page's picture.
         let opts = js_sys::Object::new();
-        // With glow the picture is drawn off screen, smoothed there: the screen's own is not needed.
-        js_sys::Reflect::set(
-            &opts,
-            &"antialias".into(),
-            &(cfg.smooth && !cfg.glow).into(),
-        )?;
+        // With effects after the picture it is drawn off screen, smoothed there: the screen's own
+        // is not needed.
+        let post = cfg.glow || cfg.ao || cfg.blur;
+        js_sys::Reflect::set(&opts, &"antialias".into(), &(cfg.smooth && !post).into())?;
         let gl: GL = canvas
             .get_context_with_context_options("webgl2", &opts)?
             .ok_or("WebGL2 is not available")?
@@ -1799,16 +1862,11 @@ impl App {
             fbo,
             tex,
         };
-        // Glow and shade in corners, if asked for and the picture can be drawn off screen here.
-        let post = if cfg.glow || cfg.ao {
-            match Post::new(
-                &gl,
-                width as i32,
-                height as i32,
-                cfg.smooth,
-                cfg.glow,
-                cfg.ao,
-            ) {
+        // Glow, shade in corners and motion blur, if asked for and the picture can be drawn off
+        // screen here.
+        let post = if cfg.glow || cfg.ao || cfg.blur {
+            let size = [width as i32, height as i32];
+            match Post::new(&gl, size, cfg.smooth, cfg.glow, cfg.ao, cfg.blur) {
                 Ok(p) => Some(p),
                 Err(e) => {
                     log(&format!(
@@ -2220,6 +2278,7 @@ impl App {
             main,
             shadow,
             post,
+            last_vp: None,
             sky,
             map: (map_buf, (verts.len() / 9) as i32),
             pieces,
@@ -4144,8 +4203,11 @@ impl App {
         gl.depth_func(GL::LESS);
         // 3. After the picture: the glow over it, onto the screen.
         if let Some(p) = &self.post {
-            p.finish(gl);
+            // How the camera moved since the last frame (nothing on the first).
+            let reproj = self.last_vp.unwrap_or(vp) * vp.inverse();
+            p.finish(gl, reproj, light::BLUR_SHUTTER);
         }
+        self.last_vp = Some(vp);
         #[cfg(not(feature = "physics"))]
         let _ = dt;
 
