@@ -1,6 +1,10 @@
 # Roadmap
 
-What comes next, in order. Done steps stay listed with their date; details are in
+> **Tellforge is finished by its first author.** Everything still to do is listed under
+> [Open to contributors](#open-to-contributors) at the end, and anyone may take it on
+> ([CONTRIBUTING](../CONTRIBUTING.md)). What follows above it is the record of what was built.
+
+What came, in order. Done steps stay listed with their date; details are in
 [measurement 23](measurements/2026-12-17-describe.md). The aim: whatever someone describes, the engine builds the closest game it
 can, without depending on an AI. An AI may help with free descriptions (the "anlat" page already can,
 inside claude.ai), but it only rewrites them for the same rule-based translator, so the translator
@@ -406,11 +410,31 @@ is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 
 - Name (2026-12-19): Rustreal is now Tellforge, before going public. See measurement 119.
 
-## Later
+## Open to contributors
 
-- Pick one player (WebGL2 or wgpu) after phone measurements, and settle defaults (shadows, smooth
-  edges).
-- kımıltı sit, stand and fall clips.
-- Several players in one game (needs a server: to be decided).
-- Hosting games as installable apps (only with approval; going public is postponed).
-- A live recipe editor.
+**Every step from here on is open to contributors.** Tellforge's first author has finished his
+part; these are the next steps, roughly from largest to smallest. Pick one, say so in an issue,
+and see [CONTRIBUTING](../CONTRIBUTING.md) for how the work is done here (a measurement note for
+each step, three languages, both players).
+
+1. **Playing together**: several players in one game (Unity's Netcode, Unreal's replication).
+   A small relay server, or WebRTC with a signalling server, passing each player's position,
+   actions and what the rules changed. `players/common/src/script.rs` keeps a game's state in one
+   place, so one player can be the authority and the others mirror it.
+2. **Packages**: macOS and Linux like the Windows one (`scripts/package-windows.sh`); phone
+   stores; Steam.
+3. **Editor**: characters, gems and chasers in a selection; prefabs that carry rules; a live
+   recipe editor.
+4. **Content**: vehicles to place, animals to ride, furniture told in words ("pazar yeri
+   olsun"), a car or helicopter of a game's own model, weapons picked up as things.
+5. **Enemies**: chasers taking cover behind things.
+6. **Effects**: burnt ground drawn darker; fire hurting the character and frightening walkers;
+   fog as fog, not light rain; wind and storms.
+7. **Rules**: making new things in the middle of a game; giving a thing to someone; which rule
+   fired when, shown in the debugger.
+8. **Beings and motion**: fish that swim, snakes that slither, birds that fly; kımıltı sit, stand
+   and fall clips.
+9. **Words**: more ways of saying each thing, a fourth language, Ukrainian adjectives agreeing in
+   summaries.
+10. **Players**: pick one of the two (WebGL2 or wgpu) after measuring on phones, and settle the
+    defaults (shadows, smooth edges).
