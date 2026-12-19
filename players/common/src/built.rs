@@ -210,6 +210,17 @@ impl Piece {
         })
     }
 
+    /// The wall (or fence) of `built` nearest `at` (x, z), if one is within a metre of it.
+    pub fn wall_at(built: &[Piece], at: [f32; 2]) -> Option<usize> {
+        built
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.wall_gap(at).map(|g| (i, g)))
+            .filter(|w| w.1 < 1.0)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|w| w.0)
+    }
+
     /// This wall with a hole `gap` metres wide broken through it where it is nearest `at`: what
     /// is left of it (none, one or two walls), and the middle of the hole.
     pub fn broken(&self, at: [f32; 2], gap: f32) -> (Vec<Piece>, [f32; 2]) {
@@ -1151,5 +1162,23 @@ mod tests {
         assert!(left.iter().all(|f| f.kind == Kind::Fence));
         assert!((mid[0] - 6.0).abs() < 0.01);
         assert!(p[0].wall_gap([0.0, 0.0]).is_none());
+    }
+
+    #[test]
+    fn the_wall_a_break_was_kept_for_is_found_again() {
+        let flat = [
+            0.0, 0.0, 0.0, 10.0, 10.0, 10.0, 2.0, // a wall along z = 10
+            0.0, 20.0, 0.0, 0.0, 20.0, 8.0, 2.0, // one along x = 20
+            9.0, 5.0, 0.0, 5.0, 5.0, 5.0, 1.0, // a barrel
+        ];
+        let p = parse(&flat);
+        assert_eq!(Piece::wall_at(&p, [4.0, 10.3]), Some(0));
+        assert_eq!(Piece::wall_at(&p, [19.6, 3.0]), Some(1));
+        // Nowhere near a wall (the barrel is not one).
+        assert_eq!(Piece::wall_at(&p, [5.0, 5.0]), None);
+        // Broken there again, it leaves the same as the first time.
+        let (a, _) = p[0].broken([4.0, 10.3], 3.4);
+        let (b, _) = p[Piece::wall_at(&p, [4.0, 10.3]).unwrap()].broken([4.0, 10.3], 3.4);
+        assert_eq!(a, b);
     }
 }

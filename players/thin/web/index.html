@@ -276,10 +276,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       return s && Array.isArray(s.levels) && at >= 0 && at < s.levels.length ? { ...s, at } : null;
     } catch (e) { return null; }
   })();
-  // The address of level `i` of the series.
-  const levelUrl = i => {
+  // The address of level `i` of the series; `carry`: the game's own numbers (a score) it goes
+  // on from.
+  const levelUrl = (i, carry) => {
     const l = series.levels[i];
-    return '../' + l.base + '/index.html?lang=' + (Q.get('lang') || '') + '&series=' + encodeURIComponent(series.id) + '&level=' + i + '&p=' + encodeURIComponent(JSON.stringify(l.plan));
+    const plan = carry && Object.keys(carry).length ? { ...l.plan, carry } : l.plan;
+    return '../' + l.base + '/index.html?lang=' + (Q.get('lang') || '') + '&series=' + encodeURIComponent(series.id) + '&level=' + i + '&p=' + encodeURIComponent(JSON.stringify(plan));
   };
   const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
   const NAMES = {
@@ -811,7 +813,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             if (nx < n) {
               const b = $('next-level');
               b.textContent = L.nextLevel(nx + 1, n); b.hidden = false;
-              b.onclick = () => { location.href = levelUrl(nx); };
+              // The numbers this level ended with (a score) go on into the next.
+              const carry = window.RR_NUMBERS && typeof window.RR_NUMBERS === 'object' ? { ...window.RR_NUMBERS } : null;
+              b.onclick = () => { location.href = levelUrl(nx, carry); };
             } else end.querySelector('b').textContent = L.allDone;
           }
           end.hidden = false;

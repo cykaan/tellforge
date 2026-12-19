@@ -324,7 +324,9 @@ Then, as before (the first three bring "make the game you want" closest):
      or chosen from "Kaydettiklerim" in the order ticked. Each level shows "Bölüm 2/3"; won, it
      offers "▶ Sonraki bölüm", and after the last "Bütün bölümler bitti". Levels may be on
      different maps. See measurement 78.
-   - next: keeping walls and barrels broken in play in a save; a level's score carried on.
+   - done (2026-12-19): walls broken through and barrels blown up in play are kept in a save
+     and broken again, quietly, on loading; a level's own numbers (a score) go on into the next
+     level of a series. See measurement 105.
 6. **Looks**: textures, better light and shadow.
    - done (2026-12-18): materials drawn without picture files. The map carries what each part is
      made of (`.rrm` version 2); both players draw a pattern of its own on each: bricks on built
