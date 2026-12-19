@@ -177,6 +177,10 @@ A. **A full editor**: drag and drop everything; draw your own map and ground (no
      swimming (to its waist), pits without the map's shadow
    - step 10 (done 2026-12-18): the body swims (tipped forward in deep water), walkers step out
      of ground taken away (new water, walls, houses)
+   - step 11 (done 2026-12-19): ground laid by hand ("🎨 Zemin", two taps): grass, earth, sand,
+     paving or a wooden deck, following the ground under it. Paving is drawn as slabs and a deck
+     as boards; steps sound of it (boards hollow), laid grass burns and paving does not. See
+     measurement 110.
 B. **Code of your own**: rules without limits (Unity's C#, Unreal's Blueprint): numbers kept and
    counted, conditions joined, rules that repeat.
    - step 1 (done 2026-12-17): numbers (`puan +1`, `puan >= 10`, `{puan}` on screen), joined
@@ -238,7 +242,7 @@ F. **Sound**: sound that comes from where its source is, music.
    - done (2026-12-19): footsteps that sound of what is underfoot: asphalt, stone, grass, bare
      earth, snow lying, wet ground in the rain, wading in water; the room echo while playing too.
      See measurement 108.
-   - next: wooden floors (bridges, decks) when the maps have them.
+   - done (2026-12-19): steps on wooden decks laid in the editor sound hollow (measurement 110).
 G. **Effects**: fire, smoke, explosions.
    - done (2026-12-18): a hurt car smokes from its engine; one done for (or on its roof) smokes
      black, catches fire after 4 s and blows up after 12 s (not with the character in it). The

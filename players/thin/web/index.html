@@ -354,11 +354,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     tall: n => pick3(`Yükseklik: ${n} m`, `Height: ${n} m`, `Висота: ${n} м`),
     roadSay: pick3('Yolun bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the road, then the other.', 'Торкнись одного кінця дороги, потім іншого.'),
     floors: n => pick3(`Kat: ${n}`, `Floors: ${n}`, `Поверхів: ${n}`),
+    patch: pick3('🎨 Zemin', '🎨 Ground', '🎨 Покриття'),
+    patchSay: pick3('Zeminin bir köşesine dokun, sonra karşı köşesine. Çim yanar, tahtada adımlar tok çıkar.', 'Tap one corner of the ground, then the opposite one. Grass burns; steps on boards sound hollow.', 'Торкнись одного кута покриття, потім протилежного. Трава горить, по дошках кроки гучні.'),
+    cover: k => pick3('Zemin: ' + ['çim', 'toprak', 'kum', 'taş döşeme', 'tahta'][k], 'Ground: ' + ['grass', 'earth', 'sand', 'paving', 'wooden deck'][k], 'Покриття: ' + ['трава', 'земля', 'пісок', 'бруківка', 'дерев\'яний настил'][k]),
     wallSay: pick3('Duvarın bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the wall, then the other.', 'Торкнись одного кінця стіни, потім іншого.'),
     houseSay: pick3('Evin bir köşesine dokun, sonra karşı köşesine.', 'Tap one corner of the house, then the opposite one.', 'Торкнись одного кута будинку, потім протилежного.'),
     second: pick3('Şimdi öbür uca dokun.', 'Now tap the other end.', 'Тепер торкнись іншого кінця.'),
-    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe', 'Ağaç', 'Kaya', 'Gölet', 'Nehir', 'Çukur', 'Varil', 'Bank', 'Tezgâh', 'Çit', 'Çöp kutusu', 'Top', 'Kasa', 'Kapı', 'Zincir'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill', 'Tree', 'Rock', 'Pond', 'River', 'Pit', 'Barrel', 'Bench', 'Stall', 'Fence', 'Bin', 'Ball', 'Crate', 'Door', 'Chain'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб', 'Дерево', 'Камінь', 'Ставок', 'Річку', 'Яму', 'Бочку', 'Лавку', 'Ятку', 'Паркан', 'Смітник', 'М\'яч', 'Ящик', 'Двері', 'Ланцюг'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
-    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб'), pick3('ağaç', 'tree', 'дерево'), pick3('kaya', 'rock', 'камінь'), pick3('gölet', 'pond', 'ставок'), pick3('nehir', 'river', 'річка'), pick3('çukur', 'pit', 'яма'), pick3('varil', 'barrel', 'бочка'), pick3('bank', 'bench', 'лавка'), pick3('tezgâh', 'stall', 'ятка'), pick3('çit', 'fence', 'паркан'), pick3('çöp kutusu', 'bin', 'смітник'), pick3('top', 'ball', 'м\'яч'), pick3('kasa', 'crate', 'ящик'), pick3('kapı', 'door', 'двері'), pick3('zincir', 'chain', 'ланцюг')][k],
+    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe', 'Ağaç', 'Kaya', 'Gölet', 'Nehir', 'Çukur', 'Varil', 'Bank', 'Tezgâh', 'Çit', 'Çöp kutusu', 'Top', 'Kasa', 'Kapı', 'Zincir', 'Zemin'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill', 'Tree', 'Rock', 'Pond', 'River', 'Pit', 'Barrel', 'Bench', 'Stall', 'Fence', 'Bin', 'Ball', 'Crate', 'Door', 'Chain', 'Ground'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб', 'Дерево', 'Камінь', 'Ставок', 'Річку', 'Яму', 'Бочку', 'Лавку', 'Ятку', 'Паркан', 'Смітник', 'М\'яч', 'Ящик', 'Двері', 'Ланцюг', 'Покриття'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
+    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб'), pick3('ağaç', 'tree', 'дерево'), pick3('kaya', 'rock', 'камінь'), pick3('gölet', 'pond', 'ставок'), pick3('nehir', 'river', 'річка'), pick3('çukur', 'pit', 'яма'), pick3('varil', 'barrel', 'бочка'), pick3('bank', 'bench', 'лавка'), pick3('tezgâh', 'stall', 'ятка'), pick3('çit', 'fence', 'паркан'), pick3('çöp kutusu', 'bin', 'смітник'), pick3('top', 'ball', 'м\'яч'), pick3('kasa', 'crate', 'ящик'), pick3('kapı', 'door', 'двері'), pick3('zincir', 'chain', 'ланцюг'), pick3('zemin', 'ground', 'покриття')][k],
     saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
     level: (i, n) => pick3(`Bölüm ${i}/${n}`, `Level ${i}/${n}`, `Рівень ${i}/${n}`),
     nextLevel: (i, n) => pick3(`▶ Sonraki bölüm (${i}/${n})`, `▶ Next level (${i}/${n})`, `▶ Наступний рівень (${i}/${n})`),
@@ -1261,8 +1264,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const TREE = { name: 'ağaç', kind: 'tree' }, ROCK = { name: 'kaya', kind: 'rock' }, FOREST = { name: 'koru', kind: 'forest' };
     const POND = { name: 'gölet', kind: 'pond' }, RIVER = { name: 'nehir', kind: 'river' };
     const PIT = { name: 'çukur', kind: 'pit' }, BARREL = { name: 'varil', kind: 'barrel' };
-    const BENCH = { name: 'bank', kind: 'bench' }, STALL = { name: 'tezgâh', kind: 'stall' }, FENCE = { name: 'çit', kind: 'fence' }, BIN = { name: 'çöp kutusu', kind: 'bin' }, BALL = { name: 'top', kind: 'ball' }, CRATE = { name: 'kasa', kind: 'crate' }, DOOR = { name: 'kapı', kind: 'door' }, CHAIN = { name: 'zincir', kind: 'chain' };
-    const BUILD = [WALL, HOUSE, ROAD, HILL, TREE, ROCK, POND, RIVER, PIT, BARREL, BENCH, STALL, FENCE, BIN, BALL, CRATE, DOOR, CHAIN], ICONS3 = ['🧱', '🏠', '🛣', '⛰', '🌳', '🪨', '💧', '🌊', '🕳', '🛢', '🪑', '🍎', '🚧', '🗑', '⚽', '📦', '🚪', '⛓'];
+    const BENCH = { name: 'bank', kind: 'bench' }, STALL = { name: 'tezgâh', kind: 'stall' }, FENCE = { name: 'çit', kind: 'fence' }, BIN = { name: 'çöp kutusu', kind: 'bin' }, BALL = { name: 'top', kind: 'ball' }, CRATE = { name: 'kasa', kind: 'crate' }, DOOR = { name: 'kapı', kind: 'door' }, CHAIN = { name: 'zincir', kind: 'chain' }, PATCH = { name: 'zemin', kind: 'patch' };
+    const BUILD = [WALL, HOUSE, ROAD, HILL, TREE, ROCK, POND, RIVER, PIT, BARREL, BENCH, STALL, FENCE, BIN, BALL, CRATE, DOOR, CHAIN, PATCH], ICONS3 = ['🧱', '🏠', '🛣', '⛰', '🌳', '🪨', '💧', '🌊', '🕳', '🛢', '🪑', '🍎', '🚧', '🗑', '⚽', '📦', '🚪', '⛓', '🎨'];
+    // What ground a patch lays: grass, earth, sand, paving, a wooden deck.
+    let cover = 0;
     // Which way a bench or a stall faces: a quarter turn each press.
     let turn = 0;
     const DEEP = [2, 4, 8];
@@ -1368,7 +1373,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         });
         del.className = 'del'; box.append(del);
       }
-      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay], [L.tree, L.treeSay], [L.rock, L.rockSay], [L.pond, L.pondSay], [L.river, L.riverSay], [L.pit, L.pitSay], [L.barrel, L.barrelSay], [L.bench, L.benchSay], [L.stall, L.stallSay], [L.fence, L.fenceSay], [L.bin, L.binSay], [L.ball, L.ballSay], [L.crate, L.crateSay], [L.door, L.doorSay], [L.chain, L.chainSay]].forEach(([label, how], k) => {
+      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay], [L.tree, L.treeSay], [L.rock, L.rockSay], [L.pond, L.pondSay], [L.river, L.riverSay], [L.pit, L.pitSay], [L.barrel, L.barrelSay], [L.bench, L.benchSay], [L.stall, L.stallSay], [L.fence, L.fenceSay], [L.bin, L.binSay], [L.ball, L.ballSay], [L.crate, L.crateSay], [L.door, L.doorSay], [L.chain, L.chainSay], [L.patch, L.patchSay]].forEach(([label, how], k) => {
         const n = pieces.filter(p => p.kind === k).length;
         box.append(button(label + (n ? ' ' + n : ''), () => { pick = BUILD[k]; first = null; say(how); tools(); }, pick === BUILD[k]));
       });
@@ -1377,6 +1382,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       if (pick === ROCK) box.append(button(L.size(size), () => { size = (size + 1) % SIZES.length; tools(); }));
       if (pick === PIT) box.append(button(L.deep(deep), () => { deep = DEEP[(DEEP.indexOf(deep) + 1) % DEEP.length]; tools(); }));
       if (pick === HILL) box.append(button(L.tall(tall), () => { tall = TALL[(TALL.indexOf(tall) + 1) % TALL.length]; tools(); }));
+      if (pick === PATCH) box.append(button(L.cover(cover), () => { cover = (cover + 1) % 5; tools(); }));
       if (pick === HOUSE) box.append(button(L.floors(floors), () => { floors = FLOORS[(FLOORS.indexOf(floors) + 1) % FLOORS.length]; tools(); }));
       if (pieces.includes(pick)) {
         const p = pick, at = pieces.indexOf(p), name = L.piece(p.kind) + ' ' + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1);
@@ -1802,7 +1808,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           } else if (BUILD.includes(pick)) {
             if (!first) { first = at; say(L.second); return; }
             const kind = BUILD.indexOf(pick);
-            const p = { kind, a: first, b: [at[0], at[2]], h: [3, 1 + 3.2 * floors, 0.1, tall, 0, 0, 1, 1, deep, 1, 1, 1, 1, 1, 1, 1, 2.1, 1][kind] };
+            const p = { kind, a: first, b: [at[0], at[2]], h: [3, 1 + 3.2 * floors, 0.1, tall, 0, 0, 1, 1, deep, 1, 1, 1, 1, 1, 1, 1, 2.1, 1, cover + 1][kind] };
             first = null;
             if (Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]) < 0.5) { say(L.second); first = p.a; return; }
             pieces.push(p); undo.push(() => pieces.splice(pieces.indexOf(p), 1));
@@ -1838,7 +1844,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             const mid = () => [3, 4, 5, 6, 8].includes(p.kind) ? [p.a[0], p.a[1], p.a[2]] : [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
             const m = mid();
             return {
-              name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + (p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.kind === 5 ? p.h * 0.5 : p.kind === 8 ? 1 : p.h), m[2]], obj: p, get: mid, small: p.kind >= 4,
+              name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + (p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.kind === 5 ? p.h * 0.5 : p.kind === 8 ? 1 : p.kind === 18 ? 0.2 : p.h), m[2]], obj: p, get: mid, small: p.kind >= 4,
               set: at => { const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2]; p.a = [p.a[0] + dx, p.kind === 3 || p.kind === 8 ? p.a[1] : at[1], p.a[2] + dz]; p.b = [p.b[0] + dx, p.b[1] + dz]; },
             };
           }),

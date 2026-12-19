@@ -51,6 +51,8 @@ pub enum Ground {
     Wet,
     /// Wading in water.
     Water,
+    /// Wooden boards: a hollow knock.
+    Wood,
 }
 
 /// The ways a walker makes itself heard (see `Chatter`).
@@ -543,6 +545,11 @@ impl Audio {
                     let _ = self.burst(at, Bandpass, hz, 2.0, l * 0.35, 0.03, &to);
                 }
                 let _ = self.knock(t, pitch * 0.7, pitch * 0.5, 0.2 * l, 0.08, &to);
+            }
+            Ground::Wood => {
+                // A hollow knock: low, ringing a little under the boards.
+                let _ = self.knock(t, pitch * 0.6, pitch * 0.5, 0.9 * l, 0.14, &to);
+                let _ = self.burst(t, Bandpass, 240.0 + f * 0.1, 4.0, l * 0.5, 0.12, &to);
             }
             Ground::Water => {
                 // Wading: a slosh and a splash.

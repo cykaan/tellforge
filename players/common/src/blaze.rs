@@ -9,7 +9,7 @@
 //! ground (`material::GROUND`) coloured as grass, green or dried; a chimney stands at the top of a pitched roof
 //! (`material::ROOF`), one for each house-sized patch of roof.
 
-use crate::built::{Kind, Piece};
+use crate::built::{Cover, Kind, Piece};
 use glam::Vec3;
 use rr_format::MapMesh;
 use rr_format::material;
@@ -50,6 +50,8 @@ pub struct Land {
     h: usize,
     /// What each patch is underfoot (`Floor`).
     floor: Vec<Floor>,
+    /// The same as the map alone has it, before ground laid in the editor (see `paint`).
+    base: Vec<Floor>,
 }
 
 /// What a patch of the map is underfoot (for the footsteps' sound, and what burns).
@@ -66,6 +68,8 @@ pub enum Floor {
     Road,
     /// Stone, paving.
     Stone,
+    /// Wooden boards (a deck laid in the editor).
+    Wood,
 }
 
 impl Land {
@@ -89,6 +93,7 @@ impl Land {
             w,
             h,
             floor: vec![Floor::None; w * h],
+            base: Vec::new(),
         };
         // What each corner is made of, and its colour.
         let mut stuff = vec![(material::PLAIN, [0.0f32; 3]); map.positions.len()];
@@ -121,7 +126,40 @@ impl Land {
             let p: Vec<[f32; 2]> = q.iter().map(|q| [q.x, q.z]).collect();
             land.fill(&p, floor);
         }
+        land.base = land.floor.clone();
         land
+    }
+
+    /// Lays the ground covers built in the editor (`Kind::Patch`) over the map's own ground,
+    /// in the order they were laid (the last one on top); called again whenever what is built
+    /// changes.
+    pub fn paint(&mut self, built: &[Piece]) {
+        self.floor.clone_from(&self.base);
+        for p in built {
+            let Some(cover) = p.cover() else { continue };
+            let floor = match cover {
+                Cover::Grass => Floor::Grass,
+                Cover::Earth | Cover::Sand => Floor::Earth,
+                Cover::Paving => Floor::Stone,
+                Cover::Deck => Floor::Wood,
+            };
+            let (lo, hi) = p.span();
+            // The patches whose middles are inside it.
+            let (Some(a), Some(b)) = (
+                self.cell_of([lo[0].max(self.origin[0]), lo[1].max(self.origin[1])]),
+                self.cell_of(hi).or(Some((self.w - 1, self.h - 1))),
+            ) else {
+                continue;
+            };
+            for j in a.1..=b.1 {
+                for i in a.0..=b.0 {
+                    let m = self.middle((i, j));
+                    if (lo[0]..=hi[0]).contains(&m[0]) && (lo[1]..=hi[1]).contains(&m[1]) {
+                        self.floor[j * self.w + i] = floor;
+                    }
+                }
+            }
+        }
     }
 
     /// Marks the patches whose middles are in the triangle `t` (x, z) as `floor` (a road or stone
@@ -574,5 +612,35 @@ mod tests {
         assert_eq!(at([20.0, 30.0], 0.0, 0.8), Underfoot::Snow);
         // Wading beats snow.
         assert_eq!(at([7.0, 7.0], 0.0, 0.8), Underfoot::Water);
+    }
+
+    #[test]
+    fn ground_laid_in_the_editor_changes_what_is_underfoot_and_what_burns() {
+        use crate::sound::{Underfoot, underfoot};
+        let mut land = Land::of(&field());
+        // A wooden deck on the grass (10..16, 10..14), paving on the road (18..24, 28..32), and
+        // grass laid over the road at (30..34, 28..32), each a piece of seven numbers.
+        let built = crate::built::parse(&[
+            18.0, 10.0, 0.0, 10.0, 16.0, 14.0, 5.0, //
+            18.0, 18.0, 0.0, 28.0, 24.0, 32.0, 4.0, //
+            18.0, 30.0, 0.0, 28.0, 34.0, 32.0, 1.0,
+        ]);
+        let grass = land.grass_count();
+        land.paint(&built);
+        let at = |land: &Land, p: [f32; 2], rain: f32| underfoot(land, &built, p, rain, 0.0);
+        assert_eq!(at(&land, [13.0, 12.0], 0.0), Underfoot::Wood);
+        assert_eq!(at(&land, [21.0, 30.0], 0.0), Underfoot::Stone);
+        assert_eq!(at(&land, [32.0, 30.0], 0.0), Underfoot::Grass);
+        // Next to them, as before.
+        assert_eq!(at(&land, [20.0, 15.0], 0.0), Underfoot::Grass);
+        assert_eq!(at(&land, [27.0, 30.0], 0.0), Underfoot::Hard);
+        // Boards and paving get wet in the rain; the deck does not burn, the laid grass does.
+        assert_eq!(at(&land, [13.0, 12.0], 0.6), Underfoot::Wet);
+        assert!(!land.grass([13.0, 12.0]) && land.grass([32.0, 30.0]));
+        assert!(land.grass_count() != grass);
+        // Taken away again: the map's own ground comes back.
+        land.paint(&[]);
+        assert_eq!(land.grass_count(), grass);
+        assert_eq!(at(&land, [13.0, 12.0], 0.0), Underfoot::Grass);
     }
 }

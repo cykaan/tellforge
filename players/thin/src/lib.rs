@@ -638,13 +638,33 @@ fn asphalt(c: vec3<f32>, p: vec3<f32>, px: f32) -> vec3<f32> {
         * smoothstep(0.62, 0.7, noise3(p * vec3<f32>(0.35, 0.0, 0.35) + 3.0));
     return c * (1.0 + grain + patch_) * mix(1.0, 0.72, crack * fade(0.25, px));
 }
-fn materials(c: vec3<f32>, p: vec3<f32>, n: vec3<f32>, m0: f32, px: f32) -> vec3<f32> {
+fn paving(c: vec3<f32>, p: vec3<f32>, px: f32) -> vec3<f32> {
+    let k = fade(0.6, px);
+    let row = floor(p.z / 0.6);
+    let u = p.x / 0.6 + 0.5 * (row - 2.0 * floor(row / 2.0));
+    let own = (h21(vec2<f32>(floor(u), row)) - 0.5) * 0.14;
+    let m = max(groove(p.z / 0.6, 0.06), groove(u, 0.06));
+    return c * (1.0 + own * k + (noise3(p * 11.0) - 0.5) * 0.1 * fade(0.15, px)) * mix(1.0, 0.7, m * k);
+}
+fn planks(c: vec3<f32>, p: vec3<f32>, px: f32) -> vec3<f32> {
+    let k = fade(0.15, px);
+    let row = floor(p.z / 0.15);
+    let u = p.x / 2.0 + h21(vec2<f32>(row, 3.0));
+    let own = (h21(vec2<f32>(floor(u), row)) - 0.5) * 0.25;
+    let grain = (noise3(vec3<f32>(p.x * 1.5, 0.0, p.z * 40.0)) - 0.5) * 0.18 * fade(0.05, px);
+    let m = max(groove(p.z / 0.15, 0.12), groove(u, 0.01));
+    return c * (1.0 + own * k + grain) * mix(1.0, 0.55, m * k);
+}
+fn materials(c: vec3<f32>, own: vec3<f32>, p: vec3<f32>, n: vec3<f32>, m0: f32, px: f32) -> vec3<f32> {
     var m = m0;
     let upright = abs(n.y) < 0.35;
     if (m < 0.5) {
-        if (near_colour(c, vec3<f32>(0.56, 0.54, 0.5)) && upright) { return bricks(c, p, n, px, 0.12, 0.3, 0.72, 0.16); }
-        if (near_colour(c, vec3<f32>(0.2, 0.2, 0.22)) && n.y > 0.5) { return asphalt(c, p, px); }
-        if (near_colour(c, vec3<f32>(0.82, 0.66, 0.48))) { m = 3.0; } else { return c; }
+        if (near_colour(own, vec3<f32>(0.56, 0.54, 0.5)) && upright) { return bricks(c, p, n, px, 0.12, 0.3, 0.72, 0.16); }
+        if (near_colour(own, vec3<f32>(0.2, 0.2, 0.22)) && n.y > 0.5) { return asphalt(c, p, px); }
+        if (n.y > 0.5 && near_colour(own, vec3<f32>(0.6, 0.58, 0.55))) { return paving(c, p, px); }
+        if (n.y > 0.5 && near_colour(own, vec3<f32>(0.5, 0.33, 0.19))) { return planks(c, p, px); }
+        if (near_colour(own, vec3<f32>(0.34, 0.53, 0.22)) || near_colour(own, vec3<f32>(0.42, 0.32, 0.21)) || near_colour(own, vec3<f32>(0.8, 0.72, 0.5))) { m = 1.0; }
+        else if (near_colour(own, vec3<f32>(0.82, 0.66, 0.48))) { m = 3.0; } else { return c; }
     }
     if (m < 1.5) { return c * (1.0 + (noise3(p * 9.0) - 0.5) * 0.18 * fade(0.2, px)); }
     if (m < 2.5) { return asphalt(c, p, px); }
@@ -722,7 +742,7 @@ fn shade(i: VOut) -> vec4<f32> {
     if (i.map > 0.5 && g.ground.w > 0.5) {
         base = base * surface(i.world, n, length(i.world - g.eye.xyz), col);
     }
-    if (g.ground.w > 0.5) { base = materials(base, i.world, n, i.mat, px); }
+    if (g.ground.w > 0.5) { base = materials(base, col, i.world, n, i.mat, px); }
     // Snow lying on what faces up (see the WebGL player's shader).
     if (g.extra.y > 0.0 && !water && n.y > 0.45) {
         let on_road = i.mat == 2.0 || near_colour(col, vec3<f32>(0.2, 0.2, 0.22));
@@ -1322,7 +1342,7 @@ struct App {
     /// Sounds started since the last frame-rate line (footsteps, bumps), for the log.
     played: [u32; 3],
     /// Footsteps heard on each kind of ground (`rr_audio::Ground`, in its order) this second.
-    underfoot: [u32; 7],
+    underfoot: [u32; 8],
     #[cfg(feature = "physics")]
     bumped: Vec<([f32; 3], f32)>,
     /// Rain or snow and dust (drawn in the picture only, not the sun's view).
@@ -2572,7 +2592,7 @@ impl App {
             hero_feet,
             heard: Vec::new(),
             played: [0; 3],
-            underfoot: [0; 7],
+            underfoot: [0; 8],
             #[cfg(feature = "physics")]
             bumped: Vec::new(),
             effects,
@@ -3158,6 +3178,8 @@ impl App {
 
     /// Draws `built` and puts its new pieces in the way (all after `built_blocked`).
     fn apply_built(&mut self) {
+        // Ground laid in the editor: how it sounds underfoot, and whether fire creeps over it.
+        self.land.paint(&self.built);
         // The chimneys: the map's houses' and those of the houses built.
         self.debris.0.chimneys = self
             .chimneys
@@ -3165,7 +3187,21 @@ impl App {
             .copied()
             .chain(self.built.iter().filter_map(rr_play::blaze::house_chimney))
             .collect();
-        let mesh = rr_play::built::shape_mesh(&self.built, rr_play::built::SHAPE_FLOATS);
+        // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
+        if let Some(g) = self.walkers.ground_mut() {
+            self.lifts[0].apply(g, &self.built, false);
+        }
+        // The character wades into water (down to its chest) where walkers may not go.
+        if let Some((_, ground, _)) = &mut self.hero {
+            self.lifts[1].apply(ground, &self.built, true);
+        }
+        // Ground laid in the editor follows the ground (the walkers', with the hills on it).
+        let mesh = {
+            let g = self.walkers.ground();
+            rr_play::built::shape_mesh_on(&self.built, rr_play::built::SHAPE_FLOATS, &|p| {
+                g.and_then(|g| g.height_at(p))
+            })
+        };
         let mesh = &mesh[..];
         self.hills.1 = (mesh.len() / 9) as u32;
         if !mesh.is_empty() {
@@ -3178,14 +3214,6 @@ impl App {
         if !lid.is_empty() {
             self.queue
                 .write_buffer(&self.lids.1, 0, bytemuck::cast_slice(lid));
-        }
-        // Hills lift the ground: the walkers' (the editor picks on it too) and the character's.
-        if let Some(g) = self.walkers.ground_mut() {
-            self.lifts[0].apply(g, &self.built, false);
-        }
-        // The character wades into water (down to its chest) where walkers may not go.
-        if let Some((_, ground, _)) = &mut self.hero {
-            self.lifts[1].apply(ground, &self.built, true);
         }
         for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
@@ -4734,7 +4762,9 @@ impl App {
                     audio.clock()
                 ));
                 self.played = [0; 3];
-                let names = ["hard", "stone", "grass", "earth", "snow", "wet", "water"];
+                let names = [
+                    "hard", "stone", "grass", "earth", "snow", "wet", "water", "wood",
+                ];
                 let on: Vec<String> = names
                     .iter()
                     .zip(self.underfoot)
@@ -4742,7 +4772,7 @@ impl App {
                     .map(|(k, n)| format!("{k}:{n}"))
                     .collect();
                 log(&format!("rr-steps {}", on.join(" ")));
-                self.underfoot = [0; 7];
+                self.underfoot = [0; 8];
             }
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
@@ -4777,6 +4807,7 @@ fn underfoot(
         U::Snow => rr_audio::Ground::Snow,
         U::Wet => rr_audio::Ground::Wet,
         U::Water => rr_audio::Ground::Water,
+        U::Wood => rr_audio::Ground::Wood,
     }
 }
 
