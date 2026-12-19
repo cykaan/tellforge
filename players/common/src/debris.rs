@@ -14,7 +14,7 @@ const SINKS: f32 = 2.0;
 const FALL: f32 = 9.8;
 
 /// What bits are made of: their colour (above 1 glows).
-pub const KINDS: [[f32; 3]; 20] = [
+pub const KINDS: [[f32; 3]; 21] = [
     [0.12, 0.12, 0.13], // dark metal (a lamp's post)
     [0.75, 0.88, 0.95], // glass
     [2.0, 1.7, 1.2],    // a lamp's glowing head
@@ -41,6 +41,8 @@ pub const KINDS: [[f32; 3]; 20] = [
     // Loose things knocked about (see `props`): a ball (red and white), a wooden crate.
     [0.85, 0.12, 0.1],
     [0.55, 0.36, 0.18],
+    // A door on hinges (see `props`): dark wood.
+    [0.36, 0.2, 0.1],
 ];
 pub const METAL: usize = 0;
 pub const GLASS: usize = 1;
@@ -61,6 +63,7 @@ pub const LINE: usize = MARK + 5;
 /// The kinds of the loose things (see `props`).
 pub const BALL: usize = LINE + 1;
 pub const CRATE: usize = LINE + 2;
+pub const DOOR: usize = LINE + 3;
 /// At most this many debug marks of each kind.
 pub const MARKS: usize = 1200;
 /// How many of one kind the players make room for: bits, puffs and marks together.

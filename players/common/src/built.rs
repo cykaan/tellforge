@@ -85,6 +85,10 @@ pub enum Kind {
     /// Loose things the character and others knock about (see `props`): a ball, a crate.
     Ball,
     Crate,
+    /// A door on hinges (`a` the hinge, `b` the other edge) and a chain hanging from a frame:
+    /// they swing (see `props`).
+    Door,
+    Chain,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -122,6 +126,8 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 13 => Kind::Bin,
                 14 => Kind::Ball,
                 15 => Kind::Crate,
+                16 => Kind::Door,
+                17 => Kind::Chain,
                 _ => return None,
             };
             Some(Piece {
@@ -177,7 +183,9 @@ impl Piece {
             | Kind::Fence
             | Kind::Bin
             | Kind::Ball
-            | Kind::Crate => Mat4::IDENTITY,
+            | Kind::Crate
+            | Kind::Door
+            | Kind::Chain => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -292,7 +300,13 @@ impl Piece {
         let (bx, bz) = (self.b[0], self.b[1]);
         match self.kind {
             // Balls and crates move about (see `props`): the ground is not held for them.
-            Kind::Road | Kind::Hill | Kind::Pit | Kind::Ball | Kind::Crate => Vec::new(),
+            Kind::Road
+            | Kind::Hill
+            | Kind::Pit
+            | Kind::Ball
+            | Kind::Crate
+            | Kind::Door
+            | Kind::Chain => Vec::new(),
             Kind::Pond | Kind::River => self.rects_among(&[]),
             Kind::Barrel => vec![[ax - BARREL_R, az - BARREL_R, ax + BARREL_R, az + BARREL_R]],
             Kind::Bin => vec![[ax - 0.35, az - 0.35, ax + 0.35, az + 0.35]],
