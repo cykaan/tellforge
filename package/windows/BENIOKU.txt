@@ -43,6 +43,10 @@ tarayıcıda (Chrome, Edge ya da Firefox) açılır.
   "Через 3 секунди настане ніч".
 - Oyunda "Düzenle" ile haritaya duvar, ev, yol, tepe, gölet, zemin (çim, taş,
   tahta) koyabilir, döndürüp boyutlandırabilirsin. "Kod" ile Türkçe kod yazılır.
+- Düzenleyicide "⬚ Seç" ile bir alanın iki köşesine dokun: içindeki yapılar seçilir.
+  Birlikte sürükle, "Kopyala" ve "Yapıştır" (başka oyuna da), çevir, sil. "Hazır parça
+  yap" ile grubu adıyla sakla; "Hazır parçalar"dan her oyunda kullan. Klavyede Ctrl+C,
+  Ctrl+V, Ctrl+Z ve Delete de çalışır. Dil ve ses Ayarlar'dan değişir.
 - Yürüme: W A S D ya da oklar. Koşma: Shift. Kamera: fareyle sürükle.
 - Bitince siyah pencereyi kapat.
 
