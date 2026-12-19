@@ -81,6 +81,8 @@ hayalet = "../../bodies/hayalet.kimilti"
 haydut = "../../bodies/haydut.kimilti"
 "köpek" = "../../bodies/kopek.kimilti"
 kedi = "../../bodies/kedi.kimilti"
+at = "../../bodies/at.kimilti"
+kurt = "../../bodies/kurt.kimilti"
 iskelet = "../../bodies/iskelet.kimilti"
 "şövalye" = "../../bodies/sovalye.kimilti"
 korsan = "../../bodies/korsan.kimilti"
@@ -104,6 +106,24 @@ run = "koş"
 actions = ["zıpla 2", "tekme", "selam"]
 walk_speed = 1.0   # its front feet touch the ground too: speeds given
 run_speed = 4.8
+
+[characters.at]
+model = "../../karakterler/at.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["şahlan", "ye", "atla 2"]
+walk_speed = 1.6   # four feet on the ground: speeds given
+run_speed = 7.5
+
+[characters.kurt]
+model = "../../karakterler/kurt.kimilti"
+stand = "bekle"
+walk = "yürü"
+run = "koş"
+actions = ["saldır", "ulu", "atla 2"]
+walk_speed = 1.2   # four feet on the ground: speeds given
+run_speed = 6.0
 
 [characters."kedi"]
 model = "../../karakterler/kedi.kimilti"

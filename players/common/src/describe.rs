@@ -498,6 +498,27 @@ fn is(w: &Word, stems: &[&str]) -> bool {
     })
 }
 
+/// Wolves that chase rather than walk about: "kurtlar kovalasın", "kurtlar saldırsın", "peşimde
+/// kurtlar".
+fn wolves_chase(w: &[Word], i: usize) -> bool {
+    let near = |x: &Word| is(x, &["kovala", "saldır", "peşi", "avla", "chase", "hunt"]);
+    w[i.saturating_sub(2)..(i + 4).min(w.len())]
+        .iter()
+        .any(near)
+}
+
+/// Horses and wolves, said exactly ("atla" is jumping, "kurtar" rescuing).
+const HORSE: [&str; 6] = ["at", "atı", "atlar", "atları", "atlarla", "atlı"];
+const WOLF: [&str; 7] = [
+    "kurt",
+    "kurtlar",
+    "kurtları",
+    "kurtlarla",
+    "kurdu",
+    "kurda",
+    "kurtla",
+];
+
 /// Whether a word is exactly one of these (short words, where a prefix would catch too much).
 fn eq(w: &Word, list: &[&str]) -> bool {
     list.iter().any(|s| w.text == fold(s))
@@ -1448,8 +1469,11 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
     p.chaser_look = w
         .iter()
         .enumerate()
-        .filter(|&(i, x)| !(played(i) && figure(x)))
-        .find_map(|(_, x)| {
+        .filter(|&(i, x)| !(played(i) && (figure(x) || eq(x, &WOLF))))
+        .find_map(|(i, x)| {
+            if eq(x, &WOLF) {
+                return wolves_chase(&w, i).then_some("kurt");
+            }
             [
                 ("zombi", "zombi"),
                 ("canavar", "zombi"),
@@ -1638,6 +1662,7 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
             ],
         ) && !(played(i)
             && is(word, &["iskelet", "şövalye", "sovalye", "korsan", "ninja"]))
+            || (eq(word, &WOLF) && wolves_chase(&w, i) && !played(i))
         {
             if !not {
                 threat = true;
@@ -1805,6 +1830,10 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
                 Some("köpek")
             } else if is(word, &["kedi", "pisi"]) {
                 Some("kedi")
+            } else if eq(word, &HORSE) {
+                Some("at")
+            } else if eq(word, &WOLF) {
+                Some("kurt")
             } else if is(word, &["insan", "adam"]) {
                 Some("insan")
             } else if is(word, &["iskelet"]) {
@@ -1829,12 +1858,19 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
             if let Some(u) = used.get_mut(i + 1) {
                 *u = true;
             }
-        } else if is(word, &["köpek", "köpe", "kedi", "hayvan", "kuçu", "pisi"]) {
-            // Animals walking about: dogs, or cats if cats are said.
+        } else if is(word, &["köpek", "köpe", "kedi", "hayvan", "kuçu", "pisi"])
+            || eq(word, &HORSE)
+            || (eq(word, &WOLF) && !wolves_chase(&w, i))
+        {
+            // Animals walking about: dogs, or cats, horses or wolves if they are said.
             if is(word, &["kedi", "pisi"]) {
                 p.animal = "kedi";
             } else if is(word, &["köpek", "köpe", "kuçu"]) {
                 p.animal = "köpek";
+            } else if eq(word, &HORSE) {
+                p.animal = "at";
+            } else if eq(word, &WOLF) {
+                p.animal = "kurt";
             }
             p.animals = if not {
                 0
@@ -2359,6 +2395,11 @@ impl Plan {
                     " (ninjas all in black with red sashes)",
                     " (ніндзя, вбрані в чорне, з червоними поясами)",
                 ),
+                Some("kurt") => look(
+                    " (dört ayak üstünde koşan gri kurtlar)",
+                    " (grey wolves running on four legs)",
+                    " (сірі вовки, що біжать на чотирьох лапах)",
+                ),
 
                 _ => "",
             };
@@ -2381,6 +2422,8 @@ impl Plan {
             let icon = match who {
                 "tavşan" => "🐇",
                 "köpek" => "🐕",
+                "at" => "🐎",
+                "kurt" => "🐺",
                 "iskelet" => "🦴",
                 "şövalye" => "🛡",
                 "korsan" => "🏴‍☠️",
@@ -2400,6 +2443,25 @@ impl Plan {
                 Lang::Uk if figure => format!(
                     "{icon} Ти граєш як {}: б'є зброєю, копає, перекидається, стріляє",
                     thing_name(who, l)
+                ),
+                // Four legs, moves of their own (made in kımıltı).
+                Lang::Tr if who == "at" => format!(
+                    "{icon} At olarak oynuyorsun: dörtnala koşar, şahlanır (önündekini devirir), otlar, atlar"
+                ),
+                Lang::En if who == "at" => format!(
+                    "{icon} You play as the horse: it gallops, rears (knocking down who is in front), grazes and leaps"
+                ),
+                Lang::Uk if who == "at" => format!(
+                    "{icon} Ти граєш як кінь: мчить галопом, стає дибки (збиває того, хто попереду), пасеться, стрибає"
+                ),
+                Lang::Tr if who == "kurt" => format!(
+                    "{icon} Kurt olarak oynuyorsun: koşar, saldırır (önündekini devirir), ulur, atlar"
+                ),
+                Lang::En if who == "kurt" => format!(
+                    "{icon} You play as the wolf: it runs, bites (knocking down who is in front), howls and leaps"
+                ),
+                Lang::Uk if who == "kurt" => format!(
+                    "{icon} Ти граєш як вовк: біжить, кусає (збиває того, хто попереду), виє, стрибає"
                 ),
                 Lang::Tr => format!(
                     "{icon} {} olarak oynuyorsun: zıplar, tekme atar, selam verir",
@@ -2426,28 +2488,21 @@ impl Plan {
             );
         }
         if self.animals > 0 {
-            let cat = self.animal == "kedi";
+            let (tr, en, uk) = match self.animal {
+                "kedi" => ("kedi", ("cat", "cats"), ("кіт", "коти", "котів")),
+                "at" => ("at", ("horse", "horses"), ("кінь", "коні", "коней")),
+                "kurt" => ("kurt", ("wolf", "wolves"), ("вовк", "вовки", "вовків")),
+                _ => ("köpek", ("dog", "dogs"), ("собака", "собаки", "собак")),
+            };
             out.push(match l {
-                Lang::Tr => format!(
-                    "{} {} insanların arasında dolaşıyor",
-                    self.animals,
-                    if cat { "kedi" } else { "köpek" }
-                ),
+                Lang::Tr => format!("{} {tr} insanların arasında dolaşıyor", self.animals,),
                 Lang::En => format!(
                     "{} walk about among the people",
-                    if cat {
-                        en_count(self.animals, "cat", "cats")
-                    } else {
-                        en_count(self.animals, "dog", "dogs")
-                    }
+                    en_count(self.animals, en.0, en.1)
                 ),
                 Lang::Uk => format!(
                     "{} гуляють серед людей",
-                    if cat {
-                        uk_count(self.animals, "кіт", "коти", "котів")
-                    } else {
-                        uk_count(self.animals, "собака", "собаки", "собак")
-                    }
+                    uk_count(self.animals, uk.0, uk.1, uk.2)
                 ),
             });
         }
@@ -3764,5 +3819,27 @@ mod tests {
             note_in("Kaydetme henüz yok", Lang::Uk),
             "Збереження ще немає"
         );
+    }
+
+    #[test]
+    fn horses_and_wolves() {
+        let d = describe("at olarak oynayayım, kurtlar beni kovalasın");
+        assert_eq!(
+            (d.play_as, d.chaser_look, d.chasers > 0),
+            (Some("at"), Some("kurt"), true)
+        );
+        let d = describe("kurt olayım, köyde atlar dolaşsın");
+        assert_eq!(
+            (d.play_as, d.animal, d.animals > 0),
+            (Some("kurt"), "at", true)
+        );
+        let d = describe("ormanda 5 kurt olsun");
+        assert_eq!((d.animal, d.animals, d.chasers), ("kurt", 5, 0));
+        // Jumping and rescuing are not horses and wolves.
+        let d = describe("atla ve prensesi kurtar");
+        assert_eq!((d.animals, d.play_as), (0, None));
+        let t = crate::lang::to_turkish("play as a horse, wolves chase me", crate::lang::Lang::En);
+        let d = describe(&t);
+        assert_eq!((d.play_as, d.chaser_look), (Some("at"), Some("kurt")));
     }
 }
