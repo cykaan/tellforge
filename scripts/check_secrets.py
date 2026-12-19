@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT OR Apache-2.0
+# SPDX-License-Identifier: Apache-2.0
 """Fail when an access token, key or secret file is in the repository. Run by CI on every change.
 
     python3 scripts/check_secrets.py            # tracked files as they are now

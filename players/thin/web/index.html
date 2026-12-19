@@ -434,6 +434,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
     language: pick3('Dil', 'Language', 'Мова'),
+    madeWith: pick3('Rustreal ile yapıldı', 'Made with Rustreal', 'Зроблено на Rustreal'),
     settings: pick3('⚙ Ayarlar', '⚙ Settings', '⚙ Налаштування'), done: pick3('✓ Tamam', '✓ Done', '✓ Готово'),
     startGo: pick3('▶ Oyna', '▶ Play', '▶ Грати'), startNew: pick3('✖ Yeniden başla', '✖ Start again', '✖ Почати знову'),
     goOn: pick3('▶ Kaldığın yerden devam et', '▶ Go on from where you were', '▶ Продовжити з того місця'),
@@ -1014,6 +1015,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       $('start-name').textContent = RR_CONFIG.name || document.title || 'Rustreal';
       $('start-what').textContent = (series ? L.level(series.at + 1, series.levels.length) + ' · ' : '') + hint;
       $('start-go').textContent = L.startGo; $('start-set').textContent = L.settings;
+      if (!$('start-made')) { const m = document.createElement('small'); m.id = 'start-made'; m.textContent = L.madeWith; m.style.cssText = 'opacity:.7;font-weight:500;font-size:13px'; $('start').append(m); }
       $('start').hidden = false; $('start-go').focus();
       const begin = () => { $('start').hidden = true; window.RR_STARTED = true; window.RR_PAUSE = false; };
       $('start-go').onclick = begin;
@@ -2142,7 +2144,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     window.RR_CONFIG = c;
     if (c.name) document.title = c.name;
     // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
-    if (c.credits && c.credits.length) { $('credits').textContent = c.credits.join(' · '); $('credits').hidden = false; }
+    // And Rustreal, which every game made with it shows (its NOTICE file goes with the game too).
+    $('credits').textContent = [L.madeWith, ...(c.credits || [])].join(' · '); $('credits').hidden = false;
     if (c.player) controls(c.actions || []);
     if (c.player && c.goal) rules({ ...c.goal, script: !!c.script });
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {

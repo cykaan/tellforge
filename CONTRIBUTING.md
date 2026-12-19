@@ -71,4 +71,4 @@ Smaller ones, from the roadmap and the measurement notes:
 
 ## License
 
-By contributing you agree that your work is licensed as the project is: MIT OR Apache-2.0.
+By contributing you agree that your work is licensed as the project is: Apache License 2.0.
