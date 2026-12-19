@@ -187,7 +187,51 @@ pub enum Do {
     /// A thing's look starts (`true`, the code's `oynat`) or stops (`durdur`) its own motion
     /// made in kımıltı; the player does it.
     Animate(String, bool),
+    /// Put a ball, crate, hinged door or chain there (the code's `top`, `kasa`, `menteşe`,
+    /// `zincir`); the player does it.
+    Prop(PropAsk),
+    /// Push ball or crate number this (from 0) at this speed, x z (the code's `it`).
+    Push(usize, [f32; 2]),
 }
+
+/// A ball, crate, hinged door or chain asked for by the game's lines or its code.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PropAsk {
+    pub kind: crate::built::Kind,
+    /// Where (a door's hinge), on the ground.
+    pub at: Vec3,
+    /// A door's other end (x, z); the way a crate faces from `at`.
+    pub to: [f32; 2],
+    /// Not placed yet: this many metres from the start, along the ground.
+    pub far: Option<f32>,
+}
+
+impl PropAsk {
+    /// As a piece built there.
+    pub fn piece(&self) -> crate::built::Piece {
+        crate::built::Piece {
+            kind: self.kind,
+            a: self.at,
+            b: self.to,
+            height: 1.0,
+        }
+    }
+}
+
+/// The words for the kinds of props, in the game's lines and the code.
+fn prop_kind(w: &str) -> Option<crate::built::Kind> {
+    use crate::built::Kind;
+    Some(match w {
+        "ball" | "top" | "м'яч" | "мяч" => Kind::Ball,
+        "crate" | "kasa" | "ящик" => Kind::Crate,
+        "door" | "menteşe" | "kapı" | "двері" => Kind::Door,
+        "chain" | "zincir" | "ланцюг" => Kind::Chain,
+        _ => return None,
+    })
+}
+
+/// How wide a door asked for without its other end is, metres.
+const DOOR_WIDE: f32 = 1.1;
 
 /// The code's own writing (`yaz`) kept for the debug panel: at most this many lines.
 pub const LOG: usize = 200;
@@ -221,6 +265,8 @@ pub struct Seen {
     pub keys: Vec<String>,
     /// Where the walkers are (x, y, z), for the game's own code.
     pub walkers: Vec<[f32; 3]>,
+    /// Where the balls and crates are (x, y, z), for the game's own code.
+    pub props: Vec<[f32; 3]>,
     /// The debug panel is open: the code keeps the lines it runs, to show there.
     pub debug: bool,
 }
@@ -255,6 +301,8 @@ pub struct Script {
     /// The character's own moves by name (made in kımıltı: "savur", "selam", …), set by the
     /// player, for the code's `hareket`.
     pub actions: Vec<String>,
+    /// Props the game's lines put down, for the player to take (`take_props`).
+    pub(crate) props: Vec<PropAsk>,
 }
 
 /// What a task asks.
@@ -545,6 +593,34 @@ impl Script {
             }
             let (head, rest) = split(line);
             match head {
+                "prop" => {
+                    let p: Vec<&str> = rest.split_whitespace().collect();
+                    let bad = || format!("prop: ball|crate|door|chain (x y z | @metres): {line:?}");
+                    let kind = p.first().and_then(|k| prop_kind(k)).ok_or_else(bad)?;
+                    let n = |v: &str| v.parse::<f32>().ok().filter(|v| v.is_finite());
+                    let (at, far) = match p[1..] {
+                        [m] if m.starts_with('@') => {
+                            (Vec3::ZERO, Some(n(&m[1..]).ok_or_else(bad)?))
+                        }
+                        [x, y, z] => (
+                            Vec3::new(
+                                n(x).ok_or_else(bad)?,
+                                n(y).ok_or_else(bad)?,
+                                n(z).ok_or_else(bad)?,
+                            ),
+                            None,
+                        ),
+                        _ => return Err(bad()),
+                    };
+                    if s.props.len() < crate::props::MOST * 2 {
+                        s.props.push(PropAsk {
+                            kind,
+                            at,
+                            to: [at.x + DOOR_WIDE, at.z],
+                            far,
+                        });
+                    }
+                }
                 "thing" => {
                     let mut p: Vec<&str> = rest.split_whitespace().collect();
                     // After the rest: "person", "needs X".
@@ -657,6 +733,28 @@ impl Script {
             self.things[*i].at = Vec3::from_array(p);
             self.things[*i].far = None;
         }
+        // Props too: each to its own side of the way, so several at one distance stand apart.
+        let want: Vec<(usize, f32)> = self
+            .props
+            .iter()
+            .enumerate()
+            .filter_map(|(i, p)| p.far.map(|f| (i, f)))
+            .collect();
+        let metres: Vec<f32> = want.iter().map(|w| w.1).collect();
+        for ((i, _), p) in want.iter().zip(places(g, start, &metres)) {
+            let a = &mut self.props[*i];
+            a.at = Vec3::from_array(p);
+            a.to = [a.at.x + DOOR_WIDE, a.at.z];
+            a.far = None;
+        }
+    }
+
+    /// The props the game's lines put down and placed, once: the player adds them.
+    pub fn take_props(&mut self) -> Vec<PropAsk> {
+        let (ready, wait): (Vec<PropAsk>, Vec<PropAsk>) =
+            self.props.drain(..).partition(|p| p.far.is_none());
+        self.props = wait;
+        ready
     }
 
     /// Every thing a rule names is in the game.
@@ -765,6 +863,7 @@ impl Script {
             keys: &seen.keys,
             screen: &mut self.screen,
             walkers: &seen.walkers,
+            props: &seen.props,
             log: &mut self.log,
             actions: &self.actions,
         };
@@ -1275,6 +1374,7 @@ struct Code<'a> {
     keys: &'a [String],
     screen: &'a mut Vec<(String, String)>,
     walkers: &'a [[f32; 3]],
+    props: &'a [[f32; 3]],
     log: &'a mut Vec<String>,
     actions: &'a [String],
 }
@@ -1291,6 +1391,7 @@ impl Code<'_> {
             keys: self.keys,
             screen: self.screen,
             walkers: self.walkers,
+            props: self.props,
             log: self.log,
             actions: self.actions,
         }
@@ -1367,6 +1468,12 @@ pub const GAME_CALLS: &[&[&str]] = &[
     &["acts", "hareketler", "дії"],
     &["animate", "oynat", "анімувати"],
     &["pause", "durdur", "призупинити"],
+    &["ball", "top", "мяч"],
+    &["crate", "kasa", "ящик"],
+    &["door", "menteşe", "двері"],
+    &["chain", "zincir", "ланцюг"],
+    &["props", "nesneler", "речі"],
+    &["push", "it", "штовхнути"],
 ];
 
 struct Engine<'a> {
@@ -1379,6 +1486,7 @@ struct Engine<'a> {
     keys: &'a [String],
     screen: &'a mut Vec<(String, String)>,
     walkers: &'a [[f32; 3]],
+    props: &'a [[f32; 3]],
     log: &'a mut Vec<String>,
     actions: &'a [String],
 }
@@ -1500,6 +1608,41 @@ impl crate::code::Host for Engine<'_> {
                 };
                 named(Ok(Do::Make(n, kind, to)))
             }
+            "ball" | "crate" | "door" | "chain" => {
+                let at = |x: f64, y: Option<f64>, z: f64| {
+                    Vec3::new(x as f32, y.map_or(self.me.y, |y| y as f32), z as f32)
+                };
+                let kind = prop_kind(what).unwrap_or(crate::built::Kind::Ball);
+                let (a, to) = match (what, &nums(args)[..]) {
+                    ("door", [x, z, bx, bz]) => (at(*x, None, *z), [*bx as f32, *bz as f32]),
+                    (_, [x, y, z]) => (at(*x, Some(*y), *z), [*x as f32 + DOOR_WIDE, *z as f32]),
+                    (_, [x, z]) => (at(*x, None, *z), [*x as f32 + DOOR_WIDE, *z as f32]),
+                    ("door", _) => {
+                        return Some(Err(format!("{name}(x, z) ya da {name}(x, z, x2, z2)")));
+                    }
+                    _ => return Some(Err(format!("{name}(x, z)"))),
+                };
+                named(Ok(Do::Prop(PropAsk {
+                    kind,
+                    at: a,
+                    to,
+                    far: None,
+                })))
+            }
+            "props" => {
+                return Some(Ok(Value::List(
+                    self.props
+                        .iter()
+                        .map(|p| place_value(Vec3::from(*p)))
+                        .collect(),
+                )));
+            }
+            "push" => match nums(args)[..] {
+                [k, vx, vz] if k >= 1.0 => {
+                    named(Ok(Do::Push(k as usize - 1, [vx as f32, vz as f32])))
+                }
+                _ => return Some(Err(format!("{name}(sıra, hız_x, hız_z): sıra 1'den"))),
+            },
             "teleport" => match nums(args)[..] {
                 [x, y, z] => named(Ok(Do::Teleport(Vec3::new(x as f32, y as f32, z as f32)))),
                 [x, z] => named(Ok(Do::Teleport(Vec3::new(x as f32, self.me.y, z as f32)))),
@@ -1679,6 +1822,28 @@ fn fill(text: &str, numbers: &[(String, f32)]) -> String {
     out
 }
 
+/// Does what the rules said to the balls, crates, doors and chains: those asked for by the game's
+/// lines (once placed) and by its code are put down, and the code's pushes given. Gives how many
+/// were put down.
+pub fn apply_props(sc: &mut Script, props: &mut crate::props::Props, todo: &[Do]) -> usize {
+    let mut put = 0;
+    for a in sc.take_props() {
+        put += props.add(&a.piece()) as usize;
+    }
+    for d in todo {
+        match d {
+            Do::Prop(a) => put += props.add(&a.piece()) as usize,
+            Do::Push(i, v) => {
+                if let Some(p) = props.all.get_mut(*i) {
+                    p.vel += Vec3::new(v[0], 0.0, v[1]).clamp_length_max(30.0);
+                }
+            }
+            _ => {}
+        }
+    }
+    put
+}
+
 /// Does what the rules said, to the game and the walkers (showing and hiding are done already).
 /// Gives what to say on the screen.
 pub fn apply(
@@ -1714,7 +1879,9 @@ pub fn apply(
             | Do::Teleport(_)
             | Do::Stop(_)
             | Do::Act(_)
-            | Do::Animate(..) => {}
+            | Do::Animate(..)
+            | Do::Prop(_)
+            | Do::Push(..) => {}
             Do::Send(i, to) => {
                 walkers.send(*i, *to);
             }
@@ -2373,5 +2540,69 @@ mod tests {
         assert!(p[2][0] > 195.0, "as far as the ground goes");
         // Not on top of the first one.
         assert!((p[3][0] - p[0][0]).abs() >= 15.0);
+    }
+
+    #[test]
+    fn props_from_lines_and_from_code() {
+        use crate::built::Kind as B;
+        let text = "
+            prop ball @8
+            prop chain 3 0 4
+            kod
+            top(1, 2)
+            kasa(4, 0.5, 6)
+            menteşe(0, 5, 1.2, 5)
+            olay her 1 {
+                ekran(\"n\", uzunluk(nesneler()))
+                it(1, 2, 0)
+            }
+        ";
+        let mut s = Script::parse(text).unwrap();
+        // Not placed yet: the far one waits; the other comes once.
+        let g = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 100,
+            h: 3,
+            max_step: 0.5,
+            heights: vec![0.0; 300],
+        };
+        let mut props = crate::props::Props::default();
+        let seen = Seen {
+            props: vec![[1.0, 0.35, 2.0], [4.0, 0.9, 6.0]],
+            ..Seen::default()
+        };
+        let mut out = Vec::new();
+        s.step(0.1, Vec3::ZERO, &seen, &mut out);
+        assert_eq!(apply_props(&mut s, &mut props, &out), 4);
+        assert_eq!(props.chains.len(), 1);
+        assert_eq!(props.all.len(), 2);
+        assert!(props.all[0].ball && !props.all[1].ball);
+        assert!((props.all[1].pos.y - (0.5 + crate::props::CRATE_H)).abs() < 1e-5);
+        assert_eq!(props.doors.len(), 1);
+        assert!((props.doors[0].width - 1.2).abs() < 1e-5);
+        s.place(&g, [0.5, 1.5]);
+        assert_eq!(apply_props(&mut s, &mut props, &[]), 1);
+        assert!((props.all[2].pos.x - 8.5).abs() < 1.5 && props.all[2].ball);
+        assert_eq!(apply_props(&mut s, &mut props, &[]), 0);
+        // Every second the code counts them and pushes the first.
+        out.clear();
+        s.step(1.0, Vec3::ZERO, &seen, &mut out);
+        assert!(out.contains(&Do::Push(0, [2.0, 0.0])), "{out:?}");
+        apply_props(&mut s, &mut props, &out);
+        assert_eq!(props.all[0].vel, Vec3::new(2.0, 0.0, 0.0));
+        assert_eq!(s.screen, [("n".to_string(), "2".to_string())]);
+        // The words in other languages, and bad lines.
+        assert!(Script::parse("prop м'яч 1 0 1").is_ok());
+        assert!(Script::parse("prop ball").is_err());
+        assert!(Script::parse("prop araba @5").is_err());
+        assert!(Script::parse("kod\nmenteşe(1)").is_ok());
+        let mut bad = Script::parse("kod\nmenteşe(1)").unwrap();
+        out.clear();
+        bad.step(0.1, Vec3::ZERO, &seen, &mut out);
+        assert!(
+            !out.iter()
+                .any(|d| matches!(d, Do::Prop(a) if a.kind == B::Door))
+        );
     }
 }

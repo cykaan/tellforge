@@ -83,6 +83,9 @@ pub struct Plan {
     /// bulunca kapı açılsın").
     pub things: Vec<Told>,
     pub rules: Vec<ToldRule>,
+    /// Balls, crates, hinged doors and chains to knock about ("ball", "crate", "door",
+    /// "chain"), and how many, put down around the start.
+    pub props: Vec<(&'static str, usize)>,
 }
 
 /// A thing of the game's own, as told.
@@ -121,6 +124,7 @@ impl Default for Plan {
             animals: 0,
             animal: "köpek",
             heli: false,
+            props: Vec::new(),
             play_as: None,
             player: false,
             goal: None,
@@ -632,6 +636,64 @@ fn much(words: &[Word], i: usize, used: &mut [bool]) -> Option<Much> {
     None
 }
 
+/// The words for balls and crates (whole words: "topla" is collecting).
+const BALL: [&str; 8] = [
+    "top", "toplar", "topu", "topa", "topları", "toplara", "topun", "topla",
+];
+const CRATE: [&str; 6] = [
+    "kasa",
+    "kasalar",
+    "kasayı",
+    "kasaları",
+    "kasaya",
+    "kasalara",
+];
+
+/// Balls, crates, hinged doors and chains told ("3 top", "birkaç kasa", "menteşeli kapı",
+/// "zincir"): each kind once with how many (up to 20), the words marked used.
+fn props_told(w: &[Word], used: &mut [bool], not_part: &[bool]) -> Vec<(&'static str, usize)> {
+    let mut out: Vec<(&'static str, usize)> = Vec::new();
+    for i in 0..w.len() {
+        if used[i] {
+            continue;
+        }
+        let word = &w[i];
+        // "topla" is to collect: only "top" itself and its endings.
+        let kind = if eq(word, &BALL[..7]) {
+            "ball"
+        } else if eq(word, &CRATE) {
+            "crate"
+        } else if is(word, &["zincir"]) {
+            "chain"
+        } else if is(word, &["menteşe", "sallanan"])
+            && w.get(i + 1).is_some_and(|n| is(n, &["kapı"]))
+        {
+            used[i + 1] = true;
+            "door"
+        } else if is(word, &["menteşeli"]) {
+            "door"
+        } else {
+            continue;
+        };
+        used[i] = true;
+        let n = match much(w, i, used) {
+            Some(Much::Num(n)) => n.min(20),
+            Some(Much::Many) => 10,
+            Some(Much::Few) => 3,
+            None => 1,
+        };
+        if not_part[word.part] || without(word) {
+            out.retain(|k| k.0 != kind);
+            continue;
+        }
+        match out.iter_mut().find(|k| k.0 == kind) {
+            Some(k) => k.1 = (k.1 + n).min(20),
+            None => out.push((kind, n)),
+        }
+    }
+    out
+}
+
 /// Words that carry no setting ("bir", "olsun", "istiyorum"...): not listed as not understood.
 const PLAIN: &[&str] = &[
     "bir",
@@ -1004,8 +1066,10 @@ fn story(
     let mut last: Option<usize> = None;
     for part in 0..parts {
         let idx: Vec<usize> = (0..w.len()).filter(|&i| w[i].part == part).collect();
+        // Not words taken already (the "kapı" of a hinged door).
         let named: Vec<(usize, &str, bool)> = idx
             .iter()
+            .filter(|&&i| !used[i])
             .filter_map(|&i| thing_of(&w[i]).map(|(n, z)| (i, n, z)))
             .collect();
         for &(i, n, z) in &named {
@@ -1494,6 +1558,8 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
             .find(|(stem, _)| x.text.starts_with(&fold(stem)))
             .map(|(_, look)| *look)
         });
+    // Things to knock about, before the story takes "kapı" for a door of its own.
+    p.props = props_told(&w, &mut used, &not_part);
     let (things, rules) = story(&w, &mut used, lines);
     let ruled = !things.is_empty() || !rules.is_empty();
     p.things = things;
@@ -2477,6 +2543,50 @@ impl Plan {
                 ),
             });
         }
+        if !self.props.is_empty() {
+            let each: Vec<String> = self
+                .props
+                .iter()
+                .map(|(k, n)| {
+                    let (icon, tr, en, uk) = match *k {
+                        "ball" => ("⚽", "top", ["ball", "balls"], ["м'яч", "м'ячі", "м'ячів"]),
+                        "crate" => (
+                            "📦",
+                            "kasa",
+                            ["crate", "crates"],
+                            ["ящик", "ящики", "ящиків"],
+                        ),
+                        "door" => (
+                            "🚪",
+                            "menteşeli kapı",
+                            ["hinged door", "hinged doors"],
+                            ["двері на петлях", "двері на петлях", "дверей на петлях"],
+                        ),
+                        _ => (
+                            "⛓",
+                            "zincir",
+                            ["chain", "chains"],
+                            ["ланцюг", "ланцюги", "ланцюгів"],
+                        ),
+                    };
+                    let uk_form = match (n % 10, n % 100) {
+                        (1, h) if h != 11 => uk[0],
+                        (2..=4, h) if !(12..=14).contains(&h) => uk[1],
+                        _ => uk[2],
+                    };
+                    match l {
+                        Lang::Tr => format!("{icon} {n} {tr}"),
+                        Lang::En => format!("{icon} {n} {}", if *n == 1 { en[0] } else { en[1] }),
+                        Lang::Uk => format!("{icon} {n} {uk_form}"),
+                    }
+                })
+                .collect();
+            out.push(match l {
+                Lang::Tr => format!("{} etrafta: itebilir, tekmeleyebilirsin", each.join(", ")),
+                Lang::En => format!("{} about: push them, kick them", each.join(", ")),
+                Lang::Uk => format!("{} довкола: штовхай їх, бий ногою", each.join(", ")),
+            });
+        }
         if self.heli && self.player {
             out.push(
                 l.pick(
@@ -2839,9 +2949,18 @@ impl Plan {
             Some(l) => s += &format!(",\"chaser_look\":\"{l}\""),
             None => s += ",\"chaser_look\":null",
         }
+        // Balls, crates, doors and chains, put down around the start, each a little further.
+        let mut props = String::new();
+        let mut far = 5.0f32;
+        for (kind, n) in &self.props {
+            for _ in 0..*n {
+                props += &format!("prop {kind} @{far}\\n");
+                far += 2.5;
+            }
+        }
         // The story, as the players' rules read it (things placed on the map when it opens).
         if !self.rules.is_empty() {
-            let mut text = String::new();
+            let mut text = props;
             for t in &self.things {
                 text += &format!(
                     "thing {} {} @{} {}{}{}\\n",
@@ -2868,6 +2987,8 @@ impl Plan {
                 text += &format!("rule {} => {}\\n", r.when, then.join("; "));
             }
             s += &format!(",\"script\":\"{text}\"");
+        } else if !props.is_empty() {
+            s += &format!(",\"script\":\"{props}\"");
         } else {
             s += ",\"script\":null";
         }
@@ -3841,5 +3962,42 @@ mod tests {
         let t = crate::lang::to_turkish("play as a horse, wolves chase me", crate::lang::Lang::En);
         let d = describe(&t);
         assert_eq!((d.play_as, d.chaser_look), (Some("at"), Some("kurt")));
+    }
+
+    #[test]
+    fn balls_crates_doors_and_chains_to_knock_about() {
+        let d = describe("boş alan, 3 top, birkaç kasa, bir zincir ve menteşeli kapı olsun");
+        assert_eq!(
+            d.props,
+            vec![("ball", 3), ("crate", 3), ("chain", 1), ("door", 1)]
+        );
+        assert!(d.things.is_empty() && d.rules.is_empty(), "{:?}", d.things);
+        assert!(d.unknown.is_empty(), "{:?}", d.unknown);
+        let s = d.settings();
+        assert!(s.contains("prop ball @5\\nprop ball @7.5\\n"), "{s}");
+        assert!(s.contains("prop door @"), "{s}");
+        // The lines read as the players read them.
+        let text = s.split("\"script\":\"").nth(1).unwrap();
+        let text = text.split('"').next().unwrap().replace("\\n", "\n");
+        assert!(crate::script::Script::parse(&text).is_ok(), "{text}");
+        assert!(
+            d.summary()
+                .iter()
+                .any(|l| l.contains("⚽ 3 top") && l.contains("🚪 1"))
+        );
+        // "topla" is to collect, not a ball; "kapı" alone is the story's.
+        let d = describe("10 elmas topla");
+        assert!(d.props.is_empty());
+        let d = describe("anahtarı bulunca kapı açılsın");
+        assert!(d.props.is_empty() && !d.things.is_empty());
+        // None: "top olmasın".
+        assert!(describe("top olmasın").props.is_empty());
+        // In English and Ukrainian.
+        let (d, _) = describe_in("five balls, two crates and a hinged door", Some(Lang::En));
+        assert_eq!(d.props, vec![("ball", 5), ("crate", 2), ("door", 1)]);
+        assert!(d.summary_in(Lang::En).iter().any(|l| l.contains("5 balls")));
+        let (d, _) = describe_in("три м'ячі і ланцюг", Some(Lang::Uk));
+        assert_eq!(d.props, vec![("ball", 3), ("chain", 1)]);
+        assert!(d.summary_in(Lang::Uk).iter().any(|l| l.contains("3 м'ячі")));
     }
 }

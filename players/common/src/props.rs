@@ -140,35 +140,113 @@ pub struct Props {
 impl Props {
     /// The balls and crates built in the editor (the other pieces stay where they are built).
     pub fn from_built(pieces: &[Piece]) -> Props {
-        Props {
-            doors: pieces
-                .iter()
-                .filter(|p| p.kind == Kind::Door)
-                .map(|p| Door {
-                    hinge: p.a,
-                    width: (p.b[0] - p.a.x).hypot(p.b[1] - p.a.z).clamp(0.6, 3.0),
-                    shut: p.facing(),
-                    open: 0.0,
-                    turning: 0.0,
-                })
-                .take(MOST)
-                .collect(),
-            chains: pieces
-                .iter()
-                .filter(|p| p.kind == Kind::Chain)
-                .map(|p| Chain::hung(p.a))
-                .take(MOST)
-                .collect(),
-            all: pieces
-                .iter()
-                .filter_map(|p| match p.kind {
-                    Kind::Ball => Some(Prop::ball(p.a)),
-                    Kind::Crate => Some(Prop::crate_at(p.a, p.facing())),
-                    _ => None,
-                })
-                .take(MOST)
-                .collect(),
+        let mut p = Props::default();
+        for k in pieces {
+            p.add(k);
         }
+        p
+    }
+
+    /// Adds one, as a piece built there would be: a ball or crate at `a`, a door hinged at `a`
+    /// closing towards `b`, a chain hanging over `a`. Other pieces, and more than `MOST` of a
+    /// kind, are left out. Whether it was added.
+    pub fn add(&mut self, p: &Piece) -> bool {
+        match p.kind {
+            Kind::Door if self.doors.len() < MOST => self.doors.push(Door {
+                hinge: p.a,
+                width: (p.b[0] - p.a.x).hypot(p.b[1] - p.a.z).clamp(0.6, 3.0),
+                shut: p.facing(),
+                open: 0.0,
+                turning: 0.0,
+            }),
+            Kind::Chain if self.chains.len() < MOST => self.chains.push(Chain::hung(p.a)),
+            Kind::Ball if self.all.len() < MOST => self.all.push(Prop::ball(p.a)),
+            Kind::Crate if self.all.len() < MOST => self.all.push(Prop::crate_at(p.a, p.facing())),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Where they all are, as lines of a saved game: each ball and crate where it lies (and how
+    /// it is turned), each door where it is hinged and how far open, each chain where it hangs.
+    pub fn save_lines(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for p in &self.all {
+            let t = p.turn.normalize();
+            out.push(format!(
+                "prop {} {} {} {} {} {} {} {}",
+                if p.ball { "ball" } else { "crate" },
+                p.pos.x,
+                p.pos.y,
+                p.pos.z,
+                t.x,
+                t.y,
+                t.z,
+                t.w
+            ));
+        }
+        for d in &self.doors {
+            out.push(format!(
+                "prop door {} {} {} {} {} {}",
+                d.hinge.x, d.hinge.y, d.hinge.z, d.width, d.shut, d.open
+            ));
+        }
+        for c in &self.chains {
+            out.push(format!(
+                "prop chain {} {} {}",
+                c.top.x,
+                c.top.y - FRAME_HIGH,
+                c.top.z
+            ));
+        }
+        out
+    }
+
+    /// Takes up saved lines (those `save_lines` wrote): all of them become what there is, at
+    /// rest. A spoilt line says why, and nothing is changed.
+    pub fn load_lines(&mut self, lines: &[&str]) -> Result<(), String> {
+        let mut next = Props::default();
+        for line in lines {
+            let w: Vec<&str> = line.split_whitespace().collect();
+            let n: Vec<f32> = w.iter().skip(2).filter_map(|v| v.parse().ok()).collect();
+            if n.len() + 2 != w.len() || n.iter().any(|v| !v.is_finite()) {
+                return Err(format!("prop: {line:?}"));
+            }
+            match (w.get(1).copied(), &n[..]) {
+                (Some(k @ ("ball" | "crate")), [x, y, z, qx, qy, qz, qw])
+                    if next.all.len() < MOST =>
+                {
+                    let mut p = if k == "ball" {
+                        Prop::ball(Vec3::ZERO)
+                    } else {
+                        Prop::crate_at(Vec3::ZERO, 0.0)
+                    };
+                    p.pos = Vec3::new(*x, *y, *z);
+                    let q = Quat::from_xyzw(*qx, *qy, *qz, *qw);
+                    p.turn = if q.length() > 0.5 {
+                        q.normalize()
+                    } else {
+                        Quat::IDENTITY
+                    };
+                    next.all.push(p);
+                }
+                (Some("door"), [x, y, z, width, shut, open]) if next.doors.len() < MOST => {
+                    next.doors.push(Door {
+                        hinge: Vec3::new(*x, *y, *z),
+                        width: width.clamp(0.6, 3.0),
+                        shut: *shut,
+                        open: open.clamp(-DOOR_MOST, DOOR_MOST),
+                        turning: 0.0,
+                    })
+                }
+                (Some("chain"), [x, y, z]) if next.chains.len() < MOST => {
+                    next.chains.push(Chain::hung(Vec3::new(*x, *y, *z)))
+                }
+                _ => return Err(format!("prop: {line:?}")),
+            }
+        }
+        *self = next;
+        Ok(())
     }
 
     /// Moves them `dt` seconds on over `ground` (its heights; a cell it cannot stand on is a
@@ -750,5 +828,47 @@ mod tests {
             .map(|v| v[0].abs().max(v[1].abs()).max(v[2].abs()))
             .fold(0.0, f32::max);
         assert!((most - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn props_are_added_saved_and_loaded() {
+        use crate::built::{Kind, Piece};
+        let piece = |kind, a: Vec3, b: [f32; 2]| Piece {
+            kind,
+            a,
+            b,
+            height: 1.0,
+        };
+        let mut p = Props::default();
+        assert!(p.add(&piece(Kind::Ball, Vec3::new(1.0, 0.0, 2.0), [1.0, 2.0])));
+        assert!(p.add(&piece(Kind::Crate, Vec3::new(3.0, 0.5, 2.0), [4.0, 3.0])));
+        assert!(p.add(&piece(Kind::Door, Vec3::new(0.0, 0.0, 5.0), [1.5, 5.0])));
+        assert!(p.add(&piece(Kind::Chain, Vec3::new(6.0, 0.0, 6.0), [6.0, 6.0])));
+        assert!(!p.add(&piece(Kind::Wall, Vec3::ZERO, [1.0, 0.0])));
+        // Moved about a little, then kept and read back: as it was, at rest.
+        p.all[0].pos.x += 2.0;
+        p.all[1].turn = Quat::from_rotation_z(0.4) * p.all[1].turn;
+        p.doors[0].open = 1.2;
+        p.all[0].vel = Vec3::X;
+        let lines = p.save_lines();
+        assert_eq!(lines.len(), 4);
+        let mut q = Props::default();
+        q.load_lines(&lines.iter().map(String::as_str).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(q.all.len(), 2);
+        assert!((q.all[0].pos - p.all[0].pos).length() < 1e-5 && q.all[0].vel == Vec3::ZERO);
+        assert!(q.all[1].turn.angle_between(p.all[1].turn) < 1e-4);
+        assert!((q.doors[0].open - 1.2).abs() < 1e-5 && (q.doors[0].width - 1.5).abs() < 1e-5);
+        assert!((q.chains[0].top - p.chains[0].top).length() < 1e-5);
+        // A spoilt line: refused, nothing changed.
+        assert!(q.load_lines(&["prop ball 1 2"]).is_err());
+        assert!(q.load_lines(&["prop car 1 2 3"]).is_err());
+        assert_eq!(q.all.len(), 2);
+        // At most MOST of a kind.
+        let mut many = Props::default();
+        for k in 0..MOST + 5 {
+            many.add(&piece(Kind::Ball, Vec3::X * k as f32, [0.0, 0.0]));
+        }
+        assert_eq!(many.all.len(), MOST);
     }
 }
