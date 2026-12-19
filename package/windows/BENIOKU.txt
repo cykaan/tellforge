@@ -36,6 +36,11 @@ tarayıcıda (Chrome, Edge ya da Firefox) açılır.
   kaynak klasöründe değil, motorun içinde; yeni varlık eklemek için Kaan'a yaz).
 - İngilizce ve Ukraynaca da yazılabilir: "Play as a giant knight with a red hat",
   "Грати за дракона", "Мій персонаж — маленький білий кіт із золотою короною".
+- Kurallar da düz cümleyle yazılır: "kuleye varınca gece olsun ve kar yağsın",
+  "iksiri içince hızlı koş", "kırmızı kapıya dokununca kuleye ışınlan", "sandığı
+  açınca 10 altın kazan", "yakalanırsam 1 canım gitsin", "3 saniye sonra yağmur
+  yağsın". İngilizce ve Ukraynaca da olur: "When I reach the tower, night falls",
+  "Через 3 секунди настане ніч".
 - Oyunda "Düzenle" ile haritaya duvar, ev, yol, tepe, gölet, zemin (çim, taş,
   tahta) koyabilir, döndürüp boyutlandırabilirsin. "Kod" ile Türkçe kod yazılır.
 - Yürüme: W A S D ya da oklar. Koşma: Shift. Kamera: fareyle sürükle.
