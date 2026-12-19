@@ -146,7 +146,11 @@ N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambie
    - step 3 (done 2026-12-19): motion blur: what the camera turns past or goes by is smeared the
      way it moved (the character and what is near stay sharp), in both players; "Hareket
      bulanıklığı: açık/kapalı" in the settings (`#...-noblur`). See measurement 103.
-   - next: sharper shadows near the camera.
+   - step 4 (done 2026-12-19): sharper shadows near the camera: while following the character, a
+     second shadow map 30 m across (three times finer) a little ahead of it, blending into the
+     wide one towards its edge, in both players. See measurement 104.
+   - N is done: next are the leftovers of A–I and of 5–8 (multiplayer waits for a decision on
+     the server).
 
 What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
 for on 2026-12-17; these come before everything below):
@@ -335,7 +339,8 @@ Then, as before (the first three bring "make the game you want" closest):
    - done (2026-12-18): white dashed lines down the middle of roads wide enough for two lanes,
      found from the road cells alone; snow lying on what faces up when it snows (thinner on
      roads). See measurement 81.
-   - later: sharper shadows near the camera, lane edges and crossings.
+   - done (2026-12-19): sharper shadows near the camera (see N, step 4).
+   - later: lane edges and crossings.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
 
