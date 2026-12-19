@@ -139,7 +139,11 @@ N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambie
    - step 1 (done 2026-12-19): glow: lamps at night, fire, blasts, the sun and bright glints
      glow round their edges, in both players; "Parlama: açık/kapalı" in the settings
      (`#...-noglow`). See measurement 101.
-   - next: shade in corners (ambient occlusion).
+   - step 2 (done 2026-12-19): shade in corners (ambient occlusion): where a wall meets the
+     ground, between walls, round a crate against a wall and under feet, worked out from the
+     picture's depth, in both players; "Köşe gölgesi: açık/kapalı" in the settings
+     (`#...-noao`). See measurement 102.
+   - next: motion blur.
 
 What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
 for on 2026-12-17; these come before everything below):

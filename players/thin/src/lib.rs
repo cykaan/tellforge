@@ -116,6 +116,8 @@ struct Config {
     smooth: bool,
     /// Bright things glow (on unless the recipe or the page, `#...-noglow`, says otherwise).
     glow: bool,
+    /// Corners shaded (on unless the recipe or the page, `#...-noao`, says otherwise).
+    ao: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
     /// How many cars drive on the roads.
@@ -148,6 +150,13 @@ fn hash_has(word: &str) -> bool {
 }
 
 /// Smooth edges: the recipe's, unless the page's address says `rough`.
+fn ao_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::ao_asked(&hash, recipe)
+}
+
 fn glow_asked(recipe: bool) -> bool {
     let hash = web_sys::window()
         .and_then(|w| w.location().hash().ok())
@@ -351,6 +360,7 @@ fn game_config() -> Config {
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
             glow: glow_asked(get(&c, "glow").and_then(|v| v.as_bool()).unwrap_or(true)),
+            ao: ao_asked(get(&c, "ao").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
@@ -440,6 +450,7 @@ fn game_config() -> Config {
         music: false,
         smooth: smooth_asked(true),
         glow: glow_asked(true),
+        ao: ao_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
@@ -480,6 +491,8 @@ struct VOut {
     // A picture of a model's own (`textures`): where on it, and which one (-1: none). A vertex
     // coloured (u, v, -1 - which) is drawn from that picture.
     @location(6) uv: vec2<f32>, @location(7) @interpolate(flat) tex: f32,
+    // How far ahead of the camera, metres (for the shade in corners).
+    @location(8) ahead: f32,
 };
 
 // A walker's own colours, carried in its matrix's bottom row (x: a turn of strong colours round
@@ -509,6 +522,7 @@ fn placed(v: VIn) -> mat4x4<f32> {
     let w = m * vec4<f32>(v.pos, 1.0);
     var o: VOut;
     o.clip = g.view_proj * w;
+    o.ahead = o.clip.w;
     o.world = w.xyz;
     o.light = g.light_vp * w;
     o.normal = normalize((m * vec4<f32>(v.normal, 0.0)).xyz);
@@ -640,6 +654,9 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
 @fragment fn fs(i: VOut) -> @location(0) vec4<f32> { return shade(i); }
 // Without glow: alpha 1, so the screen stays opaque.
 @fragment fn fs_opaque(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(shade(i).rgb, 1.0); }
+// With shade in corners: its depth too, in a picture of its own.
+struct Deep { @location(0) c: vec4<f32>, @location(1) ahead: vec4<f32> };
+@fragment fn fs_deep(i: VOut) -> Deep { return Deep(shade(i), vec4<f32>(i.ahead, 0.0, 0.0, 1.0)); }
 fn shade(i: VOut) -> vec4<f32> {
     // How many metres a pixel covers here (worked out before anything branches).
     let fw = fwidth(i.world);
@@ -747,6 +764,8 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) dir: vec3<f32> 
 
 @fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> { return sky(i); }
 @fragment fn fs_sky_opaque(i: SkyOut) -> @location(0) vec4<f32> { return vec4<f32>(sky(i).rgb, 1.0); }
+// The sky has no depth (0: nothing there).
+@fragment fn fs_sky_deep(i: SkyOut) -> Deep { return Deep(sky(i), vec4<f32>(0.0, 0.0, 0.0, 1.0)); }
 fn sky(i: SkyOut) -> vec4<f32> {
     let d = normalize(i.dir);
     var c = mix(g.sky_horizon.xyz, g.sky_top.xyz, pow(clamp(d.y, 0.0, 1.0), 0.6));
@@ -758,11 +777,15 @@ fn sky(i: SkyOut) -> vec4<f32> {
 
 /// The passes after the picture is drawn (glow): one triangle over the whole screen.
 const POST_SHADER: &str = r#"
-struct Post { a: vec4<f32> }; // xy: a texel or a blur's step; z: how strong the glow is
+// a: xy a texel or a blur's step, z how strong the glow is, w how dark corners get;
+// b (shade in corners): pixels a metre covers a metre away, how far round it looks (two
+// reaches); c: where it has faded out (two), the smallest dip that counts (a share of depth).
+struct Post { a: vec4<f32>, b: vec4<f32>, c: vec4<f32> };
 @group(0) @binding(0) var pic: texture_2d<f32>;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var<uniform> post: Post;
 @group(0) @binding(3) var glow_pic: texture_2d<f32>;
+@group(0) @binding(4) var ao_pic: texture_2d<f32>;
 struct FOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
 @vertex fn vs_full(@builtin(vertex_index) i: u32) -> FOut {
     let c = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
@@ -789,19 +812,73 @@ struct FOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
     c += (textureSample(pic, smp, i.uv + d * 3.2307692308).rgb + textureSample(pic, smp, i.uv - d * 3.2307692308).rgb) * 0.0702702703;
     return vec4<f32>(c, 1.0);
 }
-// The picture with its glow over it (what is bright already gets less).
+// How shut in a pixel is by two neighbours across it (as `rr_play::light::crease`).
+fn crease(c: f32, a: f32, b: f32, r: f32) -> f32 {
+    if (a <= 0.0 || b <= 0.0 || max(abs(a - c), abs(b - c)) > 2.0 * r) { return 0.0; }
+    let dip = (0.5 * (1.0 / a + 1.0 / b) - 1.0 / c) * c * c - post.c.z * c;
+    if (dip <= 0.0) { return 0.0; }
+    let edge = clamp((dip - r) / r, 0.0, 1.0);
+    return min(dip / (0.5 * r), 1.0) * (1.0 - edge * edge * (3.0 - 2.0 * edge));
+}
+// Read at whole pixels, so the two either side are exactly opposite (on a plane they then match).
+fn ahead_at(p: vec2<i32>) -> f32 {
+    let size = vec2<i32>(textureDimensions(pic));
+    return textureLoad(pic, clamp(p, vec2<i32>(0), size - 1), 0).r;
+}
+// Shade in corners, half as wide and high: how open each pixel is (1 open, less in corners).
+@fragment fn fs_ao(i: FOut) -> @location(0) vec4<f32> {
+    let p = vec2<i32>(i.uv * vec2<f32>(textureDimensions(pic)));
+    let c = ahead_at(p);
+    if (c <= 0.0 || c > post.c.y) { return vec4<f32>(1.0); }
+    var shut = 0.0;
+    // Each pixel of a 4 × 4 block looks its own way round (blurred together afterwards).
+    let b = (p.x & 3) * 4 + (p.y & 3);
+    let turn = f32((b * 7) & 15) / 16.0;
+    for (var k = 0; k < 2; k++) {
+        let r = select(post.b.z, post.b.y, k == 0);
+        let px = max(r * post.b.x / c, 1.0);
+        for (var j = 0; j < 4; j++) {
+            let t = (f32(j) + 0.5 * f32(k) + turn) * 0.7853982;
+            let off = vec2<i32>(round(vec2<f32>(cos(t), sin(t)) * px));
+            shut += crease(c, ahead_at(p + off), ahead_at(p - off), r);
+        }
+    }
+    let near = 1.0 - smoothstep(post.c.x, post.c.y, c);
+    return vec4<f32>(vec3<f32>(1.0 - shut / 8.0 * near), 1.0);
+}
+// The picture, its corners shaded (never what glows) and its glow over it (what is bright
+// already gets less).
 @fragment fn fs_compose(i: FOut) -> @location(0) vec4<f32> {
-    let c = textureSample(pic, smp, i.uv).rgb;
+    let p = textureSample(pic, smp, i.uv);
+    let a = textureSample(ao_pic, smp, i.uv).r;
+    // Darkened as the WebGL2 player darkens the screen's sRGB colour (this is linear light).
+    let c = p.rgb * pow(mix(1.0, a, post.a.w * (1.0 - p.a)), 2.2);
     let g = textureSample(glow_pic, smp, i.uv).rgb * post.a.z;
     return vec4<f32>(c + g * (1.0 - min(c, vec3<f32>(1.0)) * 0.5), 1.0);
 }
 "#;
 
-/// Glow (bloom): the picture is drawn off screen, what glows in it is taken out small, blurred
-/// and laid back over it on the screen.
+/// The format of the picture of how far ahead each pixel is (for the shade in corners).
+const DEEP: wgpu::TextureFormat = wgpu::TextureFormat::R16Float;
+
+/// After the picture is drawn (glow, shade in corners): the picture is drawn off screen, with
+/// how far ahead each pixel is; what glows in it is taken out small, blurred and laid back over
+/// it, and its corners shaded, on the screen.
 struct Glow {
     /// The scene's picture (drawn into, or the samples resolved into it).
     scene: wgpu::TextureView,
+    /// Shade in corners: how far ahead each pixel is (and its samples, drawn into first, when
+    /// there are several), how open each pixel is, the pass and what it reads.
+    deep: Option<(wgpu::TextureView, Option<wgpu::TextureView>)>,
+    ao: Option<(wgpu::TextureView, wgpu::RenderPipeline, wgpu::BindGroup)>,
+    /// The shade blurred across into a second picture and down again: the pass, the picture and
+    /// what each way reads.
+    ao_blur: Option<(
+        wgpu::RenderPipeline,
+        wgpu::TextureView,
+        [wgpu::BindGroup; 2],
+    )>,
+    glow: bool,
     bright: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     compose: wgpu::RenderPipeline,
@@ -813,7 +890,14 @@ struct Glow {
 }
 
 impl Glow {
-    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, w: u32, h: u32) -> Glow {
+    fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        [w, h]: [u32; 2],
+        samples: u32,
+        glow: bool,
+        ao: bool,
+    ) -> Glow {
         let tex = |label, w: u32, h: u32, format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {
@@ -873,6 +957,7 @@ impl Glow {
                 entry(1, filter),
                 entry(2, numbers),
                 entry(3, picture),
+                entry(4, picture),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -908,16 +993,23 @@ impl Glow {
             })
         };
         let numbers = |a: [f32; 4]| {
+            let mut all = [0.0f32; 12];
+            all[..4].copy_from_slice(&a);
+            let [r0, r1] = rr_play::light::AO_REACH;
+            let [f0, f1] = rr_play::light::AO_FADE;
+            // The camera sees 0.8 rad from top to bottom.
+            all[4..8].copy_from_slice(&[h as f32 * 0.5 / 0.4f32.tan(), r0, r1, 0.0]);
+            all[8..12].copy_from_slice(&[f0, f1, rr_play::light::AO_BIAS, 0.0]);
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: None,
-                contents: bytemuck::cast_slice(&a),
+                contents: bytemuck::cast_slice(&all),
                 usage: wgpu::BufferUsages::UNIFORM,
             })
         };
         let bind = |layout,
                     pic: &wgpu::TextureView,
                     n: &wgpu::Buffer,
-                    glow: Option<&wgpu::TextureView>| {
+                    over: Option<[&wgpu::TextureView; 2]>| {
             let mut entries = vec![
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -932,10 +1024,14 @@ impl Glow {
                     resource: n.as_entire_binding(),
                 },
             ];
-            if let Some(g) = glow {
+            if let Some([g, a]) = over {
                 entries.push(wgpu::BindGroupEntry {
                     binding: 3,
                     resource: wgpu::BindingResource::TextureView(g),
+                });
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: wgpu::BindingResource::TextureView(a),
                 });
             }
             device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -952,7 +1048,40 @@ impl Glow {
             step(2.0, 0.0),
             step(0.0, 2.0),
         ];
-        let strength = numbers([0.0, 0.0, rr_play::light::GLOW_STRENGTH, 0.0]);
+        let strength = numbers([
+            0.0,
+            0.0,
+            if glow {
+                rr_play::light::GLOW_STRENGTH
+            } else {
+                0.0
+            },
+            if ao { rr_play::light::AO_STRENGTH } else { 0.0 },
+        ]);
+        // How open each pixel is, half as wide and high (all open when corners are not shaded).
+        let open = tex("corners", w / 2, h / 2, wgpu::TextureFormat::Rgba8Unorm);
+        let deep = ao.then(|| {
+            let resolved = tex("ahead", w, h, DEEP);
+            let many = (samples > 1).then(|| msaa_view(device, DEEP, w, h, samples));
+            (resolved, many)
+        });
+        let ao_pass = deep.as_ref().map(|(d, _)| {
+            (
+                pipe(&one, "fs_ao", wgpu::TextureFormat::Rgba8Unorm),
+                bind(&one, d, &strength, None),
+            )
+        });
+        let ao_blur = ao.then(|| {
+            let other = tex("corners b", w / 2, h / 2, wgpu::TextureFormat::Rgba8Unorm);
+            let (aw, ah) = ((w / 2).max(1) as f32, (h / 2).max(1) as f32);
+            let across = bind(&one, &open, &numbers([1.0 / aw, 0.0, 0.0, 0.0]), None);
+            let down = bind(&one, &other, &numbers([0.0, 1.0 / ah, 0.0, 0.0]), None);
+            (
+                pipe(&one, "fs_blur", wgpu::TextureFormat::Rgba8Unorm),
+                other,
+                [across, down],
+            )
+        });
         Glow {
             bright: pipe(&one, "fs_bright", small_format),
             blur: pipe(&one, "fs_blur", small_format),
@@ -964,9 +1093,13 @@ impl Glow {
                 bind(&one, &small[0], &steps[2], None),
                 bind(&one, &small[1], &steps[3], None),
             ],
-            compose_bind: bind(&two, &scene, &strength, Some(&small[0])),
+            compose_bind: bind(&two, &scene, &strength, Some([&small[0], &open])),
             scene,
             small,
+            deep,
+            ao: ao_pass.map(|(p, b)| (open, p, b)),
+            ao_blur,
+            glow,
         }
     }
 
@@ -993,10 +1126,21 @@ impl Glow {
             p.set_bind_group(0, bind, &[]);
             p.draw(0..3, 0..1);
         };
-        pass(enc, &self.small[0], &self.bright, &self.bright_bind);
-        // Across and down, twice (wider the second time).
-        for (k, b) in self.blur_binds.iter().enumerate() {
-            pass(enc, &self.small[(k + 1) % 2], &self.blur, b);
+        if let Some((open, pipe, bind)) = &self.ao {
+            pass(enc, open, pipe, bind);
+            // Blurred across and down, so the ways each pixel looked blend into one shade.
+            if let Some((blur, other, [across, down])) = &self.ao_blur {
+                pass(enc, other, blur, across);
+                pass(enc, open, blur, down);
+            }
+        }
+        // What glows, small, then blurred across and down, twice (wider the second time).
+        // Without glow the small pictures stay as made (empty) and add nothing.
+        if self.glow {
+            pass(enc, &self.small[0], &self.bright, &self.bright_bind);
+            for (k, b) in self.blur_binds.iter().enumerate() {
+                pass(enc, &self.small[(k + 1) % 2], &self.blur, b);
+            }
         }
         pass(enc, screen, &self.compose, &self.compose_bind);
     }
@@ -1031,7 +1175,7 @@ struct App {
     depth: wgpu::TextureView,
     /// Where the picture is drawn when edges are smoothed (`None`: straight onto the screen).
     msaa: Option<wgpu::TextureView>,
-    /// Glow: the scene drawn off screen first, then laid over the screen with its glow.
+    /// Glow and shade in corners: the scene drawn off screen first, then laid over the screen.
     glow: Option<Glow>,
     map: (wgpu::Buffer, u32),
     pieces: rr_play::pieces::Pieces,
@@ -1791,6 +1935,22 @@ impl App {
             count: samples,
             ..Default::default()
         };
+        // Shade in corners needs how far ahead each pixel is, in a picture the device can draw
+        // (with as many samples as the scene).
+        let deep_ok = adapter
+            .get_texture_format_features(DEEP)
+            .allowed_usages
+            .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+            && (samples == 1
+                || adapter
+                    .get_texture_format_features(DEEP)
+                    .flags
+                    .sample_count_supported(samples));
+        let ao = cfg.ao && deep_ok;
+        if cfg.ao && !deep_ok {
+            log("rr-ao off: this device cannot keep the depth picture");
+        }
+        let post = cfg.glow || ao;
         let depth_state = |write, compare, bias| {
             Some(wgpu::DepthStencilState {
                 format: wgpu::TextureFormat::Depth32Float,
@@ -1803,6 +1963,26 @@ impl App {
         // With glow, the scene keeps how much each pixel glows in its alpha; without, the
         // shaders write alpha 1 (`fs_opaque`), so the screen stays opaque.
         let target = wgpu::ColorTargetState::from(format);
+        let deep_target = wgpu::ColorTargetState::from(DEEP);
+        let targets: Vec<Option<wgpu::ColorTargetState>> = if ao {
+            vec![Some(target.clone()), Some(deep_target.clone())]
+        } else {
+            vec![Some(target.clone())]
+        };
+        let lid_targets: Vec<Option<wgpu::ColorTargetState>> = targets
+            .iter()
+            .map(|t| {
+                t.clone().map(|t| wgpu::ColorTargetState {
+                    write_mask: wgpu::ColorWrites::empty(),
+                    ..t
+                })
+            })
+            .collect();
+        let (fs_main, fs_sky) = match (post, ao) {
+            (_, true) => ("fs_deep", "fs_sky_deep"),
+            (true, false) => ("fs", "fs_sky"),
+            _ => ("fs_opaque", "fs_sky_opaque"),
+        };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pl),
@@ -1814,9 +1994,9 @@ impl App {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if cfg.glow { "fs" } else { "fs_opaque" }),
+                entry_point: Some(fs_main),
                 compilation_options: Default::default(),
-                targets: &[Some(target.clone())],
+                targets: &targets,
             }),
             primitive: wgpu::PrimitiveState {
                 cull_mode: None,
@@ -1840,11 +2020,7 @@ impl App {
                 module: &shader,
                 entry_point: Some("fs_lid"),
                 compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::empty(),
-                })],
+                targets: &lid_targets,
             }),
             primitive: wgpu::PrimitiveState {
                 cull_mode: None,
@@ -1890,9 +2066,9 @@ impl App {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some(if cfg.glow { "fs_sky" } else { "fs_sky_opaque" }),
+                entry_point: Some(fs_sky),
                 compilation_options: Default::default(),
-                targets: &[Some(target.clone())],
+                targets: &targets,
             }),
             primitive: Default::default(),
             depth_stencil: depth_state(false, wgpu::CompareFunction::LessEqual, Default::default()),
@@ -1929,7 +2105,7 @@ impl App {
         });
         let depth = depth_view(&device, w, h, samples);
         let msaa = (samples > 1).then(|| msaa_view(&device, format, w, h, samples));
-        let glow = cfg.glow.then(|| Glow::new(&device, format, w, h));
+        let glow = post.then(|| Glow::new(&device, format, [w, h], samples, cfg.glow, ao));
         let effects = rr_play::effects::Effects::new(
             cfg.weather.map(|w| w.0),
             cfg.weather.map_or(0.0, |w| w.1),
@@ -4037,18 +4213,31 @@ impl App {
         // 2. The picture: the scene, lit, shadowed and hazy; then the sky where nothing else is.
         //    With glow it goes off screen first.
         let picture = self.glow.as_ref().map_or(&view, |g| &g.scene);
+        let mut attached = vec![Some(wgpu::RenderPassColorAttachment {
+            view: self.msaa.as_ref().unwrap_or(picture),
+            depth_slice: None,
+            resolve_target: self.msaa.as_ref().map(|_| picture),
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                store: wgpu::StoreOp::Store,
+            },
+        })];
+        // How far ahead each pixel is, for the shade in corners (0 where nothing is drawn).
+        if let Some((deep, many)) = self.glow.as_ref().and_then(|g| g.deep.as_ref()) {
+            attached.push(Some(wgpu::RenderPassColorAttachment {
+                view: many.as_ref().unwrap_or(deep),
+                depth_slice: None,
+                resolve_target: many.as_ref().map(|_| deep),
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            }));
+        }
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self.msaa.as_ref().unwrap_or(picture),
-                    depth_slice: None,
-                    resolve_target: self.msaa.as_ref().map(|_| picture),
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
+                color_attachments: &attached,
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.depth,
                     depth_ops: Some(wgpu::Operations {
