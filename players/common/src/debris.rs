@@ -69,6 +69,18 @@ pub const MARKS: usize = 1200;
 /// How many of one kind the players make room for: bits, puffs and marks together.
 pub const ROOM: usize = MOST + PUFFS + MARKS;
 
+/// At most this many chimneys drawn.
+pub const CHIMNEYS: usize = 400;
+
+/// A chimney whose top is at `top`: a stack half a metre square and 1.2 m high.
+fn chimney(top: Vec3) -> Mat4 {
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(0.5, 1.2, 0.5),
+        glam::Quat::IDENTITY,
+        top - Vec3::Y * 0.6,
+    )
+}
+
 /// A puff of fire or smoke: it rises (fire faster), slows, grows and fades (it is drawn smaller
 /// as it goes), and is gone when its time is up.
 #[derive(Clone, Copy, Debug)]
@@ -102,8 +114,6 @@ struct Bit {
 pub struct Debris {
     bits: Vec<Bit>,
     puffs: Vec<Puff>,
-    /// Puffs owed to fires and smoke (they come out a few each frame).
-    owed: f32,
     next: usize,
     seed: u32,
     /// The debug view's marks for this frame (see `debug`): where, and of which kind.
@@ -112,6 +122,9 @@ pub struct Debris {
     pub lines: Vec<Mat4>,
     /// Loose things knocked about (see `props`), drawn with the bits.
     pub props: crate::props::Props,
+    /// The houses' chimneys (their tops; see `blaze`), drawn as brick stacks of the built walls'
+    /// colour.
+    pub chimneys: Vec<Vec3>,
 }
 
 impl Debris {
@@ -177,9 +190,11 @@ impl Debris {
     /// and embers licking up, thick smoke over them.
     pub fn fire(&mut self, at: Vec3, strength: f32, dt: f32) {
         let k = strength.clamp(0.0, 1.0);
-        self.owed += dt * 40.0 * k;
-        while self.owed >= 1.0 {
-            self.owed -= 1.0;
+        // As many puffs as are due this frame, the fraction by chance (each fire its own: several
+        // burning at once each get theirs).
+        let mut owed = dt * 40.0 * k + self.rand();
+        while owed >= 1.0 {
+            owed -= 1.0;
             let roll = self.rand();
             if roll < 0.65 {
                 self.puff(at, 2.4, 0.35 + 0.4 * k, -0.2, 0.55, FLAME);
@@ -202,9 +217,9 @@ impl Debris {
     /// to black from something burnt out (high).
     pub fn smoke(&mut self, at: Vec3, strength: f32, dt: f32) {
         let k = strength.clamp(0.0, 1.0);
-        self.owed += dt * (4.0 + 10.0 * k);
-        while self.owed >= 1.0 {
-            self.owed -= 1.0;
+        let mut owed = dt * (4.0 + 10.0 * k) + self.rand();
+        while owed >= 1.0 {
+            owed -= 1.0;
             let kind = if self.rand() < k { SMOKE } else { HAZE };
             self.puff(at, 1.2, 0.2 + 0.2 * k, 0.45, 2.0, kind);
         }
@@ -332,11 +347,17 @@ impl Debris {
                 out.extend(m.to_cols_array());
             }
         }
+        if kind == WALL {
+            for c in self.chimneys.iter().take(CHIMNEYS) {
+                out.extend(chimney(*c).to_cols_array());
+            }
+        }
         self.props.instances(kind, out);
     }
 
     pub fn count(&self, kind: usize) -> usize {
-        self.bits.iter().filter(|b| b.kind == kind).count()
+        usize::from(kind == WALL) * self.chimneys.len().min(CHIMNEYS)
+            + self.bits.iter().filter(|b| b.kind == kind).count()
             + self.puffs.iter().filter(|p| p.kind == kind).count()
             + self
                 .marks

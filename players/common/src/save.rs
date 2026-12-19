@@ -29,6 +29,8 @@ pub struct Place {
 pub enum Break {
     Barrel([f32; 2]),
     Wall([f32; 2]),
+    /// A wooden thing burnt away (its middle, x z; see `blaze`).
+    Burnt([f32; 2]),
 }
 
 impl Break {
@@ -36,6 +38,7 @@ impl Break {
         match self {
             Break::Barrel([x, z]) => format!("broke barrel {x} {z}"),
             Break::Wall([x, z]) => format!("broke wall {x} {z}"),
+            Break::Burnt([x, z]) => format!("broke burnt {x} {z}"),
         }
     }
 
@@ -45,6 +48,7 @@ impl Break {
         match words.get(1).copied()? {
             "barrel" if words.len() == 4 => Some(Break::Barrel(at)),
             "wall" if words.len() == 4 => Some(Break::Wall(at)),
+            "burnt" if words.len() == 4 => Some(Break::Burnt(at)),
             _ => None,
         }
     }
@@ -346,6 +350,7 @@ mod tests {
             Break::Barrel([3.0, 4.5]),
             Break::Wall([-2.0, 10.0]),
             Break::Barrel([7.25, -1.0]),
+            Break::Burnt([1.5, 2.0]),
         ];
         let text = save(place, None, None, 0, None, &broke);
         assert!(
