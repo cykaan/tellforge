@@ -118,6 +118,12 @@ L2. **All of kımıltı's motion in the engine** (asked for on 2026-12-19, after
    - L2 is done: next is M (physics for everything).
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
    hinges, a chain); a ragdoll whose trunk bends too.
+   - step 1 (done 2026-12-19): loose things, in every game and with no physics library: balls
+     roll, crates slide and tumble; shoved by walking, kicked, thrown by cars and blasts; off
+     walls and each other, down slopes; they knock walkers over. "⚽ Top" and "📦 Kasa" in the
+     editor. See measurement 97.
+   - next: joints (a door on hinges that swings when pushed, a hanging chain), a ragdoll whose
+     trunk bends, and props from code and the "anlat" page.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
    motion blur; sharper shadows near the camera.
 

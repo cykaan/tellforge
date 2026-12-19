@@ -337,6 +337,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     benchSay: pick3('Bankın duracağı yere dokun.', 'Tap where the bench stands.', 'Торкнись, де стоятиме лавка.'),
     stallSay: pick3('Pazar tezgâhının duracağı yere dokun.', 'Tap where the market stall stands.', 'Торкнись, де стоятиме ятка.'),
     fenceSay: pick3('Çitin bir ucuna dokun, sonra öbür ucuna. Araba çarparsa kırılır.', 'Tap one end of the fence, then the other. A car breaks through it.', 'Торкнись одного кінця паркану, потім іншого. Машина його проламує.'),
+    ball: pick3('⚽ Top', '⚽ Ball', '⚽ М\'яч'), crate: pick3('📦 Kasa', '📦 Crate', '📦 Ящик'),
+    ballSay: pick3('Topun duracağı yere dokun. Oyunda yürüyerek iter, tekmeyle uçurursun; yuvarlanır, sekip yayaları devirir.', 'Tap where the ball goes. In the game you push it by walking into it and send it flying with a kick; it rolls, bounces and knocks walkers over.', 'Торкнись, де буде м\'яч. У грі його штовхаєш, ідучи, і запускаєш ударом ноги; він котиться, відскакує й збиває перехожих.'),
+    crateSay: pick3('Kasanın duracağı yere dokun. Oyunda itilir, tekmeyle devrilip kayar.', 'Tap where the crate goes. In the game it is pushed, and kicked it tumbles and slides.', 'Торкнись, де буде ящик. У грі його штовхають, а від удару він перекидається й ковзає.'),
     binSay: pick3('Çöp kutusunun duracağı yere dokun.', 'Tap where the bin stands.', 'Торкнись, де стоятиме смітник.'),
     turn: n => pick3(`Yön: ${['→', '↓', '←', '↑'][n]}`, `Facing: ${['→', '↓', '←', '↑'][n]}`, `Напрям: ${['→', '↓', '←', '↑'][n]}`),
     rockSay: pick3('Kayanın duracağı yere dokun.', 'Tap where the rock lies.', 'Торкнись, де лежатиме камінь.'),
@@ -349,8 +352,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     wallSay: pick3('Duvarın bir ucuna dokun, sonra öbür ucuna.', 'Tap one end of the wall, then the other.', 'Торкнись одного кінця стіни, потім іншого.'),
     houseSay: pick3('Evin bir köşesine dokun, sonra karşı köşesine.', 'Tap one corner of the house, then the opposite one.', 'Торкнись одного кута будинку, потім протилежного.'),
     second: pick3('Şimdi öbür uca dokun.', 'Now tap the other end.', 'Тепер торкнись іншого кінця.'),
-    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe', 'Ağaç', 'Kaya', 'Gölet', 'Nehir', 'Çukur', 'Varil', 'Bank', 'Tezgâh', 'Çit', 'Çöp kutusu'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill', 'Tree', 'Rock', 'Pond', 'River', 'Pit', 'Barrel', 'Bench', 'Stall', 'Fence', 'Bin'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб', 'Дерево', 'Камінь', 'Ставок', 'Річку', 'Яму', 'Бочку', 'Лавку', 'Ятку', 'Паркан', 'Смітник'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
-    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб'), pick3('ağaç', 'tree', 'дерево'), pick3('kaya', 'rock', 'камінь'), pick3('gölet', 'pond', 'ставок'), pick3('nehir', 'river', 'річка'), pick3('çukur', 'pit', 'яма'), pick3('varil', 'barrel', 'бочка'), pick3('bank', 'bench', 'лавка'), pick3('tezgâh', 'stall', 'ятка'), pick3('çit', 'fence', 'паркан'), pick3('çöp kutusu', 'bin', 'смітник')][k],
+    built: (k, n) => pick3(`${['Duvar', 'Ev', 'Yol', 'Tepe', 'Ağaç', 'Kaya', 'Gölet', 'Nehir', 'Çukur', 'Varil', 'Bank', 'Tezgâh', 'Çit', 'Çöp kutusu', 'Top', 'Kasa'][k]} yapıldı (${n}). Devam et ya da başka bir şey seç.`, `${['Wall', 'House', 'Road', 'Hill', 'Tree', 'Rock', 'Pond', 'River', 'Pit', 'Barrel', 'Bench', 'Stall', 'Fence', 'Bin', 'Ball', 'Crate'][k]} built (${n}). Go on, or pick something else.`, `${['Стіну', 'Будинок', 'Дорогу', 'Пагорб', 'Дерево', 'Камінь', 'Ставок', 'Річку', 'Яму', 'Бочку', 'Лавку', 'Ятку', 'Паркан', 'Смітник', 'М\'яч', 'Ящик'][k]} збудовано (${n}). Продовжуй або вибери інше.`),
+    piece: k => [pick3('duvar', 'wall', 'стіна'), pick3('ev', 'house', 'будинок'), pick3('yol', 'road', 'дорога'), pick3('tepe', 'hill', 'пагорб'), pick3('ağaç', 'tree', 'дерево'), pick3('kaya', 'rock', 'камінь'), pick3('gölet', 'pond', 'ставок'), pick3('nehir', 'river', 'річка'), pick3('çukur', 'pit', 'яма'), pick3('varil', 'barrel', 'бочка'), pick3('bank', 'bench', 'лавка'), pick3('tezgâh', 'stall', 'ятка'), pick3('çit', 'fence', 'паркан'), pick3('çöp kutusu', 'bin', 'смітник'), pick3('top', 'ball', 'м\'яч'), pick3('kasa', 'crate', 'ящик')][k],
     saysPh: n => pick3(`${n} ne desin?`, `What does the ${n} say?`, `Що каже ${n}?`),
     level: (i, n) => pick3(`Bölüm ${i}/${n}`, `Level ${i}/${n}`, `Рівень ${i}/${n}`),
     nextLevel: (i, n) => pick3(`▶ Sonraki bölüm (${i}/${n})`, `▶ Next level (${i}/${n})`, `▶ Наступний рівень (${i}/${n})`),
@@ -1248,14 +1251,14 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const TREE = { name: 'ağaç', kind: 'tree' }, ROCK = { name: 'kaya', kind: 'rock' }, FOREST = { name: 'koru', kind: 'forest' };
     const POND = { name: 'gölet', kind: 'pond' }, RIVER = { name: 'nehir', kind: 'river' };
     const PIT = { name: 'çukur', kind: 'pit' }, BARREL = { name: 'varil', kind: 'barrel' };
-    const BENCH = { name: 'bank', kind: 'bench' }, STALL = { name: 'tezgâh', kind: 'stall' }, FENCE = { name: 'çit', kind: 'fence' }, BIN = { name: 'çöp kutusu', kind: 'bin' };
-    const BUILD = [WALL, HOUSE, ROAD, HILL, TREE, ROCK, POND, RIVER, PIT, BARREL, BENCH, STALL, FENCE, BIN], ICONS3 = ['🧱', '🏠', '🛣', '⛰', '🌳', '🪨', '💧', '🌊', '🕳', '🛢', '🪑', '🍎', '🚧', '🗑'];
+    const BENCH = { name: 'bank', kind: 'bench' }, STALL = { name: 'tezgâh', kind: 'stall' }, FENCE = { name: 'çit', kind: 'fence' }, BIN = { name: 'çöp kutusu', kind: 'bin' }, BALL = { name: 'top', kind: 'ball' }, CRATE = { name: 'kasa', kind: 'crate' };
+    const BUILD = [WALL, HOUSE, ROAD, HILL, TREE, ROCK, POND, RIVER, PIT, BARREL, BENCH, STALL, FENCE, BIN, BALL, CRATE], ICONS3 = ['🧱', '🏠', '🛣', '⛰', '🌳', '🪨', '💧', '🌊', '🕳', '🛢', '🪑', '🍎', '🚧', '🗑', '⚽', '📦'];
     // Which way a bench or a stall faces: a quarter turn each press.
     let turn = 0;
     const DEEP = [2, 4, 8];
     let deep = 4;
     // One tap each: trees, a grove of them, rocks.
-    const ONE = [TREE, ROCK, FOREST, BARREL, BENCH, STALL, BIN], SIZES = [1, 2, 3.5];
+    const ONE = [TREE, ROCK, FOREST, BARREL, BENCH, STALL, BIN, BALL, CRATE], SIZES = [1, 2, 3.5];
     let size = 1;
     const TALL = [3, 6, 10, 20];
     let tall = 6;
@@ -1355,7 +1358,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         });
         del.className = 'del'; box.append(del);
       }
-      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay], [L.tree, L.treeSay], [L.rock, L.rockSay], [L.pond, L.pondSay], [L.river, L.riverSay], [L.pit, L.pitSay], [L.barrel, L.barrelSay], [L.bench, L.benchSay], [L.stall, L.stallSay], [L.fence, L.fenceSay], [L.bin, L.binSay]].forEach(([label, how], k) => {
+      [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay], [L.tree, L.treeSay], [L.rock, L.rockSay], [L.pond, L.pondSay], [L.river, L.riverSay], [L.pit, L.pitSay], [L.barrel, L.barrelSay], [L.bench, L.benchSay], [L.stall, L.stallSay], [L.fence, L.fenceSay], [L.bin, L.binSay], [L.ball, L.ballSay], [L.crate, L.crateSay]].forEach(([label, how], k) => {
         const n = pieces.filter(p => p.kind === k).length;
         box.append(button(label + (n ? ' ' + n : ''), () => { pick = BUILD[k]; first = null; say(how); tools(); }, pick === BUILD[k]));
       });
@@ -1776,6 +1779,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             const made = pick === ROCK ? [{ kind: 5, a: at, b: [at[0], at[2]], h: SIZES[size] }]
               : pick === BARREL ? [{ kind: 9, a: at, b: [at[0], at[2]], h: 1 }]
               : pick === BIN ? [{ kind: 13, a: at, b: [at[0], at[2]], h: 1 }]
+              : pick === BALL ? [{ kind: 14, a: at, b: [at[0], at[2]], h: 1 }]
+              : pick === CRATE ? [{ kind: 15, a: at, b: [at[0] + [1, 0, -1, 0][turn], at[2] + [0, 1, 0, -1][turn]], h: 1 }]
               : pick === BENCH || pick === STALL ? [{ kind: pick === BENCH ? 10 : 11, a: at, b: [at[0] + [1, 0, -1, 0][turn], at[2] + [0, 1, 0, -1][turn]], h: 1 }]
               : pick === TREE ? [{ kind: 4, a: at, b: [at[0], at[2]], h: tall() }]
               : [[0, 0], ...[0, 1, 2, 3, 4, 5].map(i => { const a = i * Math.PI / 3 + Math.random() * 0.5, d = 5 + Math.random() * 4; return [Math.cos(a) * d, Math.sin(a) * d]; })]
