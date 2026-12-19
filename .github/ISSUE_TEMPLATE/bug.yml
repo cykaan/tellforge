@@ -1,0 +1,17 @@
+name: Bug / Hata / Помилка
+description: Something is wrong in a game, the page or the factory / Oyunda, sayfada ya da fabrikada bir şey yanlış
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened / Ne oldu / Що сталося
+      description: A picture helps a lot / Bir görsel çok yardımcı olur
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: What you wrote / Ne yazdın / Що ви написали
+      description: The sentence on the "tell a game" page, or the recipe
+  - type: input
+    attributes:
+      label: Browser and system / Tarayıcı ve sistem
+      description: e.g. Chrome 140, Windows 11, iPhone Safari

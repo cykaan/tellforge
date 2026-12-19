@@ -54,6 +54,7 @@ sh scripts/build-anlat.sh                                      # the page and fo
 cargo run --release -p rr-factory -- build games/mahalle/recipe.toml -o out/mahalle
 cargo run -p rr-play --example anlat -- "kuleye varınca gece olsun"   # what a sentence makes
 python3 scripts/check_secrets.py                               # no keys or tokens
+python3 scripts/check_local_paths.py                           # no paths from your own computer
 ```
 
 ## Repo Layout

@@ -20,6 +20,7 @@ if [ -n "$opt" ]; then
     --enable-mutable-globals "$out/describe_bg.wasm" -o "$out/describe_bg.wasm"
 fi
 cp players/describe/web/index.html "$out/index.html"
+cp docs/logo.svg "$out/logo.svg"   # the page's icon
 for base in mahalle tepe harabe alan; do
   target/release/rr build "games/anlat/$base/recipe.toml" -o "$out/$base" --player players/webgl/pkg
 done

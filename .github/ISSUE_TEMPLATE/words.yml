@@ -1,0 +1,12 @@
+name: Words, beings, places / Sözcük, varlık, yer
+description: A sentence the page does not understand, a being to add, a place that looks wrong / Sayfanın anlamadığı bir cümle, eklenecek bir varlık, yanlış görünen bir yer
+labels: [words]
+body:
+  - type: textarea
+    attributes:
+      label: The sentence or name / Cümle ya da ad / Речення або назва
+      description: In Turkish, English or Ukrainian, as you would write it
+    validations: {required: true}
+  - type: textarea
+    attributes:
+      label: What you expected / Ne bekliyordun / Чого ви очікували
