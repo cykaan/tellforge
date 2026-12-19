@@ -22,6 +22,99 @@ pub struct Audio {
     music: Option<Playing>,
     /// The driven car's engine, while there is one: two low saw tones through a filter.
     engine: Option<Engine>,
+    /// How the place echoes: a long blur of reflections and a distinct echo off the walls.
+    room: Option<Room>,
+}
+
+/// The echo of the place: everything heard goes into a reverb (`blur`, its share `blur_level`)
+/// and a delay with a little of it fed back, darker each time (`slap`, `slap_level`).
+struct Room {
+    blur_level: GainNode,
+    slap: web_sys::DelayNode,
+    slap_level: GainNode,
+}
+
+/// The ways a walker makes itself heard (see `Chatter`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Say {
+    /// A low "hm-hm" to itself.
+    Hum,
+    /// A short laugh.
+    Laugh,
+    Cough,
+    /// A whistled bit of a tune.
+    Whistle,
+    /// "Hey!" to someone.
+    Call,
+    /// Knocked down: a pained "oof".
+    Ouch,
+}
+
+/// When the walkers near the ears say something: now and then (every 1.2 to 3.5 s) one of those
+/// near (within `CHATTER_REACH`) says one of the everyday things.
+#[derive(Clone, Debug)]
+pub struct Chatter {
+    wait: f32,
+    seed: u32,
+}
+
+/// How near a walker must be to be heard chattering, metres.
+pub const CHATTER_REACH: f32 = 18.0;
+
+impl Default for Chatter {
+    fn default() -> Chatter {
+        Chatter {
+            wait: 1.0,
+            seed: 0x51ab_c0de,
+        }
+    }
+}
+
+impl Chatter {
+    fn rand(&mut self) -> f32 {
+        self.seed ^= self.seed << 13;
+        self.seed ^= self.seed >> 17;
+        self.seed ^= self.seed << 5;
+        self.seed as f32 / u32::MAX as f32
+    }
+
+    /// `dt` seconds on, with `near` the walkers that may speak (which, and how far from the
+    /// ears): which one says what, when it is time.
+    pub fn step(&mut self, dt: f32, near: &[(usize, f32)]) -> Option<(usize, Say)> {
+        self.wait -= dt;
+        if self.wait > 0.0 {
+            return None;
+        }
+        self.wait = 1.2 + 2.3 * self.rand();
+        let close: Vec<usize> = near
+            .iter()
+            .filter(|w| w.1 < CHATTER_REACH)
+            .map(|w| w.0)
+            .collect();
+        if close.is_empty() {
+            return None;
+        }
+        let who = close[(self.rand() * close.len() as f32) as usize % close.len()];
+        let r = self.rand();
+        let say = match r {
+            r if r < 0.32 => Say::Hum,
+            r if r < 0.5 => Say::Laugh,
+            r if r < 0.64 => Say::Cough,
+            r if r < 0.8 => Say::Whistle,
+            _ => Say::Call,
+        };
+        Some((who, say))
+    }
+}
+
+/// Walker `i`'s voice: how high it is against an ordinary one (low men to children), the same
+/// every time.
+pub fn voice_of(i: usize) -> f32 {
+    let mut h = (i as u32).wrapping_mul(2_654_435_761) ^ 0x9e37_79b9;
+    h ^= h >> 15;
+    h = h.wrapping_mul(0x2c1b_3c6d);
+    h ^= h >> 12;
+    0.75 + 0.75 * (h % 1000) as f32 / 1000.0
 }
 
 struct Engine {
@@ -102,7 +195,9 @@ impl Audio {
             seed,
             music: None,
             engine: None,
+            room: None,
         };
+        a.room = a.new_room();
         a.place(ambient);
         Some(a)
     }
@@ -112,6 +207,161 @@ impl Audio {
         self.seed ^= self.seed >> 17;
         self.seed ^= self.seed << 5;
         self.seed as f32 / u32::MAX as f32
+    }
+
+    /// The echo of the place, made once: a reverb whose reflections are noise dying away over a
+    /// second and a half, and a delay fed back on itself through a soft filter.
+    fn new_room(&self) -> Option<Room> {
+        let rate = self.ctx.sample_rate();
+        let len = (rate * 1.6) as usize;
+        let ir = self.ctx.create_buffer(2, len as u32, rate).ok()?;
+        let mut seed = 0x2545_f491u32;
+        for ch in 0..2 {
+            let samples: Vec<f32> = (0..len)
+                .map(|k| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    let n = (seed as f32 / u32::MAX as f32) * 2.0 - 1.0;
+                    let t = k as f32 / len as f32;
+                    n * (1.0 - t).powf(3.0) * 0.5
+                })
+                .collect();
+            ir.copy_to_channel(&samples, ch).ok()?;
+        }
+        let blur = self.ctx.create_convolver().ok()?;
+        blur.set_buffer(Some(&ir));
+        let blur_level = self.ctx.create_gain().ok()?;
+        blur_level.gain().set_value(0.0);
+        self.out.connect_with_audio_node(&blur).ok()?;
+        blur.connect_with_audio_node(&blur_level).ok()?;
+        blur_level
+            .connect_with_audio_node(&self.ctx.destination())
+            .ok()?;
+        let slap = self.ctx.create_delay_with_max_delay_time(1.0).ok()?;
+        slap.delay_time().set_value(0.05);
+        let back = self.ctx.create_gain().ok()?;
+        back.gain().set_value(0.3);
+        let dark = self.ctx.create_biquad_filter().ok()?;
+        dark.set_type(BiquadFilterType::Lowpass);
+        dark.frequency().set_value(2500.0);
+        let slap_level = self.ctx.create_gain().ok()?;
+        slap_level.gain().set_value(0.0);
+        self.out.connect_with_audio_node(&slap).ok()?;
+        slap.connect_with_audio_node(&dark).ok()?;
+        dark.connect_with_audio_node(&back).ok()?;
+        back.connect_with_audio_node(&slap).ok()?;
+        dark.connect_with_audio_node(&slap_level).ok()?;
+        slap_level
+            .connect_with_audio_node(&self.ctx.destination())
+            .ok()?;
+        Some(Room {
+            blur_level,
+            slap,
+            slap_level,
+        })
+    }
+
+    /// How the place where the ears are echoes now (see `rr_play::sound::echo_at`): its reverb
+    /// and echo (0 to 1) and the echo's delay (seconds). Changes glide over half a second.
+    pub fn echo(&self, reverb: f32, slap: f32, delay: f32) {
+        let Some(r) = &self.room else { return };
+        let t = self.ctx.current_time();
+        let _ = r
+            .blur_level
+            .gain()
+            .set_target_at_time(reverb.clamp(0.0, 1.0) * 0.7, t, 0.5);
+        let _ = r
+            .slap_level
+            .gain()
+            .set_target_at_time(slap.clamp(0.0, 1.0) * 0.5, t, 0.5);
+        let _ = r
+            .slap
+            .delay_time()
+            .set_target_at_time(delay.clamp(0.01, 0.9), t, 0.5);
+    }
+
+    /// A walker at `p` says something (`say`), its voice `pitch` times an ordinary one's (see
+    /// `voice_of`); `muffled` through a wall.
+    pub fn say(&mut self, p: [f32; 3], say: Say, pitch: f32, muffled: bool) {
+        let Some(t) = self.voice(1.0) else { return };
+        let Some(to) = self.at_through(p, 3.0, muffled) else {
+            return;
+        };
+        let k = pitch.clamp(0.5, 2.0);
+        let jitter = 0.95 + self.rand() * 0.1;
+        let k = k * jitter;
+        match say {
+            Say::Hum => {
+                let _ = self.voiced(t, 140.0 * k, 150.0 * k, 0.05, 0.25, &to);
+                let _ = self.voiced(t + 0.3, 165.0 * k, 130.0 * k, 0.05, 0.32, &to);
+            }
+            Say::Laugh => {
+                for n in 0..4 {
+                    let f = (240.0 - n as f32 * 12.0) * k;
+                    let _ = self.voiced(t + n as f64 * 0.14, f, f * 0.9, 0.07, 0.1, &to);
+                    let _ = self.burst(
+                        t + n as f64 * 0.14,
+                        BiquadFilterType::Bandpass,
+                        1800.0 * k,
+                        2.0,
+                        0.03,
+                        0.06,
+                        &to,
+                    );
+                }
+            }
+            Say::Cough => {
+                for n in 0..2 {
+                    let at = t + n as f64 * 0.24;
+                    let _ = self.burst(
+                        at,
+                        BiquadFilterType::Bandpass,
+                        900.0 * k,
+                        1.2,
+                        0.14,
+                        0.13,
+                        &to,
+                    );
+                    let _ = self.knock(at, 160.0 * k, 110.0 * k, 0.08, 0.1, &to);
+                }
+            }
+            Say::Whistle => {
+                let notes = [1.0, 1.26, 1.5, 1.26, 1.33];
+                for (n, m) in notes.iter().enumerate() {
+                    let f = 1100.0 * m * k.sqrt();
+                    let _ = self.whistled(t + n as f64 * 0.16, f, 0.04, 0.15, &to);
+                }
+            }
+            Say::Call => {
+                let _ = self.voiced(t, 250.0 * k, 390.0 * k, 0.12, 0.26, &to);
+            }
+            Say::Ouch => {
+                let _ = self.voiced(t, 330.0 * k, 170.0 * k, 0.16, 0.3, &to);
+                let _ = self.burst(t, BiquadFilterType::Lowpass, 600.0, 0.7, 0.08, 0.12, &to);
+            }
+        }
+    }
+
+    /// A pure whistled note (a sine) at `hz`, with a little wobble.
+    fn whistled(&self, t: f64, hz: f32, loud: f32, fall: f64, to: &AudioNode) -> Option<()> {
+        let osc = self.ctx.create_oscillator().ok()?;
+        osc.set_type(web_sys::OscillatorType::Sine);
+        let f = osc.frequency();
+        f.set_value_at_time(hz * 0.97, t).ok()?;
+        f.linear_ramp_to_value_at_time(hz, t + 0.03).ok()?;
+        let env = self.ctx.create_gain().ok()?;
+        let g = env.gain();
+        g.set_value_at_time(0.0, t).ok()?;
+        g.linear_ramp_to_value_at_time(loud, t + 0.02).ok()?;
+        g.linear_ramp_to_value_at_time(loud * 0.8, t + fall * 0.8)
+            .ok()?;
+        g.linear_ramp_to_value_at_time(0.0, t + fall).ok()?;
+        osc.connect_with_audio_node(&env).ok()?;
+        env.connect_with_audio_node(to).ok()?;
+        let s: &web_sys::AudioScheduledSourceNode = osc.as_ref();
+        s.start_with_when(t).ok()?;
+        s.stop_with_when(t + fall + 0.02).ok()
     }
 
     /// Where the ears are: at the camera, looking at `at`.
@@ -768,5 +1018,36 @@ mod tests {
         assert!(b < a && c > a, "{a} {b} {c}");
         assert!(engine_tone(true, 22.0, 1.0).1 > engine_tone(true, 5.0, 1.0).1);
         assert_eq!(engine_tone(false, 10.0, 1.0).1, 0.0);
+    }
+
+    #[test]
+    fn walkers_near_chatter_now_and_then_each_with_its_own_voice() {
+        let mut c = Chatter::default();
+        let near = [(3usize, 5.0f32), (8, 12.0), (20, 40.0)];
+        let mut said = Vec::new();
+        for _ in 0..(60 * 60) {
+            if let Some(s) = c.step(1.0 / 60.0, &near) {
+                said.push(s);
+            }
+        }
+        // About every 2.35 s: 17 to 50 times in a minute.
+        assert!((17..=50).contains(&said.len()), "{}", said.len());
+        // Only those near, and every kind of everyday thing in a minute.
+        assert!(said.iter().all(|s| s.0 == 3 || s.0 == 8));
+        for k in [Say::Hum, Say::Laugh, Say::Cough, Say::Whistle, Say::Call] {
+            assert!(said.iter().any(|s| s.1 == k), "{k:?}");
+        }
+        assert!(!said.iter().any(|s| s.1 == Say::Ouch));
+        // No one near: nothing.
+        let mut quiet = Chatter::default();
+        assert!((0..3600).all(|_| quiet.step(1.0 / 60.0, &[(1, 30.0)]).is_none()));
+        // Voices differ, and stay the same for the same walker.
+        let v: Vec<f32> = (0..50).map(voice_of).collect();
+        assert!(v.iter().all(|x| (0.75..=1.5).contains(x)));
+        assert!(
+            v.iter().cloned().fold(f32::MIN, f32::max) - v.iter().cloned().fold(f32::MAX, f32::min)
+                > 0.4
+        );
+        assert_eq!(voice_of(7), voice_of(7));
     }
 }

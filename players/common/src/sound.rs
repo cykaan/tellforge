@@ -10,6 +10,73 @@ pub fn ear(eye: Vec3, at: Vec3) -> Vec3 {
     at + back.normalize_or_zero() * back.length().min(15.0)
 }
 
+/// How a place echoes, for the sounds heard there (see `echo_at`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Echo {
+    /// How much of a sound comes back as a long blur of reflections (0 to 1): little in the open,
+    /// more between houses, most under a roof.
+    pub reverb: f32,
+    /// How much comes back as a distinct echo off the walls round it (0 to 1), and after how long
+    /// (seconds: there and back again at the speed of sound).
+    pub slap: f32,
+    pub delay: f32,
+}
+
+/// How far the walls round a place are looked for, metres.
+pub const ECHO_REACH: f32 = 40.0;
+/// The speed of sound, metres per second.
+const SOUND_SPEED: f32 = 343.0;
+
+/// How the place at `at` (x, z) on `ground` echoes: from how many of 16 ways round it a wall
+/// (ground that cannot be walked on: a house, a wall) stands within `ECHO_REACH`, and how far;
+/// under a roof (`sky`, one bit per cell, set where the sky is open; empty when not known) it is
+/// a room.
+pub fn echo_at(ground: &rr_nav::NavGrid, sky: &[u8], at: [f32; 2]) -> Echo {
+    const WAYS: usize = 16;
+    let step = ground.cell.max(0.25);
+    let mut hits = Vec::new();
+    for k in 0..WAYS {
+        let a = k as f32 * std::f32::consts::TAU / WAYS as f32;
+        let (dx, dz) = (a.cos(), a.sin());
+        let mut d = step;
+        while d <= ECHO_REACH {
+            let p = [at[0] + dx * d, at[1] + dz * d];
+            match ground.cell_of(p) {
+                Some(c) if ground.walkable(c) => {}
+                // A wall, a house, or the end of the map (not a wall: open).
+                Some(_) => {
+                    hits.push(d);
+                    break;
+                }
+                None => break,
+            }
+            d += step;
+        }
+    }
+    let closed = hits.len() as f32 / WAYS as f32;
+    let far = if hits.is_empty() {
+        ECHO_REACH
+    } else {
+        hits.iter().sum::<f32>() / hits.len() as f32
+    };
+    let roofed = !sky.is_empty()
+        && ground
+            .cell_of(at)
+            .is_some_and(|c| sky.get(c / 8).is_some_and(|b| b >> (c % 8) & 1 == 0));
+    if roofed {
+        return Echo {
+            reverb: 0.55,
+            slap: 0.15,
+            delay: (2.0 * far.min(8.0) / SOUND_SPEED).max(0.02),
+        };
+    }
+    Echo {
+        reverb: 0.08 + 0.3 * closed,
+        slap: (closed * 1.1 - 0.25).clamp(0.0, 0.45),
+        delay: (2.0 * far / SOUND_SPEED).clamp(0.03, 0.25),
+    }
+}
+
 /// Watches a model's feet: its lowest parts. A foot that was going down and starts to come up has
 /// just touched the ground: that is a footstep, at that point.
 pub struct Feet {
@@ -168,5 +235,43 @@ mod tests {
             feet.watch(1, |n| rest[n], &mut quiet);
         }
         assert!(quiet.is_empty());
+    }
+
+    #[test]
+    fn a_street_echoes_more_than_a_field_and_a_room_most() {
+        // 60 × 60 cells of a metre: all open ground, then a street 10 m wide between two rows of
+        // houses (cells that cannot be walked on).
+        let field = rr_nav::NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 60,
+            h: 60,
+            max_step: 0.5,
+            heights: vec![0.0; 3600],
+        };
+        let mut street = field.clone();
+        for z in 0..60 {
+            for x in 0..60 {
+                if !(25..=35).contains(&x) {
+                    street.heights[z * 60 + x] = f32::NAN;
+                }
+            }
+        }
+        let open = echo_at(&field, &[], [30.0, 30.0]);
+        let between = echo_at(&street, &[], [30.0, 30.0]);
+        assert_eq!(open.slap, 0.0);
+        assert!(
+            between.reverb > open.reverb && between.slap > 0.1,
+            "{between:?}"
+        );
+        // The walls 5 to 6 m away each side: the echo comes back in about 35 ms.
+        assert!((0.025..0.06).contains(&between.delay), "{between:?}");
+        // Under a roof: a room.
+        let sky = vec![0u8; 3600 / 8 + 1];
+        let room = echo_at(&street, &sky, [30.0, 30.0]);
+        assert!(room.reverb > between.reverb);
+        // Open sky everywhere: as without knowing.
+        let open_sky = vec![0xffu8; 3600 / 8 + 1];
+        assert_eq!(echo_at(&street, &open_sky, [30.0, 30.0]), between);
     }
 }
