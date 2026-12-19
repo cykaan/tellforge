@@ -394,6 +394,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     walking: n => pick3(`${n} robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.`, `${n} robots walking. The first seconds are a warm-up; wait 10 s, then look at the average.`, `${n} роботів ходять. Перші секунди — розминка; зачекай 10 с і дивись на середнє.`),
     error: pick3('Hata: ', 'Error: ', 'Помилка: '), badTold: pick3('Anlatılan oyun okunamadı', 'The told game could not be read', 'Не вдалося прочитати описану гру'),
     farView: pick3('Görüş: uzak', 'View: far', 'Огляд: далекий'), nearView: pick3('Görüş: yakın', 'View: near', 'Огляд: близький'),
+    glowOff: pick3('Parlama: kapalı', 'Glow: off', 'Сяйво: вимк.'), glowOn: pick3('Parlama: açık', 'Glow: on', 'Сяйво: увімк.'),
     shadowsOff: pick3('Gölge: kapalı', 'Shadows: off', 'Тіні: вимк.'), shadowsOn: pick3('Gölge: açık', 'Shadows: on', 'Тіні: увімк.'),
     weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('☀ açık', '☀ clear', '☀ ясно'), rain: pick3('🌧 yağmur', '🌧 rain', '🌧 дощ'), snow: pick3('❄ kar', '❄ snow', '❄ сніг') })[w],
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
@@ -526,7 +527,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   }
   const h = location.hash.slice(1), m = h.match(/n(\d+)/);
   const flat = h.includes('flat'), sky = (h.match(/-(rain|snow|clear)/) || [])[1] || '';
-  const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough');
+  const hour = (h.match(/-(night|day)/) || [])[1] || '', rough = h.includes('rough'), noglow = h.includes('noglow');
   // "Ölçüm": where each frame's time goes, from window.RR_PROF and RR_PROF_HIST (see the
   // players' `report`): the stages of a frame, the slowest frame and what made it slow, how many
   // things there are, and a graph of the last frames.
@@ -656,13 +657,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   });
   addEventListener('keyup', e => { const k = keyOf(e); window.RR_KEYS = window.RR_KEYS.filter(x => x !== k); });
   addEventListener('blur', () => { window.RR_KEYS = []; });
-  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough) => {
+  const set = (nn, nr, fl = flat, w = sky, t = hour, r = rough, ng = noglow) => {
     try {
-      localStorage.setItem('rr-look', [nr ? 'near' : 'far', fl && 'flat', r && 'rough'].filter(Boolean).join('-'));
+      localStorage.setItem('rr-look', [nr ? 'near' : 'far', fl && 'flat', r && 'rough', ng && 'noglow'].filter(Boolean).join('-'));
       // Changed in the middle of a game: it starts again at once, without the start screen.
       if (window.RR_STARTED) sessionStorage.setItem('rr-go', '1');
     } catch (e) {}
-    location.hash = 'n' + nn + (nr ? '-near' : '-far') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : '');
+    location.hash = 'n' + nn + (nr ? '-near' : '-far') + (fl ? '-flat' : '') + (w ? '-' + w : '') + (t ? '-' + t : '') + (r ? '-rough' : '') + (ng ? '-noglow' : '');
     location.reload();
   };
   const hint = matchMedia('(pointer:fine)').matches
@@ -1967,6 +1968,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const eb = document.createElement('button');
     eb.textContent = smooth ? L.smooth : L.sharp;
     eb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, hour, smooth); $('btns').append(eb);
+    // Glow round bright things: on unless the recipe or the page turns it off.
+    const glowing = c.glow !== false && !noglow;
+    const gb = document.createElement('button');
+    gb.textContent = glowing ? L.glowOn : L.glowOff;
+    gb.onclick = () => set(c.walkers, c.near, c.shadows === false, sky, hour, rough, glowing); $('btns').append(gb);
     // A test page may carry the other player in a "wgpu" folder: one button switches between them.
     if (g.config.compare) {
       const inWgpu = location.pathname.includes('/wgpu/');

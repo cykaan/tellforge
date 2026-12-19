@@ -20,7 +20,7 @@ js-sys = "0.3"
 web-sys = { version = "0.3", features = [
   "Window", "Document", "Element", "HtmlCanvasElement", "Location", "Response", "Performance", "console",
   "WebGl2RenderingContext", "WebGlProgram", "WebGlShader", "WebGlBuffer", "WebGlUniformLocation",
-  "WebGlVertexArrayObject", "WebGlTexture", "WebGlFramebuffer",
+  "WebGlVertexArrayObject", "WebGlTexture", "WebGlFramebuffer", "WebGlRenderbuffer",
 ] }
 rr-physics = { path = "../../physics", optional = true }
 

@@ -114,6 +114,8 @@ struct Config {
     lamps: Vec<f32>,
     /// Edges smoothed (on unless the recipe or the page says otherwise).
     smooth: bool,
+    /// Bright things glow (on unless the recipe or the page, `#...-noglow`, says otherwise).
+    glow: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
     /// How many cars drive on the roads.
@@ -146,6 +148,13 @@ fn hash_has(word: &str) -> bool {
 }
 
 /// Smooth edges: the recipe's, unless the page's address says `rough`.
+fn glow_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::glow_asked(&hash, recipe)
+}
+
 fn smooth_asked(recipe: bool) -> bool {
     let hash = web_sys::window()
         .and_then(|w| w.location().hash().ok())
@@ -341,6 +350,7 @@ fn game_config() -> Config {
             music: get(&c, "music").and_then(|v| v.as_bool()).unwrap_or(true) && !hash_has("quiet"),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
+            glow: glow_asked(get(&c, "glow").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
@@ -429,6 +439,7 @@ fn game_config() -> Config {
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
+        glow: glow_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
@@ -625,7 +636,11 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
     return normalize(vec3<f32>(dx, 1.0, dz));
 }
 
-@fragment fn fs(i: VOut) -> @location(0) vec4<f32> {
+// The scene's colour, and in alpha how much it glows (for the glow pass).
+@fragment fn fs(i: VOut) -> @location(0) vec4<f32> { return shade(i); }
+// Without glow: alpha 1, so the screen stays opaque.
+@fragment fn fs_opaque(i: VOut) -> @location(0) vec4<f32> { return vec4<f32>(shade(i).rgb, 1.0); }
+fn shade(i: VOut) -> vec4<f32> {
     // How many metres a pixel covers here (worked out before anything branches).
     let fw = fwidth(i.world);
     let px = max(fw.x, max(fw.y, fw.z));
@@ -690,8 +705,15 @@ fn waves(p: vec3<f32>) -> vec3<f32> {
         c = c + g.sun_colour.xyz * glint * lit * 1.2;
     }
     let dist = length(i.world - g.eye.xyz) * g.eye.w;
-    c = mix(c, g.sky_horizon.xyz, 1.0 - exp(-dist * dist));
-    return vec4<f32>(c, 1.0);
+    let haze = 1.0 - exp(-dist * dist);
+    c = mix(c, g.sky_horizon.xyz, haze);
+    // How much it glows, kept in alpha for the glow pass (see the WebGL player's FS).
+    var own = 0.0;
+    if (max(col.r, max(col.g, col.b)) > 1.0) {
+        own = select(0.3, 1.0, g.lamp_colour.w > 0.5);
+    }
+    let shine = clamp((max(c.r, max(c.g, c.b)) - 0.9) * 2.0, 0.0, 1.0);
+    return vec4<f32>(c, max(own, shine) * (1.0 - haze));
 }
 
 // A pit's lid: drawn right after the map, no colour, its depth as far away as can be, so the pit
@@ -723,13 +745,262 @@ struct SkyOut { @builtin(position) clip: vec4<f32>, @location(0) dir: vec3<f32> 
     return o;
 }
 
-@fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> {
+@fragment fn fs_sky(i: SkyOut) -> @location(0) vec4<f32> { return sky(i); }
+@fragment fn fs_sky_opaque(i: SkyOut) -> @location(0) vec4<f32> { return vec4<f32>(sky(i).rgb, 1.0); }
+fn sky(i: SkyOut) -> vec4<f32> {
     let d = normalize(i.dir);
     var c = mix(g.sky_horizon.xyz, g.sky_top.xyz, pow(clamp(d.y, 0.0, 1.0), 0.6));
-    c += vec3<f32>(1.0, 0.9, 0.7) * pow(max(dot(d, g.sun.xyz), 0.0), 300.0) * g.sun.w;
-    return vec4<f32>(c, 1.0);
+    let disc = pow(max(dot(d, g.sun.xyz), 0.0), 300.0) * g.sun.w;
+    c += vec3<f32>(1.0, 0.9, 0.7) * disc;
+    return vec4<f32>(c, clamp(disc * 1.5, 0.0, 1.0));
 }
 "#;
+
+/// The passes after the picture is drawn (glow): one triangle over the whole screen.
+const POST_SHADER: &str = r#"
+struct Post { a: vec4<f32> }; // xy: a texel or a blur's step; z: how strong the glow is
+@group(0) @binding(0) var pic: texture_2d<f32>;
+@group(0) @binding(1) var smp: sampler;
+@group(0) @binding(2) var<uniform> post: Post;
+@group(0) @binding(3) var glow_pic: texture_2d<f32>;
+struct FOut { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> };
+@vertex fn vs_full(@builtin(vertex_index) i: u32) -> FOut {
+    let c = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+    var o: FOut;
+    o.clip = vec4<f32>(c * 2.0 - 1.0, 0.0, 1.0);
+    o.uv = vec2<f32>(c.x, 1.0 - c.y);
+    return o;
+}
+// What glows (colour times its alpha), a quarter as wide and high.
+@fragment fn fs_bright(i: FOut) -> @location(0) vec4<f32> {
+    var sum = vec3<f32>(0.0);
+    for (var k = 0; k < 4; k++) {
+        let o = (vec2<f32>(f32(k & 1), f32(k >> 1u)) - 0.5) * 2.0 * post.a.xy;
+        let s = textureSample(pic, smp, i.uv + o);
+        sum += s.rgb * s.a;
+    }
+    return vec4<f32>(sum * 0.25, 1.0);
+}
+// Blurred one way: nine pixels in five looks (Gaussian).
+@fragment fn fs_blur(i: FOut) -> @location(0) vec4<f32> {
+    let d = post.a.xy;
+    var c = textureSample(pic, smp, i.uv).rgb * 0.2270270270;
+    c += (textureSample(pic, smp, i.uv + d * 1.3846153846).rgb + textureSample(pic, smp, i.uv - d * 1.3846153846).rgb) * 0.3162162162;
+    c += (textureSample(pic, smp, i.uv + d * 3.2307692308).rgb + textureSample(pic, smp, i.uv - d * 3.2307692308).rgb) * 0.0702702703;
+    return vec4<f32>(c, 1.0);
+}
+// The picture with its glow over it (what is bright already gets less).
+@fragment fn fs_compose(i: FOut) -> @location(0) vec4<f32> {
+    let c = textureSample(pic, smp, i.uv).rgb;
+    let g = textureSample(glow_pic, smp, i.uv).rgb * post.a.z;
+    return vec4<f32>(c + g * (1.0 - min(c, vec3<f32>(1.0)) * 0.5), 1.0);
+}
+"#;
+
+/// Glow (bloom): the picture is drawn off screen, what glows in it is taken out small, blurred
+/// and laid back over it on the screen.
+struct Glow {
+    /// The scene's picture (drawn into, or the samples resolved into it).
+    scene: wgpu::TextureView,
+    bright: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    compose: wgpu::RenderPipeline,
+    /// The small pictures, and what each pass reads: bright, the four blurs, the last.
+    small: [wgpu::TextureView; 2],
+    bright_bind: wgpu::BindGroup,
+    blur_binds: [wgpu::BindGroup; 4],
+    compose_bind: wgpu::BindGroup,
+}
+
+impl Glow {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat, w: u32, h: u32) -> Glow {
+        let tex = |label, w: u32, h: u32, format| {
+            device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some(label),
+                    size: wgpu::Extent3d {
+                        width: w.max(1),
+                        height: h.max(1),
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::TEXTURE_BINDING,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        };
+        let scene = tex("scene", w, h, format);
+        let (sw, sh) = ((w / 4).max(1), (h / 4).max(1));
+        let small_format = wgpu::TextureFormat::Rgba16Float;
+        let small = [
+            tex("glow a", sw, sh, small_format),
+            tex("glow b", sw, sh, small_format),
+        ];
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty,
+            count: None,
+        };
+        let picture = wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let numbers = wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let filter = wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering);
+        let one = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("glow pass"),
+            entries: &[entry(0, picture), entry(1, filter), entry(2, numbers)],
+        });
+        let two = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("glow over"),
+            entries: &[
+                entry(0, picture),
+                entry(1, filter),
+                entry(2, numbers),
+                entry(3, picture),
+            ],
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("glow"),
+            source: wgpu::ShaderSource::Wgsl(POST_SHADER.into()),
+        });
+        let pipe = |layout: &wgpu::BindGroupLayout, fs: &str, target: wgpu::TextureFormat| {
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(layout)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(fs),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs_full"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(fs),
+                    compilation_options: Default::default(),
+                    targets: &[Some(target.into())],
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let numbers = |a: [f32; 4]| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: None,
+                contents: bytemuck::cast_slice(&a),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+        };
+        let bind = |layout,
+                    pic: &wgpu::TextureView,
+                    n: &wgpu::Buffer,
+                    glow: Option<&wgpu::TextureView>| {
+            let mut entries = vec![
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(pic),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: n.as_entire_binding(),
+                },
+            ];
+            if let Some(g) = glow {
+                entries.push(wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: wgpu::BindingResource::TextureView(g),
+                });
+            }
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout,
+                entries: &entries,
+            })
+        };
+        let texel = numbers([1.0 / w as f32, 1.0 / h as f32, 0.0, 0.0]);
+        let step = |dx: f32, dy: f32| numbers([dx / sw as f32, dy / sh as f32, 0.0, 0.0]);
+        let steps = [
+            step(1.0, 0.0),
+            step(0.0, 1.0),
+            step(2.0, 0.0),
+            step(0.0, 2.0),
+        ];
+        let strength = numbers([0.0, 0.0, rr_play::light::GLOW_STRENGTH, 0.0]);
+        Glow {
+            bright: pipe(&one, "fs_bright", small_format),
+            blur: pipe(&one, "fs_blur", small_format),
+            compose: pipe(&two, "fs_compose", format),
+            bright_bind: bind(&one, &scene, &texel, None),
+            blur_binds: [
+                bind(&one, &small[0], &steps[0], None),
+                bind(&one, &small[1], &steps[1], None),
+                bind(&one, &small[0], &steps[2], None),
+                bind(&one, &small[1], &steps[3], None),
+            ],
+            compose_bind: bind(&two, &scene, &strength, Some(&small[0])),
+            scene,
+            small,
+        }
+    }
+
+    /// After the scene is drawn into `scene`: the glow, and the picture with it onto `screen`.
+    fn finish(&self, enc: &mut wgpu::CommandEncoder, screen: &wgpu::TextureView) {
+        let pass = |enc: &mut wgpu::CommandEncoder,
+                    to: &wgpu::TextureView,
+                    pipe: &wgpu::RenderPipeline,
+                    bind: &wgpu::BindGroup| {
+            let mut p = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("glow"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: to,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            p.set_pipeline(pipe);
+            p.set_bind_group(0, bind, &[]);
+            p.draw(0..3, 0..1);
+        };
+        pass(enc, &self.small[0], &self.bright, &self.bright_bind);
+        // Across and down, twice (wider the second time).
+        for (k, b) in self.blur_binds.iter().enumerate() {
+            pass(enc, &self.small[(k + 1) % 2], &self.blur, b);
+        }
+        pass(enc, screen, &self.compose, &self.compose_bind);
+    }
+}
 
 /// The falling boxes: the physics world and one mesh drawn for every box.
 #[cfg(feature = "physics")]
@@ -760,6 +1031,8 @@ struct App {
     depth: wgpu::TextureView,
     /// Where the picture is drawn when edges are smoothed (`None`: straight onto the screen).
     msaa: Option<wgpu::TextureView>,
+    /// Glow: the scene drawn off screen first, then laid over the screen with its glow.
+    glow: Option<Glow>,
     map: (wgpu::Buffer, u32),
     pieces: rr_play::pieces::Pieces,
     /// Runs of the map's corners to draw this frame: in the sun's view, in the camera's.
@@ -1527,6 +1800,9 @@ impl App {
                 bias,
             })
         };
+        // With glow, the scene keeps how much each pixel glows in its alpha; without, the
+        // shaders write alpha 1 (`fs_opaque`), so the screen stays opaque.
+        let target = wgpu::ColorTargetState::from(format);
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&pl),
@@ -1538,9 +1814,9 @@ impl App {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs"),
+                entry_point: Some(if cfg.glow { "fs" } else { "fs_opaque" }),
                 compilation_options: Default::default(),
-                targets: &[Some(format.into())],
+                targets: &[Some(target.clone())],
             }),
             primitive: wgpu::PrimitiveState {
                 cull_mode: None,
@@ -1614,9 +1890,9 @@ impl App {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_sky"),
+                entry_point: Some(if cfg.glow { "fs_sky" } else { "fs_sky_opaque" }),
                 compilation_options: Default::default(),
-                targets: &[Some(format.into())],
+                targets: &[Some(target.clone())],
             }),
             primitive: Default::default(),
             depth_stencil: depth_state(false, wgpu::CompareFunction::LessEqual, Default::default()),
@@ -1653,6 +1929,7 @@ impl App {
         });
         let depth = depth_view(&device, w, h, samples);
         let msaa = (samples > 1).then(|| msaa_view(&device, format, w, h, samples));
+        let glow = cfg.glow.then(|| Glow::new(&device, format, w, h));
         let effects = rr_play::effects::Effects::new(
             cfg.weather.map(|w| w.0),
             cfg.weather.map_or(0.0, |w| w.1),
@@ -1901,6 +2178,7 @@ impl App {
             shadow,
             depth,
             msaa,
+            glow,
             map: (map_buf, verts.len() as u32),
             pieces,
             runs: [Vec::new(), Vec::new()],
@@ -3757,13 +4035,15 @@ impl App {
             self.draw_scene(&mut pass, true);
         }
         // 2. The picture: the scene, lit, shadowed and hazy; then the sky where nothing else is.
+        //    With glow it goes off screen first.
+        let picture = self.glow.as_ref().map_or(&view, |g| &g.scene);
         {
             let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: None,
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: self.msaa.as_ref().unwrap_or(&view),
+                    view: self.msaa.as_ref().unwrap_or(picture),
                     depth_slice: None,
-                    resolve_target: self.msaa.as_ref().map(|_| &view),
+                    resolve_target: self.msaa.as_ref().map(|_| picture),
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
                         store: wgpu::StoreOp::Store,
@@ -3786,6 +4066,10 @@ impl App {
             pass.set_pipeline(&self.sky);
             self.drew(1);
             pass.draw(0..3, 0..1);
+        }
+        // 3. After the picture: the glow over it, onto the screen.
+        if let Some(g) = &self.glow {
+            g.finish(&mut enc, &view);
         }
         self.queue.submit([enc.finish()]);
         self.queue.present(out);

@@ -95,6 +95,15 @@ pub fn smooth_asked(hash: &str, recipe: bool) -> bool {
     recipe && !hash.contains("rough")
 }
 
+/// Whether bright things glow (bloom): the recipe's choice, unless the page's address says
+/// `noglow`.
+pub fn glow_asked(hash: &str, recipe: bool) -> bool {
+    recipe && !hash.contains("noglow")
+}
+
+/// How strongly the glow is added over the picture.
+pub const GLOW_STRENGTH: f32 = 1.3;
+
 /// Texels on a side of the shadow map.
 pub const SHADOW_SIZE: u32 = 2048;
 
@@ -185,5 +194,12 @@ mod tests {
         }
         let gl = shadow_matrix(c, half, 45.0, true).project_point3(c);
         assert!((-1.0..=1.0).contains(&gl.z));
+    }
+
+    #[test]
+    fn glow_unless_turned_off() {
+        assert!(glow_asked("n20-far", true));
+        assert!(!glow_asked("n20-far-noglow", true));
+        assert!(!glow_asked("", false));
     }
 }
