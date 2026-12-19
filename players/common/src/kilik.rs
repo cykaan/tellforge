@@ -614,6 +614,11 @@ pub fn extra_named(name: &str) -> Option<Extra> {
         .map(|e| e.2)
 }
 
+/// Whether a folded word is a colour.
+pub fn is_colour(word: &str) -> bool {
+    colour(word).is_some()
+}
+
 /// Whether a folded word is a colour, and which.
 fn colour(word: &str) -> Option<Colour> {
     COLOURS

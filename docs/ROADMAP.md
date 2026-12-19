@@ -382,6 +382,10 @@ Then, as before (the first three bring "make the game you want" closest):
    - step 4 (done 2026-12-19): beings by name with no AI model (a table of 95, written once:
      dinosaur, dragon, elephant, penguin, robot, king...), made by a generator kımıltı moves;
      characters told in Turkish, English and Ukrainian. See measurement 115.
+   - step 5 (done 2026-12-19): rules told in words in three languages: being put at a place,
+     night and day, rain, snow and a clear sky, running faster or slower, numbers of the game's
+     own ("10 altın kazan"), lives, chasers, being caught, and rules on the game's clock ("3
+     saniye sonra …"). See measurement 116.
 
 ## Later
 

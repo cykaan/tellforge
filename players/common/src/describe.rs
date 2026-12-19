@@ -361,7 +361,15 @@ pub fn quotes(text: &str, turkish: bool) -> (String, Vec<(Option<String>, String
             tail = &tail[n..];
             if who.is_none() {
                 match word_end(before) {
-                    Some((i, w)) if !speaks(&w) => {
+                    // Not "okuyunca" ("kitabı okuyunca "Sır çözüldü" yazsın"): a "when".
+                    Some((i, w))
+                        if !speaks(&w)
+                            && !is_when(&Word {
+                                text: fold(&w),
+                                raw: w.to_lowercase(),
+                                part: 0,
+                            }) =>
+                    {
                         who = Some(w);
                         before = &before[..i];
                     }
@@ -830,6 +838,7 @@ const TAKE: &[(&str, &str)] = &[
     ("tılsım", "tılsım"),
     ("madalya", "madalya"),
     ("kupa", "kupa"),
+    ("harita", "harita"),
 ];
 /// Places to reach.
 const REACH: &[(&str, &str)] = &[
@@ -914,8 +923,15 @@ fn counting(w: &[Word], idx: &[usize], used: &mut [bool]) -> Option<ToldRule> {
     let amount = number_before(ci);
     let n = amount.as_ref().map_or(1, |a| a.1);
     let every = idx.iter().copied().find(|&i| eq(&w[i], &["her", "herbir"]));
-    let knock = find(&["devir", "düşür", "yık"]);
-    let lose = find(&["kaybet", "kaybed", "eksil", "azal", "düş", "yenil", "öl"]);
+    let knock = find(&[
+        "devir", "düşür", "yık", "öldür", "vur", "yen", "haklа", "hakla",
+    ]);
+    // ("öl" as written: folded it reads "ol", and "öldür" is killing, not dying.)
+    let lose = find(&["kaybet", "kaybed", "eksil", "azal", "düş", "yenil"]).or_else(|| {
+        idx.iter()
+            .copied()
+            .find(|&i| w[i].raw.starts_with("öl") && !w[i].raw.starts_with("öldür"))
+    });
     // Words that only carry the telling: "robot", "kazanayım", "alayım", "olsun".
     let carry = |x: &Word| {
         is(
@@ -1038,6 +1054,11 @@ fn is_when(w: &Word) -> bool {
     ["inca", "ince", "unca", "unce"]
         .iter()
         .any(|e| t.ends_with(e))
+        // "-ırsam", "-erse", "-amazsam": if.
+        || (t.chars().count() > 5
+            && ["rsam", "rsem", "rsak", "rsek", "rsa", "rse", "zsam", "zsem", "zsa", "zse"]
+                .iter()
+                .any(|e| t.ends_with(e)))
         || ((t.ends_with("da") || t.ends_with("de"))
             && ["dig", "dug", "tig", "tug"].iter().any(|m| t.contains(m)))
         || [
@@ -1045,6 +1066,241 @@ fn is_when(w: &Word) -> bool {
         ]
         .iter()
         .any(|e| t.ends_with(e))
+}
+
+/// The actions of a rule told in other words than `story`'s own, from the words after its
+/// "when" (`rest`): "10 altın kazan" (a number of the game's own: `altın +10`), "1 canım
+/// gitsin" (`can -1`), "5 zombi gelsin" (`kovalayan +5`), "kuleye ışınlan" (`ışınla kule`),
+/// "gece olsun" / "gündüz olsun" (`gece`, `gündüz`), "yağmur yağsın" / "kar yağsın" / "hava
+/// açılsın" (`hava …`), "hızlan" / "yavaşla" (`hız ±…`). Gives the words it took.
+fn more_actions(
+    w: &[Word],
+    rest: &[usize],
+    named: &[(usize, &str, bool)],
+    cond: Option<&str>,
+    used: &mut [bool],
+    then: &mut Vec<(usize, String)>,
+) -> Vec<usize> {
+    let mut done: Vec<usize> = Vec::new();
+    let take = |done: &mut Vec<usize>, used: &mut [bool], i: usize| {
+        used[i] = true;
+        done.push(i);
+    };
+    // (Not "topla": "5 taş topla" is the game's goal.)
+    let gain = |x: &Word| {
+        is(x, &["kazan", "ekle", "artsın", "art", "ver", "gelsin"])
+            || eq(x, &["al", "alayım", "alsın", "alırım"])
+    };
+    let loss = |x: &Word| {
+        is(
+            x,
+            &[
+                "kaybet", "kaybed", "eksil", "azal", "düş", "gitsin", "git", "kes",
+            ],
+        ) || x.raw.starts_with("öl")
+    };
+    let chaser = |x: &Word| {
+        is(
+            x,
+            &[
+                "zombi",
+                "polis",
+                "düşman",
+                "canavar",
+                "asker",
+                "haydut",
+                "hayalet",
+                "kovalayan",
+                "yaratık",
+            ],
+        )
+    };
+    for (k, &i) in rest.iter().enumerate() {
+        if done.contains(&i) {
+            continue;
+        }
+        let x = &w[i];
+        // A number, and what it counts.
+        if let Some((n, len)) = number_at(w, i)
+            && let Some(&noun) = rest.get(k + len)
+            && w[noun].part == x.part
+        {
+            let thing = &w[noun];
+            let verb = rest[k + len + 1..]
+                .iter()
+                .copied()
+                .find(|&j| gain(&w[j]) || loss(&w[j]))
+                // Or just before it, as English and Ukrainian say it ("get 10 gold").
+                .or_else(|| {
+                    rest[k.saturating_sub(2)..k]
+                        .iter()
+                        .copied()
+                        .rev()
+                        .find(|&j| !done.contains(&j) && (gain(&w[j]) || loss(&w[j])))
+                });
+            let sign = if verb.is_some_and(|j| loss(&w[j])) {
+                "-"
+            } else {
+                "+"
+            };
+            let unit = is(thing, &["saniye", "sn", "dakika", "dk", "metre", "kat"]);
+            if unit {
+                continue;
+            }
+            let what = if eq(thing, &["can", "canım", "canı", "hak", "kalp"]) {
+                Some(format!("can {sign}{n}"))
+            } else if chaser(thing) {
+                Some(format!("kovalayan +{n}"))
+            } else if verb.is_some()
+                && !named.iter().any(|t| t.0 == noun)
+                && thing.raw.chars().all(char::is_alphabetic)
+            {
+                // A number of the game's own, by its name as written ("altın", "puan").
+                let name: String = thing.raw.trim_end_matches(['ı', 'i', 'u', 'ü']).to_string();
+                let name = if name.chars().count() >= 3 {
+                    name
+                } else {
+                    thing.raw.clone()
+                };
+                Some(format!("{name} {sign}{n}"))
+            } else {
+                None
+            };
+            if let Some(a) = what {
+                then.push((i, a));
+                for j in i..noun + 1 {
+                    take(&mut done, used, j);
+                }
+                if let Some(v) = verb {
+                    take(&mut done, used, v);
+                }
+            }
+            continue;
+        }
+        // A life lost or won with no number: "canım gitsin", "bir can kazan".
+        if eq(x, &["can", "canım", "canı", "hak"]) {
+            let verb = rest[k + 1..]
+                .iter()
+                .copied()
+                .find(|&j| gain(&w[j]) || loss(&w[j]))
+                .or_else(|| {
+                    rest[k.saturating_sub(3)..k]
+                        .iter()
+                        .copied()
+                        .rev()
+                        .find(|&j| !done.contains(&j) && loss(&w[j]))
+                });
+            if let Some(v) = verb.filter(|&j| loss(&w[j])) {
+                then.push((i, "can -1".into()));
+                take(&mut done, used, i);
+                take(&mut done, used, v);
+            }
+            continue;
+        }
+        // Put at a place: "kuleye ışınlan", "ışınlan" (to a place told in this part).
+        if is(x, &["ışınla", "teleport", "ışınlan"]) {
+            let to = named
+                .iter()
+                .filter(|t| Some(t.1) != cond)
+                .min_by_key(|t| t.0.abs_diff(i));
+            if let Some(&(j, n, _)) = to {
+                then.push((i, format!("ışınla {n}")));
+                take(&mut done, used, i);
+                used[j] = true;
+            }
+            continue;
+        }
+        // Night and day: "gece olsun", "hava kararsın", "sabah olsun".
+        let becomes = |j: usize| {
+            rest.iter().any(|&o| {
+                o != j
+                    && o + 2 >= j
+                    && o <= j + 2
+                    && is(&w[o], &["ol", "bastır", "çök", "gel", "kar", "başla"])
+            })
+        };
+        if is(x, &["gece", "karanlık", "akşam"]) && becomes(i) {
+            then.push((i, "gece".into()));
+            take(&mut done, used, i);
+            continue;
+        }
+        if is(x, &["gündüz", "sabah", "aydınlık", "güneş"]) && becomes(i) {
+            then.push((i, "gündüz".into()));
+            take(&mut done, used, i);
+            continue;
+        }
+        // The weather: "yağmur yağsın", "kar başlasın", "sağanak", "hava açılsın".
+        let rain = is(x, &["yağmur", "sağanak"]);
+        let snow = eq(x, &["kar", "tipi", "kartopu"]) || is(x, &["tipi"]);
+        if rain || snow {
+            let much = if is(x, &["sağanak", "tipi"]) {
+                1.0
+            } else {
+                0.7
+            };
+            then.push((
+                i,
+                format!("hava {} {much}", if rain { "yağmur" } else { "kar" }),
+            ));
+            take(&mut done, used, i);
+            if let Some(&v) = rest
+                .iter()
+                .find(|&&o| o > i && o <= i + 2 && is(&w[o], &["yağ", "başla", "gel", "bastır"]))
+            {
+                take(&mut done, used, v);
+            }
+            continue;
+        }
+        if is(x, &["hava"])
+            && rest
+                .iter()
+                .any(|&o| o > i && o <= i + 2 && is(&w[o], &["açıl", "düzel", "güzelleş"]))
+        {
+            then.push((i, "hava açık".into()));
+            take(&mut done, used, i);
+            for &o in rest.iter().filter(|&&o| o > i && o <= i + 2) {
+                take(&mut done, used, o);
+            }
+            continue;
+        }
+        // Faster or slower: "hızlan", "hızlı koş", "yavaşla".
+        if is(x, &["hızlan", "hızlı", "süratlen", "hız"]) {
+            then.push((i, "hız +50".into()));
+            take(&mut done, used, i);
+            if let Some(&v) = rest
+                .iter()
+                .find(|&&o| o == i + 1 && is(&w[o], &["koş", "git", "ol"]))
+            {
+                take(&mut done, used, v);
+            }
+            continue;
+        }
+        if is(x, &["yavaşla", "yavaş", "ağırlaş"]) {
+            then.push((i, "hız -40".into()));
+            take(&mut done, used, i);
+            if let Some(&v) = rest
+                .iter()
+                .find(|&&o| o == i + 1 && is(&w[o], &["koş", "git", "ol", "yürü"]))
+            {
+                take(&mut done, used, v);
+            }
+            continue;
+        }
+    }
+    // Words that only carry these ("olsun", "gelsin") are taken with them.
+    if !done.is_empty() {
+        for &i in rest {
+            if !used[i]
+                && eq(
+                    &w[i],
+                    &["olsun", "ol", "gelsin", "yağsın", "başlasın", "bir"],
+                )
+            {
+                take(&mut done, used, i);
+            }
+        }
+    }
+    done
 }
 
 /// Reads the story in a description: things to take and places to reach, and what happens when
@@ -1075,7 +1331,7 @@ fn story(
     for part in 0..parts {
         let idx: Vec<usize> = (0..w.len()).filter(|&i| w[i].part == part).collect();
         // Not words taken already (the "kapı" of a hinged door).
-        let named: Vec<(usize, &str, bool)> = idx
+        let mut named: Vec<(usize, &str, bool)> = idx
             .iter()
             .filter(|&&i| !used[i])
             .filter_map(|&i| thing_of(&w[i]).map(|(n, z)| (i, n, z)))
@@ -1083,6 +1339,10 @@ fn story(
         for &(i, n, z) in &named {
             used[i] = true;
             add(&mut things, n, z);
+            // "kırmızı kapı": things are drawn as they are made, the colour is taken as said.
+            if i > 0 && w[i - 1].part == w[i].part && crate::kilik::is_colour(&w[i - 1].text) {
+                used[i - 1] = true;
+            }
         }
         // Numbers of the game's own, told in words: "her robot devirdiğimde 1 puan", "her 30
         // saniyede 5 altın", "10 puanda kazanayım".
@@ -1188,6 +1448,50 @@ fn story(
             .copied()
             .find(|&i| (is_when(&w[i]) || eq(&w[i], &["sonra", "zaman"])) && !waits(i));
         let mut rule = None;
+        // "3 saniye sonra gece olsun" with no "when" before it: a rule on the game's clock.
+        let mut clock_from = None;
+        // ("sonra 3 saniye" too, as Ukrainian "через 3 секунди" reads.)
+        let clock = idx
+            .iter()
+            .take(4)
+            .copied()
+            .filter(|&i| waits(i))
+            .find_map(|k| {
+                let unit_number = [
+                    (k.checked_sub(1), k.checked_sub(2)),
+                    (Some(k + 2), Some(k + 1)),
+                ];
+                unit_number.into_iter().find_map(|(u, num)| {
+                    let (u, num) = (u?, num?);
+                    let per = if is(w.get(u)?, &["dakika", "dk"]) {
+                        60.0
+                    } else if is(w.get(u)?, &["saniye", "sn"]) {
+                        1.0
+                    } else {
+                        return None;
+                    };
+                    let (n, 1) = number_at(w, num)? else {
+                        return None;
+                    };
+                    Some((k, u, num, n as f32 * per))
+                })
+            });
+        if when.is_none()
+            && let Some((k, u, num, secs)) = clock
+            && idx
+                .iter()
+                .any(|&i| i > k.max(u) && (is_effect(&w[i]) || quote_of(&w[i]).is_some()))
+        {
+            for x in [k, u, num] {
+                used[x] = true;
+            }
+            rules.push(ToldRule {
+                when: format!("sonra {secs}"),
+                then: Vec::new(),
+            });
+            rule = Some(rules.len() - 1);
+            clock_from = Some(k.max(u) + 1);
+        }
         // An answer to pick ("\"Evet\" ise kapı açılsın"): one more answer to the last question
         // asked, and a rule for when it is picked.
         let option = idx.iter().copied().find_map(|i| {
@@ -1215,8 +1519,51 @@ fn story(
                 option_from = Some(qi + 1);
             }
         }
-        if option_from.is_some() {
+        // "3 dakikada kaleye ulaşamazsam kaybedeyim": not a rule but the game's clock (read with
+        // the rest of the game), the place reached in time to win.
+        let not_in_time = when.filter(|&k| {
+            let t = &w[k].text;
+            ["amaz", "emez", "amadan", "emeden", "mazsa", "mezse"]
+                .iter()
+                .any(|n| t.contains(n))
+        });
+        if let Some(k) = not_in_time {
+            used[k] = true;
+            for &i in &idx {
+                if is(&w[i], &["kaybet", "kaybed"])
+                    || w[i].raw.starts_with("öl")
+                    || eq(&w[i], &["içinde"])
+                {
+                    used[i] = true;
+                }
+            }
+            continue;
+        }
+        if option_from.is_some() || clock_from.is_some() {
+        } else if let Some(k) = when.filter(|&k| is(&w[k], &["yakalan"])) {
+            // "yakalanırsam": when a chaser catches the character.
+            used[k] = true;
+            rules.push(ToldRule {
+                when: "yakalandı".into(),
+                then: Vec::new(),
+            });
+            rule = Some(rules.len() - 1);
         } else if let Some(k) = when {
+            // "hazineyi bulunca": a treasure of its own (a thing), not gems to collect.
+            if !named.iter().any(|t| t.0 < k) && k > 0 && w[k - 1].part == w[k].part && !used[k - 1]
+            {
+                let treasure = ["hazine", "elmas", "altın", "mücevher", "sandık"]
+                    .into_iter()
+                    .find(|t| {
+                        let f = fold(t);
+                        w[k - 1].text.starts_with(&f) && w[k - 1].text.len() <= f.len() + 3
+                    });
+                if let Some(t) = treasure {
+                    used[k - 1] = true;
+                    add(&mut things, t, false);
+                    named.push((k - 1, t, false));
+                }
+            }
             let before = named.iter().rev().find(|t| t.0 < k);
             if let Some(&(_, name, zone)) = before {
                 used[k] = true;
@@ -1242,6 +1589,14 @@ fn story(
             || idx
                 .iter()
                 .any(|&i| is_effect(&w[i]) || quote_of(&w[i]).is_some())
+            // "…, 10 altın kazan", "…, get 10 gold": a number won or lost.
+            || idx.iter().any(|&i| {
+                number_at(w, i).is_some()
+                    && idx.iter().any(|&j| {
+                        is(&w[j], &["kazan", "ekle", "kaybet", "kaybed", "gelsin"])
+                            || eq(&w[j], &["al", "alayım", "alsın"])
+                    })
+            })
         {
             rule = last;
         }
@@ -1267,21 +1622,39 @@ fn story(
         last = Some(r);
         // What happens: everything after the "when" in this part (all of it in a part that adds
         // to the last rule).
-        let from = option_from.unwrap_or_else(|| when.map_or(0, |k| k + 1));
+        let from = option_from
+            .or(clock_from)
+            .unwrap_or_else(|| when.map_or(0, |k| k + 1));
         let cond = rules[r].when.split_once(' ').map(|c| c.1.to_string());
         // Each action with the word it was told at, so they keep the order told (a wait puts
         // off only what comes after it).
         let mut then: Vec<(usize, String)> = Vec::new();
         let rest: Vec<usize> = idx.iter().copied().filter(|&i| i >= from).collect();
-        let show_word = |x: &Word| is(x, &["aç", "görün", "göster", "belir", "ortaya"]);
+        let show_word = |x: &Word| {
+            is(x, &["aç", "görün", "göster", "belir", "ortaya"])
+                || eq(x, &["çıksın", "çıkar", "çıkıyor", "çıktı"])
+        };
         let hide_word = |x: &Word| is(x, &["kapan", "kaybol", "gizlen", "silin", "yok"]);
-        let blow_word = |x: &Word| is(x, &["patla", "infilak"]);
+        let blow_word = |x: &Word| is(x, &["patla", "infilak", "çök", "yıkıl", "devril", "yık"]);
         let shows = rest.iter().any(|&i| show_word(&w[i]));
         let hides = rest.iter().any(|&i| hide_word(&w[i]) || blow_word(&w[i]));
         if shows || hides {
             for &(i, n, _) in &named {
-                if i < from || Some(n.to_string()) == cond {
+                // The thing of the "when" itself: blown up or hidden, not shown (it is there).
+                let own = Some(n.to_string()) == cond;
+                if i < from && !own {
                     continue;
+                }
+                // ... and only if it is the thing just before that word ("köprüye gelince
+                // köprü patlasın"; not "anahtarı alınca kapı patlasın").
+                if own {
+                    let verb = rest
+                        .iter()
+                        .copied()
+                        .find(|&j| j > i && (hide_word(&w[j]) || blow_word(&w[j])));
+                    if verb != Some(i + 1) {
+                        continue;
+                    }
                 }
                 // The verb that goes with the thing: the next one told, else the one before.
                 let verb = rest
@@ -1307,7 +1680,13 @@ fn story(
         let life = rest
             .iter()
             .any(|&i| eq(&w[i], &["can", "canım", "canı", "hak"]));
+        // Actions told in other words: counted numbers ("10 altın kazan"), lives lost, more
+        // chasers, being put at a place, night, the weather, going faster.
+        let done = more_actions(w, &rest, &named, cond.as_deref(), used, &mut then);
         for &i in &rest {
+            if done.contains(&i) {
+                continue;
+            }
             let x = &w[i];
             // "5 saniye sonra": what is told after it waits.
             let wait = if eq(x, &["sonra", "geçince"]) {
@@ -1368,11 +1747,11 @@ fn story(
                 }
                 true
             } else if show_word(x) || hide_word(x) {
-                used[i]
+                used[i] || shows || hides
             } else if is(x, &["kazan", "bitir"]) && !life {
                 then.push((i, "kazan".into()));
                 true
-            } else if is(x, &["kaybet", "öl"]) {
+            } else if is(x, &["kaybet", "kaybed"]) || x.raw.starts_with("öl") {
                 then.push((i, "kaybet".into()));
                 true
             } else if is(
@@ -1401,6 +1780,7 @@ fn story(
             }
         }
         then.sort_by_key(|t| t.0);
+        then.dedup_by(|a, b| a.1 == b.1);
         // A wait with nothing after it waits for nothing.
         while then.last().is_some_and(|t| t.1.starts_with("bekle ")) {
             then.pop();
@@ -1486,9 +1866,31 @@ fn is_effect(w: &Word) -> bool {
     is(
         w,
         &[
-            "aç", "görün", "göster", "kazan", "kaybet", "kovala", "peşim", "saldır",
+            "aç",
+            "görün",
+            "göster",
+            "kazan",
+            "kaybet",
+            "kovala",
+            "peşim",
+            "saldır",
+            "zombi",
+            "polis",
+            "düşman",
+            "canavar",
+            "yağmur",
+            "sağanak",
+            "ışınla",
+            "hızlan",
+            "hızlı",
+            "yavaş",
+            "yavaşla",
+            "patla",
+            "çök",
+            "gizlen",
+            "kaybol",
         ],
-    )
+    ) || eq(w, &["gelsin", "kar", "gece", "gündüz", "sabah"])
 }
 
 /// A word with its first letter in capitals, not in Turkish.
@@ -2390,6 +2792,11 @@ fn told_when(w: &str, l: Lang) -> String {
             }
         }
         Some(("süre", "0")) => l.pick("başta", "at the start", "на початку").into(),
+        Some(("sonra", n)) => match l {
+            Lang::Tr => format!("{n} saniye sonra"),
+            Lang::En => format!("after {n} s"),
+            Lang::Uk => format!("через {n} с"),
+        },
         _ if w == "her devirdi" => l
             .pick(
                 "her robot devrildiğinde",
@@ -2423,6 +2830,9 @@ fn told_when(w: &str, l: Lang) -> String {
                 "коли все зібрано",
             )
             .into(),
+        _ if w == "yakalandı" => l
+            .pick("yakalanınca", "when you are caught", "коли тебе спіймають")
+            .into(),
         _ => w.into(),
     }
 }
@@ -2436,6 +2846,22 @@ fn told_do(d: &str, l: Lang) -> String {
     {
         let thing = thing_name(name, l);
         let (up, n) = (by.starts_with('+'), by.trim_start_matches(['+', '-']));
+        return match (l, up) {
+            (Lang::Tr, true) => format!("{n} {thing} kazanırsın"),
+            (Lang::Tr, false) => format!("{n} {thing} kaybedersin"),
+            (Lang::En, true) => format!("you get {n} {thing}"),
+            (Lang::En, false) => format!("you lose {n} {thing}"),
+            (Lang::Uk, true) => format!("ти отримуєш {thing}: {n}"),
+            (Lang::Uk, false) => format!("ти втрачаєш {thing}: {n}"),
+        };
+    }
+    if let Some((name, by)) = d.split_once(' ')
+        && by.starts_with(['+', '-'])
+        && by[1..].parse::<f32>().is_ok()
+        && !["can", "süre", "kovalayan", "hız"].contains(&name)
+    {
+        let thing = thing_name(name, l);
+        let (up, n) = (by.starts_with('+'), &by[1..]);
         return match (l, up) {
             (Lang::Tr, true) => format!("{n} {thing} kazanırsın"),
             (Lang::Tr, false) => format!("{n} {thing} kaybedersin"),
@@ -2509,9 +2935,54 @@ fn told_do(d: &str, l: Lang) -> String {
                 Lang::Uk => format!("{n} роботів починають гнатися за тобою"),
             }
         }
-        Some(("can", _)) => l
-            .pick("bir can kazanırsın", "you get a life", "ти отримуєш життя")
-            .into(),
+        Some(("can", by)) => {
+            let n = by.trim_start_matches(['+', '-']);
+            match (l, by.starts_with('-')) {
+                (Lang::Tr, false) => format!("{n} can kazanırsın"),
+                (Lang::Tr, true) => format!("{n} can kaybedersin"),
+                (Lang::En, false) => {
+                    format!("you get {n} {}", if n == "1" { "life" } else { "lives" })
+                }
+                (Lang::En, true) => {
+                    format!("you lose {n} {}", if n == "1" { "life" } else { "lives" })
+                }
+                (Lang::Uk, false) => format!("ти отримуєш життя: {n}"),
+                (Lang::Uk, true) => format!("ти втрачаєш життя: {n}"),
+            }
+        }
+        Some(("ışınla", n)) => {
+            let n = thing_name(n, l);
+            match l {
+                Lang::Tr => format!("{n} yerine ışınlanırsın"),
+                Lang::En => format!("you are teleported to the {n}"),
+                Lang::Uk => format!("тебе телепортує до: {n}"),
+            }
+        }
+        Some(("hava", what)) => {
+            let kind = what.split_whitespace().next().unwrap_or("");
+            match (kind, l) {
+                ("yağmur", Lang::Tr) => "yağmur başlar".into(),
+                ("kar", Lang::Tr) => "kar başlar".into(),
+                (_, Lang::Tr) => "hava açılır".into(),
+                ("yağmur", Lang::En) => "it starts to rain".into(),
+                ("kar", Lang::En) => "it starts to snow".into(),
+                (_, Lang::En) => "the sky clears".into(),
+                ("yağmur", _) => "починається дощ".into(),
+                ("kar", _) => "починається сніг".into(),
+                _ => "небо прояснюється".into(),
+            }
+        }
+        Some(("hız", by)) => {
+            let n = by.trim_start_matches(['+', '-']);
+            match (l, by.starts_with('-')) {
+                (Lang::Tr, false) => format!("%{n} daha hızlı koşarsın"),
+                (Lang::Tr, true) => format!("%{n} yavaşlarsın"),
+                (Lang::En, false) => format!("you run {n}% faster"),
+                (Lang::En, true) => format!("you slow down by {n}%"),
+                (Lang::Uk, false) => format!("ти бігаєш на {n}% швидше"),
+                (Lang::Uk, true) => format!("ти сповільнюєшся на {n}%"),
+            }
+        }
         Some(("süre", n)) => {
             let n = n.trim_start_matches('+');
             match l {
@@ -2538,6 +3009,8 @@ fn told_do(d: &str, l: Lang) -> String {
             say_in(t, l)
         ),
         _ if d == "kazan" => l.pick("kazanırsın", "you win", "ти перемагаєш").into(),
+        _ if d == "gece" => l.pick("gece olur", "night falls", "настає ніч").into(),
+        _ if d == "gündüz" => l.pick("gündüz olur", "day breaks", "настає день").into(),
         _ if d == "kaybet" => l.pick("kaybedersin", "you lose", "ти програєш").into(),
         _ => d.into(),
     }
@@ -4501,5 +4974,144 @@ mod tests {
         );
         let (p, _) = describe_in("Грати за дракона", None);
         assert_eq!(p.look.map(|l| l.base), Some("ejderha"));
+    }
+
+    #[test]
+    fn rules_told_in_other_words_in_three_languages() {
+        let rules = |text: &str| {
+            let (p, _) = describe_in(text, None);
+            assert!(p.unknown.is_empty(), "{text}: {:?}", p.unknown);
+            p.rules
+                .iter()
+                .map(|r| format!("{} => {}", r.when, r.then.join("; ")))
+                .collect::<Vec<_>>()
+        };
+        let has = |text: &str, want: &str| {
+            let r = rules(text);
+            assert!(r.iter().any(|x| x == want), "{text}: {r:?}");
+        };
+        // Turkish.
+        has(
+            "anahtarı alınca köprü çöksün",
+            "aldı anahtar => patlat köprü",
+        );
+        has(
+            "kırmızı kapıya dokununca kuleye ışınlan",
+            "ulaştı kapı => ışınla kule",
+        );
+        has("sandığı açınca, 10 altın kazan", "aldı sandık => altın +10");
+        has(
+            "kuleye varınca gece olsun ve yağmur yağsın",
+            "ulaştı kule => gece; hava yağmur 0.7",
+        );
+        has(
+            "kuleye varınca sabah olsun ve hava açılsın",
+            "ulaştı kule => gündüz; hava açık",
+        );
+        has("iksiri içince hızlı koş", "aldı iksir => hız +50");
+        has(
+            "hazineyi bulunca yağmur yağsın ve 5 zombi gelsin",
+            "aldı hazine => hava yağmur 0.7; kovalayan +5",
+        );
+        has("bombaya dokunursam öleyim", "aldı bomba => kaybet");
+        has("yakalanırsam 1 canım gitsin", "yakalandı => can -1");
+        has("kristali alınca 3 can kazan", "aldı kristal => can +3");
+        has(
+            "her zombi öldürdüğümde 1 puan kazan, 10 puanda kazan",
+            "her devirdi => puan +1",
+        );
+        has(
+            "kitabı okuyunca \"Sır çözüldü\" yazsın",
+            "aldı kitap => söyle Sır çözüldü",
+        );
+        has(
+            "köprüye gelince köprü patlasın",
+            "ulaştı köprü => patlat köprü",
+        );
+        // "olsun" is not dying ("öl").
+        let r = rules("kristali alınca gece olsun");
+        assert!(!r.iter().any(|x| x.contains("kaybet")), "{r:?}");
+        // Not reaching it in time is the game's clock, not a rule that loses on reaching it.
+        let (p, _) = describe_in("3 dakika içinde kaleye ulaşamazsam kaybedeyim", None);
+        assert!(
+            p.unknown.is_empty() && p.goal.is_some_and(|g| g.seconds == Some(180.0)),
+            "{p:?}"
+        );
+        assert!(
+            !p.rules
+                .iter()
+                .any(|r| r.then.contains(&"kaybet".to_string())),
+            "{:?}",
+            p.rules
+        );
+        // English.
+        has(
+            "When I take the key, the bridge collapses",
+            "aldı anahtar => patlat köprü",
+        );
+        has(
+            "When I touch the door, teleport me to the tower",
+            "ulaştı kapı => ışınla kule",
+        );
+        has(
+            "When I open the chest, I get 10 gold",
+            "aldı sandık => altın +10",
+        );
+        has("When I reach the tower, night falls", "ulaştı kule => gece");
+        has(
+            "When I drink the potion, run faster",
+            "aldı iksir => hız +50",
+        );
+        has("If I get caught, I lose a life", "yakalandı => can -1");
+        has(
+            "When I find the treasure, it starts raining and 5 zombies come",
+            "aldı hazine => hava yağmur 0.7; kovalayan +5",
+        );
+        // Ukrainian.
+        has(
+            "Коли візьму ключ, міст обвалиться",
+            "aldı anahtar => patlat köprü",
+        );
+        has(
+            "Коли торкнуся дверей, телепортуй мене до вежі",
+            "ulaştı kapı => ışınla kule",
+        );
+        has(
+            "Коли відкрию скриню, отримаю 10 золота",
+            "aldı sandık => altın +10",
+        );
+        has("Коли дійду до вежі, настане ніч", "ulaştı kule => gece");
+        has(
+            "Якщо мене спіймають, я втрачу одне життя",
+            "yakalandı => can -1",
+        );
+        // On the game's clock.
+        has(
+            "3 saniye sonra gece olsun ve kar yağsın ve hızlı koş",
+            "sonra 3 => gece; hava kar 0.7; hız +50",
+        );
+        has(
+            "1 dakika sonra yağmur yağsın",
+            "sonra 60 => hava yağmur 0.7",
+        );
+        has(
+            "After 5 seconds teleport me to the tower",
+            "sonra 5 => ışınla kule",
+        );
+        has("Через 3 секунди настане ніч", "sonra 3 => gece");
+        // ... and "3 saniye sonra" inside a rule is still a wait in it.
+        has(
+            "Anahtarı alınca kapı açılsın, 10 saniye sonra kapı kapansın",
+            "aldı anahtar => göster kapı; bekle 10; gizle kapı",
+        );
+        // Said plainly.
+        let (p, _) = describe_in("yakalanırsam 1 canım gitsin", None);
+        assert!(
+            p.summary()
+                .iter()
+                .any(|l| l == "Kural: yakalanınca → 1 can kaybedersin"),
+            "{:?}",
+            p.summary()
+        );
     }
 }

@@ -109,6 +109,32 @@ enum Kind {
 /// English words: what each says in Turkish, and its kind. A word is looked up as written, then
 /// without an "s" or "es" at its end.
 const EN: &[(&str, &str, Kind)] = &[
+    // Rules told in words (see `describe::more_actions`): things done to a thing, what then.
+    ("drink", "iç", Kind::Take),
+    ("drinks", "iç", Kind::Take),
+    ("read", "oku", Kind::Take),
+    ("use", "kullan", Kind::Take),
+    ("press", "bas", Kind::Take),
+    ("eat", "ye", Kind::Take),
+    ("collapse", "çöksün", Kind::Plain),
+    ("collapses", "çöksün", Kind::Plain),
+    ("crumble", "çöksün", Kind::Plain),
+    ("crumbles", "çöksün", Kind::Plain),
+    ("falls", "çöksün", Kind::Plain),
+    ("fall", "çöksün", Kind::Plain),
+    ("teleport", "ışınlan", Kind::Plain),
+    ("teleports", "ışınlan", Kind::Plain),
+    ("faster", "hızlan", Kind::Plain),
+    ("quicker", "hızlan", Kind::Plain),
+    ("slower", "yavaşla", Kind::Plain),
+    ("becomes", "olsun", Kind::Plain),
+    ("become", "olsun", Kind::Plain),
+    ("turns", "olsun", Kind::Plain),
+    ("come", "gelsin", Kind::Plain),
+    ("comes", "gelsin", Kind::Plain),
+    ("arrive", "gelsin", Kind::Plain),
+    ("snowing", "kar", Kind::Plain),
+    ("clears", "açılsın", Kind::Plain),
     // Maps.
     ("hill", "tepe", Kind::Plain),
     ("hills", "tepe", Kind::Plain),
@@ -643,6 +669,36 @@ const EN_DROP: &[&str] = &[
 /// Ukrainian words by their beginning (Ukrainian changes a word's end): the beginning, what it
 /// says in Turkish, its kind. Longer beginnings come first where two would both fit.
 const UK: &[(&str, &str, Kind)] = &[
+    // Rules told in words (see `describe::more_actions`).
+    ("обвал", "çöksün", Kind::Plain),
+    ("заваля", "çöksün", Kind::Plain),
+    ("завали", "çöksün", Kind::Plain),
+    ("зруйну", "çöksün", Kind::Plain),
+    ("впаде", "çöksün", Kind::Plain),
+    ("торкн", "dokun", Kind::Take),
+    ("доторкн", "dokun", Kind::Take),
+    ("вип", "iç", Kind::Take),
+    ("прочита", "oku", Kind::Take),
+    ("телепорт", "ışınlan", Kind::Plain),
+    ("перенес", "ışınlan", Kind::Plain),
+    ("отрима", "al", Kind::Plain),
+    ("одерж", "al", Kind::Plain),
+    ("настан", "olsun", Kind::Plain),
+    ("стане", "olsun", Kind::Plain),
+    ("швидш", "hızlan", Kind::Plain),
+    ("пришвидш", "hızlan", Kind::Plain),
+    ("повільн", "yavaşla", Kind::Plain),
+    ("сповільн", "yavaşla", Kind::Plain),
+    ("бігатиму", "", Kind::Drop),
+    ("спійма", "yakalanırsam", Kind::Plain),
+    ("впійма", "yakalanırsam", Kind::Plain),
+    ("зловл", "yakalanırsam", Kind::Plain),
+    ("втрач", "kaybet", Kind::Plain),
+    ("одне", "bir", Kind::Plain),
+    ("піде", "yağsın", Kind::Plain),
+    ("пішов", "yağsın", Kind::Plain),
+    ("прийд", "gelsin", Kind::Plain),
+    ("з'яв", "gelsin", Kind::Plain),
     ("луг", "çayır", Kind::Plain),
     // Waiting, and things going away.
     ("зачин", "kapan", Kind::Plain),
@@ -1063,6 +1119,8 @@ const UK: &[(&str, &str, Kind)] = &[
 /// Ukrainian words that must be the whole word (short ones, or ones whose beginning other words
 /// share), checked before `UK`.
 const UK_EXACT: &[(&str, &str, Kind)] = &[
+    ("прийдуть", "gelsin", Kind::Plain),
+    ("прийде", "gelsin", Kind::Plain),
     ("через", "sonra", Kind::Plain),
     ("поле", "çayır", Kind::Plain),
     ("полі", "çayır", Kind::Plain),
@@ -1330,6 +1388,24 @@ pub fn to_turkish(text: &str, lang: Lang) -> String {
             toks[i].tr.push("olarak".into());
         }
     }
+    // "after 3 seconds": a wait ("3 saniye sonra"), not a "when".
+    for i in 0..n {
+        if toks[i].gap || !["after", "після"].contains(&toks[i].raw.as_str()) {
+            continue;
+        }
+        let next: Vec<usize> = (i + 1..n).filter(|&j| !toks[j].gap).take(2).collect();
+        if let [num, unit] = next[..]
+            && toks[num].raw.chars().all(|c| c.is_ascii_digit())
+            && toks[unit]
+                .tr
+                .first()
+                .is_some_and(|t| t == "saniye" || t == "dakika")
+        {
+            toks[i].kind = Kind::Plain;
+            toks[i].tr.clear();
+            toks[unit].tr.push("sonra".into());
+        }
+    }
     // "when I take the key": the thing, then the verb with "-ınca" ("anahtar alınca").
     for i in 0..n {
         if toks[i].gap || toks[i].kind != Kind::When {
@@ -1342,11 +1418,39 @@ pub fn to_turkish(text: &str, lang: Lang) -> String {
         let verb = in_part
             .iter()
             .copied()
-            .find(|&j| matches!(toks[j].kind, Kind::Take | Kind::Reach));
+            .find(|&j| matches!(toks[j].kind, Kind::Take | Kind::Reach))
+            // "when I open the chest", "when I touch the door": doing it to the thing.
+            .or_else(|| {
+                in_part.iter().copied().find(|&j| {
+                    ["open", "opens", "touch", "touches", "hit", "kick", "push"]
+                        .contains(&toks[j].raw.as_str())
+                        || toks[j].raw.starts_with("відкри")
+                        || toks[j].tr.first().is_some_and(|t| t == "açılsın")
+                })
+            });
+        // "if I get caught": when a chaser catches the character.
+        if let Some(&c) = in_part.iter().find(|&&j| {
+            ["caught", "catch", "catches"].contains(&toks[j].raw.as_str())
+                || toks[j].tr.first().is_some_and(|t| t == "yakalanırsam")
+        }) {
+            toks[i].tr = vec!["yakalanırsam".into()];
+            toks[c].tr.clear();
+            toks[c].kind = Kind::Drop;
+            continue;
+        }
         let thing = in_part
             .iter()
             .copied()
-            .find(|&j| toks[j].kind == Kind::Thing);
+            .find(|&j| toks[j].kind == Kind::Thing)
+            // "when I find the treasure": a treasure of its own.
+            .or_else(|| {
+                in_part.iter().copied().find(|&j| {
+                    toks[j]
+                        .tr
+                        .first()
+                        .is_some_and(|t| ["hazine", "elmas", "mücevher"].contains(&t.as_str()))
+                })
+            });
         if let (Some(v), Some(t)) = (verb, thing) {
             let when = if toks[v].kind == Kind::Reach {
                 "ulaşınca"
@@ -1419,6 +1523,11 @@ pub fn to_turkish(text: &str, lang: Lang) -> String {
 pub fn thing_name(name: &str, lang: Lang) -> String {
     const NAMES: &[(&str, &str, &str)] = &[
         ("anahtar", "key", "ключ"),
+        ("hazine", "treasure", "скарб"),
+        ("altın", "gold", "золото"),
+        ("elmas", "diamond", "діамант"),
+        ("para", "money", "гроші"),
+        ("harita", "map", "мапа"),
         ("sandık", "chest", "скриня"),
         ("kristal", "crystal", "кристал"),
         ("iksir", "potion", "зілля"),
