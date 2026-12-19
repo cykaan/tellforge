@@ -65,4 +65,4 @@ a blast set off by code:
 - Burnt ground is not drawn darker.
 - The fire does not hurt the character, nor frighten the walkers.
 - The map's own houses do not catch fire; only houses built in the editor do.
-- Cars set alight by a fire only by its blasts.
+- The fire does not set cars alight.
