@@ -1,0 +1,44 @@
+# At: oynanan karakter (kalabalıktaki at ile aynı görünüş). Dört ayaklı: kımıltı'nın
+# yürü, tırıs, koş, şahlan, saldır, ye, ulu, sarsıl ve öl hareketleri.
+govde = box(1.6, 0.5, 0.6) | mat("at", color=(0.5, 0.3, 0.17)) | move(0, 0, 1.25)
+boyun = box(0.85, 0.24, 0.34) | add(box(0.8, 0.08, 0.12), at=(0, 0, 0.22)) | rotate(0, -52, 0) | mat("at", color=(0.5, 0.3, 0.17)) | move(0.98, 0, 1.72)
+kafa = box(0.6, 0.22, 0.24) | rotate(0, 28, 0) | add(box(0.06, 0.06, 0.14), at=(-0.2, 0.07, 0.24)) | add(box(0.06, 0.06, 0.14), at=(-0.2, -0.07, 0.24)) | mat("koyu", color=(0.22, 0.14, 0.1)) | move(1.42, 0, 2.02)
+kuyruk = box(0.14, 0.12, 0.8) | mat("koyu", color=(0.22, 0.14, 0.1)) | rotate(0, 12, 0) | move(-0.92, 0, 1.12)
+sol_on_ust = box(0.2, 0.16, 0.52) | mat("at", color=(0.5, 0.3, 0.17)) | move(0.62, 0.17, 0.78)
+sol_on_alt = box(0.13, 0.12, 0.52) | mat("koyu", color=(0.22, 0.14, 0.1)) | move(0.62, 0.17, 0.26)
+sol_arka_ust = box(0.2, 0.16, 0.52) | mat("at", color=(0.5, 0.3, 0.17)) | move(-0.62, 0.17, 0.78)
+sol_arka_alt = box(0.13, 0.12, 0.52) | mat("koyu", color=(0.22, 0.14, 0.1)) | move(-0.62, 0.17, 0.26)
+sag_on_ust = box(0.2, 0.16, 0.52) | mat("at", color=(0.5, 0.3, 0.17)) | move(0.62, -0.17, 0.78)
+sag_on_alt = box(0.13, 0.12, 0.52) | mat("koyu", color=(0.22, 0.14, 0.1)) | move(0.62, -0.17, 0.26)
+sag_arka_ust = box(0.2, 0.16, 0.52) | mat("at", color=(0.5, 0.3, 0.17)) | move(-0.62, -0.17, 0.78)
+sag_arka_alt = box(0.13, 0.12, 0.52) | mat("koyu", color=(0.22, 0.14, 0.1)) | move(-0.62, -0.17, 0.26)
+
+--- hareket ---
+figür govde: ön-bacaklar=sol_on_ust sag_on_ust, ön-dizler=sol_on_alt sag_on_alt, arka-bacaklar=sol_arka_ust sag_arka_ust, arka-dizler=sol_arka_alt sag_arka_alt, boyun=boyun, kafa=kafa, kuyruk=kuyruk
+
+klip bekle, döngü
+govde: bekle
+
+klip yürü, döngü
+govde: yürü
+
+klip tırıs, döngü
+govde: tırıs
+
+klip koş, döngü
+govde: koş
+
+klip şahlan
+govde: şahlan
+
+klip ye
+govde: ye
+
+klip atla
+govde: atla (2,0,0)
+
+klip sarsıl
+govde: sarsıl
+
+klip öl
+govde: öl

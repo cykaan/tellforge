@@ -1,0 +1,18 @@
+# Kurt: kalabalıkta dolaşan (ya da kovalayan) kurt. Şekli kımıltı örneğinden (examples/kurt.kimilti).
+govde = box(0.95, 0.3, 0.34) | mat("kurk", color=(0.45, 0.47, 0.52)) | move(0, 0, 0.74)
+boyun = box(0.34, 0.2, 0.24) | rotate(0, -35, 0) | mat("kurk", color=(0.45, 0.47, 0.52)) | move(0.55, 0, 0.9)
+kafa = box(0.26, 0.22, 0.2) | add(box(0.2, 0.12, 0.1), at=(0.2, 0, -0.03)) | add(box(0.05, 0.05, 0.1), at=(-0.06, 0.07, 0.13)) | add(box(0.05, 0.05, 0.1), at=(-0.06, -0.07, 0.13)) | mat("bas", color=(0.7, 0.71, 0.74)) | move(0.76, 0, 1.04)
+kuyruk = box(0.5, 0.1, 0.1) | rotate(0, -40, 0) | mat("koyu", color=(0.3, 0.32, 0.37)) | move(-0.64, 0, 0.68)
+sol_on_ust = box(0.13, 0.1, 0.32) | mat("kurk", color=(0.45, 0.47, 0.52)) | move(0.36, 0.11, 0.46)
+sol_on_alt = box(0.09, 0.08, 0.32) | mat("bas", color=(0.7, 0.71, 0.74)) | move(0.36, 0.11, 0.16)
+sol_arka_ust = box(0.13, 0.1, 0.32) | mat("kurk", color=(0.45, 0.47, 0.52)) | move(-0.36, 0.11, 0.46)
+sol_arka_alt = box(0.09, 0.08, 0.32) | mat("bas", color=(0.7, 0.71, 0.74)) | move(-0.36, 0.11, 0.16)
+sag_on_ust = box(0.13, 0.1, 0.32) | mat("kurk", color=(0.45, 0.47, 0.52)) | move(0.36, -0.11, 0.46)
+sag_on_alt = box(0.09, 0.08, 0.32) | mat("bas", color=(0.7, 0.71, 0.74)) | move(0.36, -0.11, 0.16)
+sag_arka_ust = box(0.13, 0.1, 0.32) | mat("kurk", color=(0.45, 0.47, 0.52)) | move(-0.36, -0.11, 0.46)
+sag_arka_alt = box(0.09, 0.08, 0.32) | mat("bas", color=(0.7, 0.71, 0.74)) | move(-0.36, -0.11, 0.16)
+
+--- hareket ---
+figür govde: ön-bacaklar=sol_on_ust sag_on_ust, ön-dizler=sol_on_alt sag_on_alt, arka-bacaklar=sol_arka_ust sag_arka_ust, arka-dizler=sol_arka_alt sag_arka_alt, boyun=boyun, kafa=kafa, kuyruk=kuyruk
+süre 12
+govde: yürü yol (0,0,0) (6,-4,0) (12,0,0) (6,4,0), kapalı, 0..12

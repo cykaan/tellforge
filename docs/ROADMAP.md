@@ -112,6 +112,10 @@ L2. **All of kımıltı's motion in the engine** (asked for on 2026-12-19, after
        See measurement 95.
    - **Horses and wolves:** kımıltı's beasts (`yürü`, `tırıs`, `koş`, `saldır`, `şahlan`, …) in the
      crowd and as characters to play.
+     - done (2026-12-19): a horse and a wolf, each a body for the crowd (and wolves to chase) and
+       a character to play, with their own moves; told on the "anlat" page in three languages.
+       See measurement 96.
+   - L2 is done: next is M (physics for everything).
 M. **Physics for everything**: any object knocking into others and rolling, and joints (a door on
    hinges, a chain); a ragdoll whose trunk bends too.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),

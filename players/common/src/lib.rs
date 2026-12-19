@@ -588,7 +588,7 @@ pub fn join_parts(mut walker: rr_format::Model, second: &rr_format::Model) -> rr
 }
 
 /// The animals a game can have walking about (see `Walkers::animal_body`), by name.
-pub const ANIMALS: [&str; 2] = ["köpek", "kedi"];
+pub const ANIMALS: [&str; 4] = ["köpek", "kedi", "at", "kurt"];
 
 /// The figures that may chase and may also be played (each has a walking body and a character).
 pub const FIGURES: [&str; 4] = ["iskelet", "şövalye", "korsan", "ninja"];
@@ -605,6 +605,7 @@ pub fn chaser_look(what: &str) -> Option<[f32; 2]> {
         "şövalye" => [0.6, 4.0],
         "korsan" => [0.98, 1.5],
         "ninja" => [0.7, 9.0],
+        "kurt" => [0.6, 3.0],
         _ => return None,
     })
 }

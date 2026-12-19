@@ -36,7 +36,11 @@ pub fn blow(name: &str) -> Option<Blow> {
             after: 0.35,
             shot: true,
         })
-    } else if !has(&["savur", "swing"]) && has(&["tekme", "kick", "vur", "punch", "yumruk"]) {
+    } else if !has(&["savur", "swing"])
+        && has(&[
+            "tekme", "kick", "vur", "punch", "yumruk", "saldır", "bite", "şahlan", "rear",
+        ])
+    {
         Some(Blow {
             reach: 1.7,
             half: 1.9,

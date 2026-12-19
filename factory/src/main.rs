@@ -682,6 +682,8 @@ fn who_is(w: &str) -> String {
         (&["dog", "dogs", "собака", "собаки", "пес"], "köpek"),
         (&["cat", "cats", "кіт", "кішка", "коти"], "kedi"),
         (&["rabbit", "bunny", "кролик", "заєць"], "tavşan"),
+        (&["horse", "horses", "кінь", "коні"], "at"),
+        (&["wolf", "wolves", "вовк", "вовки"], "kurt"),
     ];
     word_for(w, WHO).unwrap_or_else(|| w.to_string())
 }
@@ -898,7 +900,7 @@ fn load(path: &Path) -> Result<Recipe, String> {
     for (name, file) in &r.bodies {
         if rr_play::chaser_look(name).is_none() && !rr_play::ANIMALS.contains(&name.as_str()) {
             return Err(format!(
-                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, köpek or kedi"
+                "bodies: {name:?}: a body is for zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, kurt, köpek, kedi or at"
             ));
         }
         if !dir.join(file).is_file() {

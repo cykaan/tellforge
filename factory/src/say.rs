@@ -229,8 +229,8 @@ const MESSAGES: &[(&str, &str, &str)] = &[
         "вигляд: {0}: модель — це файл .sculta, .kimilti або .glb",
     ),
     (
-        "bodies: {}: a body is for zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, köpek or kedi",
-        "vücutlar: {0}: vücut zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, köpek ya da kedi içindir",
+        "bodies: {}: a body is for zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, kurt, köpek, kedi or at",
+        "vücutlar: {0}: vücut zombi, polis, asker, hayalet, haydut, iskelet, şövalye, korsan, ninja, kurt, köpek, kedi ya da at içindir",
         "тіла: {0}: тіло буває для зомбі, поліції, солдата, привида, бандита, собаки або кота",
     ),
     (

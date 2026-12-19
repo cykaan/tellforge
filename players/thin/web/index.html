@@ -290,7 +290,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     'sığınak': ['shelter', 'сховище'], 'liman': ['harbour', 'порт'], 'istasyon': ['station', 'станція'],
     'meydan': ['square', 'площа'], 'tapınak': ['temple', 'храм'],
     'fener': ['lantern', 'ліхтар'], 'yüzük': ['ring', 'перстень'], 'taç': ['crown', 'корона'], 'pusula': ['compass', 'компас'], 'kalkan': ['shield', 'щит'], 'çekiç': ['hammer', 'молоток'], 'bilet': ['ticket', 'квиток'], 'tılsım': ['amulet', 'амулет'], 'madalya': ['medal', 'медаль'], 'kupa': ['trophy', 'кубок'], 'mağara': ['cave', 'печера'], 'kuyu': ['well', 'криниця'], 'çiftlik': ['farm', 'ферма'], 'fabrika': ['factory', 'фабрика'], 'hastane': ['hospital', 'лікарня'], 'okul': ['school', 'школа'], 'değirmen': ['mill', 'млин'], 'geçit': ['gate', 'ворота'], 'saray': ['palace', 'палац'], 'mezarlık': ['graveyard', 'кладовище'], 'çadır': ['tent', 'намет'], 'insan': ['person', 'людина'], 'tavşan': ['rabbit', 'кролик'],
-    'köpek': ['dog', 'собака'], 'kedi': ['cat', 'кіт'], 'başlangıç': ['start', 'старт'], 'taş': ['gem', 'камінець'],
+    'köpek': ['dog', 'собака'], 'kedi': ['cat', 'кіт'], 'at': ['horse', 'кінь'], 'kurt': ['wolf', 'вовк'], 'başlangıç': ['start', 'старт'], 'taş': ['gem', 'камінець'],
     'kovalayan': ['chaser', 'переслідувач'], 'iskelet': ['skeleton', 'скелет'], 'şövalye': ['knight', 'лицар'], 'korsan': ['pirate', 'пірат'], 'ninja': ['ninja', 'ніндзя'],
     'bekçi': ['guard', 'охоронець'], 'satıcı': ['merchant', 'торговець'], 'komutan': ['commander', 'командир'],
     'büyücü': ['wizard', 'чарівник'], 'köylü': ['villager', 'селянин'], 'doktor': ['doctor', 'лікар'], 'yaşlı': ['elder', 'старець'],
@@ -1434,7 +1434,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       // Who to play as: a person, or one of the game's other characters (a rabbit, a dog).
       if (who.length) {
         const all = ['insan', ...who], now = plan.play_as || 'insan';
-        const ICONS = { 'insan': '🧍', 'tavşan': '🐇', 'köpek': '🐕', 'kedi': '🐈', 'iskelet': '🦴', 'şövalye': '🛡', 'korsan': '🏴‍☠️', 'ninja': '🥷' };
+        const ICONS = { 'insan': '🧍', 'tavşan': '🐇', 'köpek': '🐕', 'kedi': '🐈', 'at': '🐎', 'kurt': '🐺', 'iskelet': '🦴', 'şövalye': '🛡', 'korsan': '🏴‍☠️', 'ninja': '🥷' };
         box.append(button(L.character + (ICONS[now] || '') + ' ' + N(now), () => {
           const next = all[(all.indexOf(now) + 1) % all.length];
           plan.play_as = next === 'insan' ? null : next;
