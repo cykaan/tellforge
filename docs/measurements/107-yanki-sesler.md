@@ -47,6 +47,4 @@ In the browser (Chromium, WebGL2 player, sound on after a tap):
 
 ## Not yet
 
-- When the character is played (not watched), the player does not have the map of where the
-  sky is open, so it hears no room under a roof; streets and fields still echo.
-- Footsteps sound the same on every ground.
+- (Both done in measurement 108: the room under a roof while playing, and footsteps by ground.)

@@ -34,6 +34,25 @@ struct Room {
     slap_level: GainNode,
 }
 
+/// What is underfoot, for how a footstep sounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ground {
+    /// Asphalt and other hard ground: a knock and a scuff.
+    Hard,
+    /// Stone, paving: a harder, brighter click.
+    Stone,
+    /// Grass: a soft swish.
+    Grass,
+    /// Bare earth: a dull thud.
+    Earth,
+    /// Snow lying: a crunch.
+    Snow,
+    /// Hard ground in the rain: a knock with a splash.
+    Wet,
+    /// Wading in water.
+    Water,
+}
+
 /// The ways a walker makes itself heard (see `Chatter`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Say {
@@ -478,17 +497,59 @@ impl Audio {
     /// A footstep at `p` (`loud` from 0 to 1): a soft knock and a short scuff, a little different
     /// each time.
     pub fn step(&mut self, p: [f32; 3], loud: f32) {
-        let Some(t) = self.voice(0.15) else { return };
+        self.step_on(p, loud, Ground::Hard);
+    }
+
+    /// A footstep at `p` on `ground`: each sounds of its own (see `Ground`), a little different
+    /// each time.
+    pub fn step_on(&mut self, p: [f32; 3], loud: f32, ground: Ground) {
+        let long = if ground == Ground::Water { 0.3 } else { 0.15 };
+        let Some(t) = self.voice(long) else { return };
         let Some(to) = self.at(p, 3.0) else { return };
-        let (f, l) = (
-            600.0 + self.rand() * 600.0,
-            (0.8 + self.rand() * 0.4) * loud,
-        );
+        let l = (0.8 + self.rand() * 0.4) * loud;
         let pitch = 90.0 + self.rand() * 40.0;
-        let _ = self.knock(t, pitch, pitch * 0.6, 0.5 * l, 0.07, &to);
-        let _ = self.burst(t, BiquadFilterType::Lowpass, f, 0.8, l, 0.08, &to);
-        let f2 = 2200.0 + self.rand() * 800.0;
-        let _ = self.burst(t, BiquadFilterType::Bandpass, f2, 1.5, l * 0.3, 0.04, &to);
+        let (f, f2) = (600.0 + self.rand() * 600.0, 2200.0 + self.rand() * 800.0);
+        use BiquadFilterType::{Bandpass, Highpass, Lowpass};
+        match ground {
+            Ground::Hard | Ground::Wet => {
+                let _ = self.knock(t, pitch, pitch * 0.6, 0.5 * l, 0.07, &to);
+                let _ = self.burst(t, Lowpass, f, 0.8, l, 0.08, &to);
+                let _ = self.burst(t, Bandpass, f2, 1.5, l * 0.3, 0.04, &to);
+                if ground == Ground::Wet {
+                    // A splash on top.
+                    let _ = self.burst(t + 0.01, Highpass, 2800.0, 0.7, l * 0.35, 0.1, &to);
+                }
+            }
+            Ground::Stone => {
+                // A harder, brighter click.
+                let _ = self.knock(t, pitch * 1.6, pitch, 0.45 * l, 0.05, &to);
+                let _ = self.burst(t, Highpass, 2600.0 + f, 1.0, l * 0.5, 0.05, &to);
+            }
+            Ground::Grass => {
+                // A soft swish of blades, hardly a knock.
+                let _ = self.knock(t, pitch * 0.8, pitch * 0.5, 0.12 * l, 0.06, &to);
+                let _ = self.burst(t, Bandpass, f2 + 800.0, 0.6, l * 0.35, 0.14, &to);
+            }
+            Ground::Earth => {
+                // A dull thud.
+                let _ = self.knock(t, pitch * 0.75, pitch * 0.45, 0.6 * l, 0.09, &to);
+                let _ = self.burst(t, Lowpass, 380.0 + f * 0.2, 0.7, l * 0.8, 0.09, &to);
+            }
+            Ground::Snow => {
+                // A crunch: a few tiny bursts close together.
+                for k in 0..4 {
+                    let at = t + k as f64 * 0.025 + self.rand() as f64 * 0.01;
+                    let hz = 1500.0 + self.rand() * 1800.0;
+                    let _ = self.burst(at, Bandpass, hz, 2.0, l * 0.35, 0.03, &to);
+                }
+                let _ = self.knock(t, pitch * 0.7, pitch * 0.5, 0.2 * l, 0.08, &to);
+            }
+            Ground::Water => {
+                // Wading: a slosh and a splash.
+                let _ = self.burst(t, Bandpass, 700.0 + f * 0.3, 0.5, l * 0.9, 0.25, &to);
+                let _ = self.burst(t + 0.03, Highpass, 3000.0, 0.7, l * 0.4, 0.18, &to);
+            }
+        }
     }
 
     /// Something heavy landing at `p`; `hard` is how suddenly it stopped (metres per second).

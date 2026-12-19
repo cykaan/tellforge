@@ -1321,6 +1321,8 @@ struct App {
     heard: Vec<Vec3>,
     /// Sounds started since the last frame-rate line (footsteps, bumps), for the log.
     played: [u32; 3],
+    /// Footsteps heard on each kind of ground (`rr_audio::Ground`, in its order) this second.
+    underfoot: [u32; 7],
     #[cfg(feature = "physics")]
     bumped: Vec<([f32; 3], f32)>,
     /// Rain or snow and dust (drawn in the picture only, not the sun's view).
@@ -1671,8 +1673,9 @@ impl App {
         };
         let n = walkers.count();
         // Where a camera has open sky (one bit per ground cell), for the one following a walker.
+        // (Also for how the place echoes: under a roof it is a room.)
         let sky_bits = match walkers.ground() {
-            Some(g) if cfg.near => fetch("sky.bits")
+            Some(g) => fetch("sky.bits")
                 .await
                 .ok()
                 .filter(|b| b.len() == (g.w * g.h).div_ceil(8))
@@ -2569,6 +2572,7 @@ impl App {
             hero_feet,
             heard: Vec::new(),
             played: [0; 3],
+            underfoot: [0; 7],
             #[cfg(feature = "physics")]
             bumped: Vec::new(),
             effects,
@@ -3577,7 +3581,13 @@ impl App {
         let dt = ((ms - self.talk_ms) / 1000.0) as f32;
         if dt >= 0.25 {
             self.talk_ms = ms;
-            if let Some(g) = self.walkers.ground() {
+            // The character's ground where there is one: water is no wall to it (the walkers'
+            // ground has water in the way).
+            let ground = match &self.hero {
+                Some((_, g, _)) => Some(g),
+                None => self.walkers.ground(),
+            };
+            if let Some(g) = ground {
                 let e = rr_play::sound::echo_at(g, &self.sky_bits, [ear.x, ear.z]);
                 audio.echo(e.reverb, e.slap, e.delay);
                 if let Some(w) = web_sys::window() {
@@ -3614,14 +3624,20 @@ impl App {
         self.walkers.footsteps(&mut self.heard);
         let steps: Vec<[f32; 3]> = self.heard.iter().map(|p| p.to_array()).collect();
         for (p, _) in rr_audio::nearest(&steps, ear, 25.0, 3) {
-            audio.step(p, 0.7);
+            audio.step_on(
+                p,
+                0.7,
+                underfoot(&self.land, &self.built, self.rain, self.snow, p),
+            );
             self.played[0] += 1;
         }
         if let (Some(feet), Some((hero, ..))) = (&mut self.hero_feet, &self.hero) {
             self.heard.clear();
             feet.watch(0, |n| hero.node(n), &mut self.heard);
             for p in &self.heard {
-                audio.step(p.to_array(), 1.0);
+                let g = underfoot(&self.land, &self.built, self.rain, self.snow, p.to_array());
+                self.underfoot[g as usize] += 1;
+                audio.step_on(p.to_array(), 1.0, g);
                 self.played[0] += 1;
             }
         }
@@ -4718,6 +4734,15 @@ impl App {
                     audio.clock()
                 ));
                 self.played = [0; 3];
+                let names = ["hard", "stone", "grass", "earth", "snow", "wet", "water"];
+                let on: Vec<String> = names
+                    .iter()
+                    .zip(self.underfoot)
+                    .filter(|(_, n)| *n > 0)
+                    .map(|(k, n)| format!("{k}:{n}"))
+                    .collect();
+                log(&format!("rr-steps {}", on.join(" ")));
+                self.underfoot = [0; 7];
             }
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
@@ -4731,6 +4756,27 @@ impl App {
             self.frames = 0;
             self.since = ms;
         }
+    }
+}
+
+/// What a footstep at `p` sounds of: the ground there (`land`, built water), and the weather on
+/// it.
+fn underfoot(
+    land: &rr_play::blaze::Land,
+    built: &[rr_play::built::Piece],
+    rain: f32,
+    snow: f32,
+    p: [f32; 3],
+) -> rr_audio::Ground {
+    use rr_play::sound::Underfoot as U;
+    match rr_play::sound::underfoot(land, built, [p[0], p[2]], rain, snow) {
+        U::Hard => rr_audio::Ground::Hard,
+        U::Stone => rr_audio::Ground::Stone,
+        U::Grass => rr_audio::Ground::Grass,
+        U::Earth => rr_audio::Ground::Earth,
+        U::Snow => rr_audio::Ground::Snow,
+        U::Wet => rr_audio::Ground::Wet,
+        U::Water => rr_audio::Ground::Water,
     }
 }
 
