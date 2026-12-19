@@ -87,7 +87,7 @@ const T = {
     intro: 'Nasıl bir oyun istediğini yaz (Türkçe, İngilizce ya da Ukraynaca). Ne anladığımı aşağıda gösteririm; doğruysa oyunu açarsın.',
     lbl: 'Oyunun anlatımı', ph: 'Örnek: Gece yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun, 3 canım olsun',
     got: 'Anladığım oyun', ai: 'Yapay zekâ anlasın (serbest anlatım)', thinking: 'Yapay zekâ düşünüyor…',
-    mine: 'Kaydettiklerim', play: '▶ Oyna', edit: '✏️ Düzenle', file: '⬇ Dosya', del: 'Sil', openFile: '📂 Dosyadan oyun aç (.rustreal.json)', noFile: 'Burada dosya indirilemiyor.', badFile: 'Bu dosya bir Rustreal oyunu değil.', opened: n => `Açıldı ve kaydedildi: ${n}`, sure: n => `${n} silinsin mi? Bir daha dokun.`,
+    mine: 'Kaydettiklerim', play: '▶ Oyna', edit: '✏️ Düzenle', file: '⬇ Dosya', del: 'Sil', openFile: '📂 Dosyadan oyun aç (.rustreal.json)', noFile: 'Burada dosya indirilemiyor.', badFile: 'Bu dosya bir Rustreal oyunu değil.', building: n => `${n} haritası kuruluyor: Fl0wers gerçek haritayı internetten indirip kuruyor, kımıltı karakterleri hazırlıyor. Biraz sürebilir…`, placeFailed: e => `Harita kurulamadı (internet bağlantısını ve yer adını kontrol et): ${e}`, needsApp: 'Gerçek bir yerin haritası, Windows paketindeki Rustreal.exe ile açınca kurulur. Burada mahallede oynamak için yeniden bas.', opened: n => `Açıldı ve kaydedildi: ${n}`, sure: n => `${n} silinsin mi? Bir daha dokun.`,
     lvl: k => `Bölüm ${k}`, levels: n => `${n} bölüm`, chain: n => `🔗 Seçilen ${n} oyunu bölüm bölüm oyna`, pickLvl: 'bölümlere kat',
     go: 'Onayla ve oyna', place: 'Haritada kendim yerleştireyim', unk: 'Anlamadığım kelimeler: ',
     first: 'Önce oyununu yaz.', aiSaid: 'Yapay zekâ şöyle anladı: ', cant: 'Motor şimdilik bunları yapamıyor: ',
@@ -110,7 +110,7 @@ const T = {
     intro: 'Write what kind of game you want (in English, Turkish or Ukrainian). I show below what I understood; if it is right, open the game.',
     lbl: 'The game, told', ph: 'For example: a rainy night in town, collect 10 gems in 3 minutes, 15 cars, 3 lives',
     got: 'The game I understood', ai: 'Let the AI understand it (free description)', thinking: 'The AI is thinking…',
-    mine: 'My games', play: '▶ Play', edit: '✏️ Edit', file: '⬇ File', del: 'Delete', openFile: '📂 Open a game from a file (.rustreal.json)', noFile: 'A file cannot be downloaded here.', badFile: 'This file is not a Rustreal game.', opened: n => `Opened and saved: ${n}`, sure: n => `Delete ${n}? Tap again.`,
+    mine: 'My games', play: '▶ Play', edit: '✏️ Edit', file: '⬇ File', del: 'Delete', openFile: '📂 Open a game from a file (.rustreal.json)', noFile: 'A file cannot be downloaded here.', badFile: 'This file is not a Rustreal game.', building: n => `Building the map of ${n}: Fl0wers downloads the real map and builds it, kımıltı readies the characters. This can take a while…`, placeFailed: e => `The map could not be built (check the internet connection and the place's name): ${e}`, needsApp: 'A real place\'s map is built when this page is opened with Rustreal.exe from the Windows package. Press again to play in the town here.', opened: n => `Opened and saved: ${n}`, sure: n => `Delete ${n}? Tap again.`,
     lvl: k => `Level ${k}`, levels: n => `${n} levels`, chain: n => `🔗 Play the ${n} chosen games as levels`, pickLvl: 'add to levels',
     go: 'Looks right, play', place: 'Let me place things on the map', unk: 'Words I did not understand: ',
     first: 'Write your game first.', aiSaid: 'The AI understood it as: ', cant: 'The engine cannot do these yet: ',
@@ -133,7 +133,7 @@ const T = {
     intro: 'Напиши, яку гру ти хочеш (українською, англійською чи турецькою). Нижче я покажу, що зрозумів; якщо все правильно, відкривай гру.',
     lbl: 'Опис гри', ph: 'Наприклад: дощова ніч у місті, збери 10 каменів за 3 хвилини, 15 машин, 3 життя',
     got: 'Гра, яку я зрозумів', ai: 'Нехай зрозуміє ШІ (вільний опис)', thinking: 'ШІ думає…',
-    mine: 'Мої ігри', play: '▶ Грати', edit: '✏️ Редагувати', file: '⬇ Файл', del: 'Видалити', openFile: '📂 Відкрити гру з файлу (.rustreal.json)', noFile: 'Тут не можна завантажити файл.', badFile: 'Цей файл — не гра Rustreal.', opened: n => `Відкрито й збережено: ${n}`, sure: n => `Видалити ${n}? Торкнись ще раз.`,
+    mine: 'Мої ігри', play: '▶ Грати', edit: '✏️ Редагувати', file: '⬇ Файл', del: 'Видалити', openFile: '📂 Відкрити гру з файлу (.rustreal.json)', noFile: 'Тут не можна завантажити файл.', badFile: 'Цей файл — не гра Rustreal.', building: n => `Будується мапа: ${n}. Fl0wers завантажує справжню мапу й будує її, kımıltı готує персонажів. Це може тривати…`, placeFailed: e => `Не вдалося збудувати мапу (перевір інтернет і назву місця): ${e}`, needsApp: 'Мапа справжнього місця будується, коли сторінку відкрито через Rustreal.exe з пакета для Windows. Натисни ще раз, щоб грати в місті тут.', opened: n => `Відкрито й збережено: ${n}`, sure: n => `Видалити ${n}? Торкнись ще раз.`,
     lvl: k => `Рівень ${k}`, levels: n => `рівнів: ${n}`, chain: n => `🔗 Грати вибрані ігри (${n}) рівень за рівнем`, pickLvl: 'до рівнів',
     go: 'Все вірно, грати', place: 'Розставлю речі на мапі сам', unk: 'Слова, яких я не зрозумів: ',
     first: 'Спершу опиши гру.', aiSaid: 'ШІ зрозумів так: ', cant: 'Рушій поки що цього не вміє: ',
@@ -372,6 +372,32 @@ const assetsIn = async a => {
 const saved = () => { try { const g = JSON.parse(localStorage.getItem('rr-games') || '[]'); return Array.isArray(g) ? g : []; } catch (e) { return []; } };
 const store = g => { try { localStorage.setItem('rr-games', JSON.stringify(g)); return true; } catch (e) { return false; } };
 const BASES = ['mahalle', 'tepe', 'harabe', 'alan'];
+// A game on a real place's map, built for it by Rustreal.exe (see `fromPlace`).
+const isBase = b => BASES.includes(b) || /^yer-[a-z0-9-]{1,60}$/.test(b);
+// Without Rustreal.exe a real place cannot be built: once told, the town is played instead.
+let noApp = false;
+// The map a told game is played on: its base, or for a real place the game Rustreal.exe builds
+// for it (Fl0wers fetches the map); null when it could not be built.
+const fromPlace = async p => {
+  const place = p.settings && p.settings.place;
+  if (!place) return p.base;
+  if (noApp) return p.base;
+  const buttons = [$('go'), $('place')], was = buttons.map(b => b.disabled);
+  buttons.forEach(b => { b.disabled = true; });
+  $('msg').textContent = t().building(place);
+  try {
+    const season = p.settings.weather && p.settings.weather[0] === 'snow' ? 'winter' : 'summer';
+    let r;
+    try {
+      r = await fetch('rr/yer?ad=' + encodeURIComponent(place) + '&mevsim=' + season, { headers: { 'X-Rustreal': '1' } });
+    } catch (e) { r = null; }
+    const j = r && (r.headers.get('content-type') || '').includes('json') ? await r.json() : null;
+    if (!j) { noApp = true; $('msg').textContent = t().needsApp; return null; }
+    if (!r.ok || !j.base) { $('msg').textContent = t().placeFailed(j.error || r.status); return null; }
+    $('msg').textContent = '';
+    return j.base;
+  } finally { buttons.forEach((b, i) => { b.disabled = was[i]; }); }
+};
 const open = (g, edit) => {
   location.href = g.base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify({ ...g.plan, saved: g.id, edit }));
 };
@@ -379,7 +405,7 @@ let deleting = null;
 // Saved games chosen to be played as levels, in the order they were chosen.
 let chosen = [];
 function mine() {
-  const games = saved().filter(g => g && BASES.includes(g.base) && g.plan);
+  const games = saved().filter(g => g && isBase(g.base) && g.plan);
   chosen = chosen.filter(id => games.some(g => g.id === id));
   $('mine').hidden = !games.length;
   const chain = $('chain');
@@ -422,7 +448,7 @@ $('openFile').querySelector('input').onchange = async e => {
   if (!f) return;
   try {
     const g = JSON.parse(await f.text());
-    if (!g || g.rustreal !== 1 || !BASES.includes(g.base) || typeof g.plan !== 'object') throw 0;
+    if (!g || g.rustreal !== 1 || !isBase(g.base) || typeof g.plan !== 'object') throw 0;
     const game = { id: 'g' + Date.now().toString(36), name: String(g.name || f.name).slice(0, 80), base: g.base, when: Date.now(), plan: g.plan };
     await assetsIn(g.assets);
     store([game, ...saved()]);
@@ -432,17 +458,26 @@ $('openFile').querySelector('input').onchange = async e => {
 };
 mine();
 // The editor: the same game, its map seen from above, things and the start placed by tapping.
-$('place').onclick = () => {
+$('place').onclick = async () => {
   if (!plan) return;
-  location.href = plan.base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
+  const base = await fromPlace(plan);
+  if (!base) return;
+  location.href = base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify({ ...plan.settings, edit: true }));
 };
-$('go').onclick = () => {
+$('go').onclick = async () => {
   if (levels) {
-    const list = levels.map(l => ({ base: l.base, plan: l.settings }));
+    const list = [];
+    for (const l of levels) {
+      const base = await fromPlace(l);
+      if (!base) return;
+      list.push({ base, plan: l.settings });
+    }
     if (keepSeries('told', levels[0].name, list)) return playSeries('told', list);
   }
   if (!plan) return;
-  location.href = plan.base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify(plan.settings));
+  const base = await fromPlace(plan);
+  if (!base) return;
+  location.href = base + '/index.html?lang=' + lang + '&go=1&p=' + encodeURIComponent(JSON.stringify(plan.settings));
 };
 </script>
 </body></html>

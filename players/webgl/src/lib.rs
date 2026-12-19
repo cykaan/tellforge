@@ -75,6 +75,8 @@ struct Config {
     blur: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
+    /// The map paints its own road lines (see `markings`).
+    painted: bool,
     /// How many cars drive on the roads.
     cars: usize,
     /// A helicopter parked near the character's start, to fly.
@@ -338,6 +340,9 @@ fn game_config() -> Config {
             blur: blur_asked(get(&c, "blur").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
+            painted: get(&c, "painted")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
                 js_sys::Array::from(&v)
                     .iter()
@@ -429,6 +434,7 @@ fn game_config() -> Config {
         carry: Vec::new(),
         blur: blur_asked(true),
         detail: !hash_has("plain"),
+        painted: false,
         lamps: Vec::new(),
         goal: None,
     }
@@ -1668,7 +1674,8 @@ impl App {
             None => Vec::new(),
         };
         let road_lines = match walkers.ground() {
-            Some(g) if !road_bits.is_empty() && cfg.detail => {
+            // Not over a map's own road paint.
+            Some(g) if !road_bits.is_empty() && cfg.detail && !cfg.painted => {
                 rr_play::markings::lines(g, &road_bits)
             }
             _ => Vec::new(),

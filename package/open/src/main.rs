@@ -2,10 +2,21 @@
 //! the folder given) to this computer only, on a free port, and opens it in the default browser.
 //! A browser will not run a game's WebAssembly from a file opened by double-click, so this small
 //! server is what a double-click needs. It stops when its window is closed.
+//!
+//! It also builds games on real places for the "tell a game" page: `GET /rr/yer?ad=Messina`
+//! (with the header `X-Rustreal: 1`, which other sites' pages cannot send to it) makes a recipe
+//! from the town's (`kaynak/oyunlar/anlat/mahalle/recipe.toml`) with the place's map instead,
+//! builds it with the factory beside it (`motor/rr`, which runs Fl0wers to fetch and build the
+//! map, kımıltı and Sculta-TR) into the folder served, as `yer-<name>`, and answers
+//! `{"base":"yer-<name>"}` (or `{"error":…}`). A place built once is not built again.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Mutex;
+
+/// One build at a time.
+static BUILDING: Mutex<()> = Mutex::new(());
 
 fn main() {
     let root = std::env::args_os()
@@ -87,6 +98,8 @@ fn serve(stream: TcpStream, root: &Path) -> std::io::Result<()> {
         }
         // The headers: only how much body follows matters (it is read and dropped).
         let mut body = 0usize;
+        // Asked by the page itself (a header another site's page cannot add without asking).
+        let mut ours = false;
         loop {
             let mut h = String::new();
             if lines.read_line(&mut h)? == 0 {
@@ -101,11 +114,33 @@ fn serve(stream: TcpStream, root: &Path) -> std::io::Result<()> {
             {
                 body = v.trim().parse().unwrap_or(0);
             }
+            if let Some((k, v)) = h.split_once(':')
+                && k.eq_ignore_ascii_case("x-rustreal")
+                && v.trim() == "1"
+            {
+                ours = true;
+            }
         }
         std::io::copy(&mut (&mut lines).take(body as u64), &mut std::io::sink())?;
         let mut parts = first.split_whitespace();
         let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
         let path = target.split(['?', '#']).next().unwrap_or("/");
+        if path == "/rr/yer" {
+            let (code, json) = if ours {
+                place(root, target)
+            } else {
+                (403, "{\"error\":\"not from this page\"}".to_string())
+            };
+            let head = format!(
+                "HTTP/1.1 {code} {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n",
+                if code == 200 { "OK" } else { "Error" },
+                json.len()
+            );
+            out.write_all(head.as_bytes())?;
+            out.write_all(json.as_bytes())?;
+            out.flush()?;
+            continue;
+        }
         let file = local(root, path);
         let found = file.as_ref().and_then(|f| {
             let f = if f.is_dir() {
@@ -133,6 +168,172 @@ fn serve(stream: TcpStream, root: &Path) -> std::io::Result<()> {
             _ => out.write_all(b"HTTP/1.1 405 Method Not Allowed\r\nContent-Length: 0\r\n\r\n")?,
         }
         out.flush()?;
+    }
+}
+
+/// Builds (once) the game on a real place: `target` is `/rr/yer?ad=<name>&mevsim=<season>`.
+/// Gives the HTTP status and the JSON answer.
+fn place(root: &Path, target: &str) -> (u16, String) {
+    let query = target.split_once('?').map_or("", |(_, q)| q);
+    let get = |key: &str| {
+        query.split('&').find_map(|kv| {
+            let (k, v) = kv.split_once('=')?;
+            (k == key).then(|| decode(&v.replace('+', " "))).flatten()
+        })
+    };
+    let Some(name) = get("ad")
+        .map(|n| {
+            n.chars()
+                .filter(|c| !c.is_control() && !"\"\\".contains(*c))
+                .take(80)
+                .collect::<String>()
+        })
+        .filter(|n| !n.trim().is_empty())
+    else {
+        return (400, err("no place given"));
+    };
+    let season = match get("mevsim").as_deref() {
+        Some("winter") => "winter",
+        Some("autumn") => "autumn",
+        _ => "summer",
+    };
+    let slug = format!(
+        "yer-{}{}",
+        slug(&name),
+        if season == "summer" { "" } else { "-kis" }
+    );
+    let game = root.join(&slug);
+    let _one = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
+    if game.join("index.html").is_file() {
+        return (200, format!("{{\"base\":\"{slug}\"}}"));
+    }
+    // The factory and the examples, beside this program (or where RR_MOTOR, RR_KAYNAK say).
+    let motor = std::env::var_os("RR_MOTOR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| beside("motor"));
+    let kaynak = std::env::var_os("RR_KAYNAK")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| beside("kaynak").join("oyunlar"));
+    let rr = motor.join(format!("rr{}", std::env::consts::EXE_SUFFIX));
+    let town = kaynak.join("anlat").join("mahalle").join("recipe.toml");
+    let (Ok(recipe), true) = (std::fs::read_to_string(&town), rr.is_file()) else {
+        return (
+            501,
+            err("the factory is not here (motor, kaynak beside Rustreal.exe)"),
+        );
+    };
+    // The town's recipe, on the place's map.
+    let map = format!("[map]\nplace = \"{name}\"\nradius = 250\nseason = \"{season}\"\n");
+    let mut out = String::new();
+    let mut skip = false;
+    for line in recipe.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            skip = t == "[map]";
+            if skip {
+                out += &map;
+                continue;
+            }
+        }
+        if !skip {
+            out += line;
+            out.push('\n');
+        }
+    }
+    let dir = kaynak.join("anlat").join(&slug);
+    if let Err(e) =
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join("recipe.toml"), out))
+    {
+        return (500, err(&e.to_string()));
+    }
+    println!("{name}: harita kuruluyor / building the map (Fl0wers)...");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut paths = vec![motor.clone()];
+    paths.extend(std::env::split_paths(&path));
+    let mut c = std::process::Command::new(&rr);
+    c.arg("build")
+        .arg(dir.join("recipe.toml"))
+        .arg("-o")
+        .arg(&game)
+        .arg("--player")
+        .arg(motor.join("oynatici").join("webgl"))
+        .env("PATH", std::env::join_paths(paths).unwrap_or(path));
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No new window for the factory.
+        c.creation_flags(0x0800_0000);
+    }
+    match c.output() {
+        Ok(o) if o.status.success() && game.join("index.html").is_file() => {
+            println!("{name}: hazır / ready");
+            (200, format!("{{\"base\":\"{slug}\"}}"))
+        }
+        Ok(o) => {
+            // The last lines it said, which tell what went wrong.
+            let said = String::from_utf8_lossy(&o.stderr).to_string()
+                + &String::from_utf8_lossy(&o.stdout);
+            let tail: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
+            let tail = tail[tail.len().saturating_sub(3)..].join(" / ");
+            println!("{name}: olmadı / failed: {tail}");
+            let _ = std::fs::remove_dir_all(&game);
+            (502, err(&tail))
+        }
+        Err(e) => (500, err(&e.to_string())),
+    }
+}
+
+/// A JSON error answer.
+fn err(what: &str) -> String {
+    let what: String = what
+        .chars()
+        .map(|c| {
+            if c == '"' || c == '\\' || c.is_control() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect();
+    format!("{{\"error\":\"{what}\"}}")
+}
+
+/// A place's name as a folder's: lower case letters (Turkish ones without their marks), digits
+/// and dashes.
+fn slug(name: &str) -> String {
+    let mut s = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        let c = match c {
+            'ç' => 'c',
+            'ğ' => 'g',
+            'ı' | 'î' | 'ì' | 'í' => 'i',
+            'ö' | 'ò' | 'ó' | 'ô' => 'o',
+            'ş' => 's',
+            'ü' | 'ù' | 'ú' | 'û' => 'u',
+            'à' | 'á' | 'â' | 'ä' | 'ã' => 'a',
+            'õ' => 'o',
+            'ñ' => 'n',
+            // The dot "İ" keeps when made lower case.
+            '\u{307}' => continue,
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            c => c,
+        };
+        if c.is_ascii_alphanumeric() {
+            s.push(c);
+        } else if !s.ends_with('-') && !s.is_empty() {
+            s.push('-');
+        }
+    }
+    let s: String = s.trim_end_matches('-').chars().take(40).collect();
+    if s.is_empty() {
+        // A name in other letters: by its letters' numbers.
+        let mut h: u32 = 5381;
+        for c in name.chars() {
+            h = h.wrapping_mul(33) ^ c as u32;
+        }
+        format!("{h:x}")
+    } else {
+        s.trim_end_matches('-').to_string()
     }
 }
 
@@ -203,5 +404,15 @@ mod tests {
         assert_eq!(local(r, "/a/%2E%2E/%2E%2E/gizli"), None);
         assert_eq!(local(r, "/%zz"), None);
         assert_eq!(kind(Path::new("a.wasm")), "application/wasm");
+    }
+
+    #[test]
+    fn places_get_plain_folder_names() {
+        assert_eq!(slug("Messina"), "messina");
+        assert_eq!(slug("İstanbul Kadıköy"), "istanbul-kadikoy");
+        assert_eq!(slug("Piazza Duomo, Messina"), "piazza-duomo-messina");
+        assert_eq!(slug("São Paulo"), "sao-paulo");
+        assert!(!slug("Київ").is_empty() && slug("Київ").chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(err("a \"b\"\n"), "{\"error\":\"a  b  \"}");
     }
 }

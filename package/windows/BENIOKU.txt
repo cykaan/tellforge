@@ -5,7 +5,7 @@ Rustreal, oyunları bir tariften (recipe.toml) kuran bir oyun motoru. Bu pakette
 - haritaları Fl0wers yapar (gerçek harita verisinden şehir, yol, tepe),
 - karakter hareketlerini kımıltı yapar (yürüme, koşma, tekme, takla...),
 - eşyaları Sculta-TR yapar.
-Kurulum gerekmez, internet gerekmez.
+Kurulum gerekmez. İnternet yalnızca gerçek bir yerin haritası için gerekir.
 
 
 1) OYNAMAK
@@ -15,14 +15,20 @@ tarayıcıda (Chrome, Edge ya da Firefox) açılır.
 
 - Açılan sayfa "Oyununu anlat": nasıl bir oyun istediğini yaz (örnek: "Gece
   yağmurlu bir mahallede 3 dakikada 10 taş topla, 15 araba olsun"), sonra oyunu aç.
+- Dünyanın herhangi bir yerinde oynamak için yerin adını yaz:
+  "Messina'da gece 5 taş topla", "New York'ta zombiler kovalasın",
+  "İstanbul Kadıköy'de yarış" ya da "yer: Piazza Duomo, Messina. 5 taş topla".
+  Fl0wers o yerin gerçek haritasını internetten (OpenStreetMap) indirip şehri
+  kurar, oyun birkaç saniyede açılır. Bunun için internet gerekir; bir kez
+  kurulan yer bir daha indirilmez.
 - Oyunda "Düzenle" ile haritaya duvar, ev, yol, tepe, gölet, zemin (çim, taş,
   tahta) koyabilir, döndürüp boyutlandırabilirsin. "Kod" ile Türkçe kod yazılır.
 - Yürüme: W A S D ya da oklar. Koşma: Shift. Kamera: fareyle sürükle.
 - Bitince siyah pencereyi kapat.
 
 Windows "Windows bilgisayarınızı korudu" derse: "Ek bilgi" -> "Yine de çalıştır".
-Programlar imzasız olduğu için bu uyarı çıkar. Dışarıya hiçbir bağlantı
-yapmazlar; oyun yalnızca bu bilgisayarda açılır.
+Programlar imzasız olduğu için bu uyarı çıkar. Oyun yalnızca bu bilgisayarda
+açılır; internete yalnızca Fl0wers, istenen yerin haritasını indirmek için çıkar.
 
 
 2) KENDİ OYUNUNU DERLEMEK (motor araçları)

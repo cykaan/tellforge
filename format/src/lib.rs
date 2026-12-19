@@ -45,7 +45,10 @@ pub mod material {
     /// "tree_trunks…").
     pub fn of_name(name: &str) -> u8 {
         let n = name.to_ascii_lowercase();
-        if n.starts_with("ground") || n.starts_with("grass") || n.starts_with("terrain") {
+        // Paint on the roads (Fl0wers' lane lines and crossings) is plain white, not asphalt.
+        if n.starts_with("road_paint") || n.starts_with("lane_marking") {
+            PLAIN
+        } else if n.starts_with("ground") || n.starts_with("grass") || n.starts_with("terrain") {
             GROUND
         } else if n.starts_with("road") || n.starts_with("street") || n.starts_with("path") {
             ROAD

@@ -373,6 +373,9 @@ Then, as before (the first three bring "make the game you want" closest):
      three tools for Windows (Fl0wers for maps, kımıltı for motion, Sculta-TR for things) and
      the example recipes, built with `oyun-derle.bat`. `scripts/package-windows.sh`; see
      measurement 112.
+   - step 2 (done 2026-12-19): a game told in a real place ("Messina'da gece 5 taş topla"):
+     Rustreal.exe has Fl0wers fetch the map and the factory build the game, then the page opens
+     it. Maps with their own road paint get no lines from the players. See measurement 113.
 
 ## Later
 
