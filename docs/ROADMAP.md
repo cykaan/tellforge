@@ -136,6 +136,10 @@ M. **Physics for everything**: any object knocking into others and rolling, and 
    - next: whatever M still lacks is left for later; N (effects after the picture) comes next.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
    motion blur; sharper shadows near the camera.
+   - step 1 (done 2026-12-19): glow: lamps at night, fire, blasts, the sun and bright glints
+     glow round their edges, in both players; "Parlama: açık/kapalı" in the settings
+     (`#...-noglow`). See measurement 101.
+   - next: shade in corners (ambient occlusion).
 
 What Unity and Unreal let people do that Rustreal does not yet. **First, in this order** (asked
 for on 2026-12-17; these come before everything below):

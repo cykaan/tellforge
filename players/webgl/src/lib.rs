@@ -10,7 +10,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{WebGl2RenderingContext as GL, WebGlBuffer, WebGlProgram, WebGlUniformLocation};
+use web_sys::{
+    WebGl2RenderingContext as GL, WebGlBuffer, WebGlFramebuffer, WebGlProgram, WebGlTexture,
+    WebGlUniformLocation,
+};
 
 fn log(s: &str) {
     web_sys::console::log_1(&s.into());
@@ -62,6 +65,8 @@ struct Config {
     lamps: Vec<f32>,
     /// Edges smoothed (on unless the recipe or the page says otherwise).
     smooth: bool,
+    /// Bright things glow (on unless the recipe or the page, `#...-noglow`, says otherwise).
+    glow: bool,
     /// Surface detail on the map (on unless the recipe or the page, `#...-plain`, says otherwise).
     detail: bool,
     /// How many cars drive on the roads.
@@ -99,6 +104,13 @@ fn smooth_asked(recipe: bool) -> bool {
         .and_then(|w| w.location().hash().ok())
         .unwrap_or_default();
     rr_play::light::smooth_asked(&hash, recipe)
+}
+
+fn glow_asked(recipe: bool) -> bool {
+    let hash = web_sys::window()
+        .and_then(|w| w.location().hash().ok())
+        .unwrap_or_default();
+    rr_play::light::glow_asked(&hash, recipe)
 }
 
 /// Night: the page's address over the recipe's.
@@ -289,6 +301,7 @@ fn game_config() -> Config {
             music: get(&c, "music").and_then(|v| v.as_bool()).unwrap_or(true) && !hash_has("quiet"),
             night: night_asked(get(&c, "night").and_then(|v| v.as_bool()).unwrap_or(false)),
             smooth: smooth_asked(get(&c, "smooth").and_then(|v| v.as_bool()).unwrap_or(true)),
+            glow: glow_asked(get(&c, "glow").and_then(|v| v.as_bool()).unwrap_or(true)),
             detail: get(&c, "detail").and_then(|v| v.as_bool()).unwrap_or(true)
                 && !hash_has("plain"),
             lamps: get(&c, "lamps").map_or(Vec::new(), |v| {
@@ -377,6 +390,7 @@ fn game_config() -> Config {
         actions: Vec::new(),
         music: false,
         smooth: smooth_asked(true),
+        glow: glow_asked(true),
         detail: !hash_has("plain"),
         lamps: Vec::new(),
         goal: None,
@@ -628,9 +642,16 @@ void main() {
         c += sun_colour * glint * lit * 1.2;
     }
     float dist = length(v_world - eye) * fog;
-    c = mix(c, sky_horizon, 1.0 - exp(-dist * dist));
+    float haze = 1.0 - exp(-dist * dist);
+    c = mix(c, sky_horizon, haze);
+    // How much it glows (kept in alpha for the glow pass; the screen's own alpha is never
+    // written): what is lit from within (a lamp at night, fire, a blast), a little by day, and
+    // glints brighter than white. Less through the haze.
+    float own = max(col.r, max(col.g, col.b)) > 1.0 ? (night > 0.5 ? 1.0 : 0.3) : 0.0;
+    float shine = clamp((max(c.r, max(c.g, c.b)) - 0.9) * 2.0, 0.0, 1.0);
+    float glows = max(own, shine) * (1.0 - haze);
     // Model colours are linear; the screen wants sRGB (wgpu does this step by itself).
-    o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
+    o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), glows);
 }"#;
 
 /// The sun's view, for the shadow map: depth only.
@@ -681,9 +702,249 @@ out vec4 o;
 void main() {
     vec3 d = normalize(v_dir);
     vec3 c = mix(sky_horizon, sky_top, pow(clamp(d.y, 0.0, 1.0), 0.6));
-    c += vec3(1.0, 0.9, 0.7) * pow(max(dot(d, sun), 0.0), 300.0) * glow;
-    o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), 1.0);
+    float disc = pow(max(dot(d, sun), 0.0), 300.0) * glow;
+    c += vec3(1.0, 0.9, 0.7) * disc;
+    // The sun itself glows (alpha, for the glow pass).
+    o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), clamp(disc * 1.5, 0.0, 1.0));
 }"#;
+
+/// The passes after the picture is drawn: one triangle over the whole screen.
+const FULL_VS: &str = r#"#version 300 es
+out vec2 uv;
+void main() {
+    vec2 c = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+    uv = c;
+    gl_Position = vec4(c * 2.0 - 1.0, 0.0, 1.0);
+}"#;
+
+/// Glow, 1: what glows (colour times its alpha), a quarter as wide and high (16 pixels each,
+/// four looks of four pixels blended).
+const BRIGHT_FS: &str = r#"#version 300 es
+precision mediump float;
+uniform sampler2D pic;
+uniform vec2 texel;
+in vec2 uv;
+out vec4 o;
+void main() {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 4; i++) {
+        vec4 s = texture(pic, uv + (vec2(i & 1, i >> 1) - 0.5) * 2.0 * texel);
+        sum += s.rgb * s.a;
+    }
+    o = vec4(sum * 0.25, 1.0);
+}"#;
+
+/// Glow, 2: blurred one way (nine pixels in five looks, Gaussian), then the other.
+const BLUR_FS: &str = r#"#version 300 es
+precision mediump float;
+uniform sampler2D pic;
+uniform vec2 step_;
+in vec2 uv;
+out vec4 o;
+void main() {
+    vec3 c = texture(pic, uv).rgb * 0.2270270270;
+    c += (texture(pic, uv + step_ * 1.3846153846).rgb + texture(pic, uv - step_ * 1.3846153846).rgb) * 0.3162162162;
+    c += (texture(pic, uv + step_ * 3.2307692308).rgb + texture(pic, uv - step_ * 3.2307692308).rgb) * 0.0702702703;
+    o = vec4(c, 1.0);
+}"#;
+
+/// Glow, 3: the picture with the glow over it, onto the screen.
+const COMPOSE_FS: &str = r#"#version 300 es
+precision mediump float;
+uniform sampler2D pic, glow;
+uniform float strength;
+in vec2 uv;
+out vec4 o;
+void main() {
+    vec3 g = texture(glow, uv).rgb * strength;
+    vec3 c = texture(pic, uv).rgb;
+    // Added, but kept from burning out: what is bright already gets less.
+    o = vec4(c + g * (1.0 - c * 0.5), 1.0);
+}"#;
+
+/// Where a program's setting is.
+fn uniform(gl: &GL, p: &WebGlProgram, name: &str) -> Result<WebGlUniformLocation, JsValue> {
+    gl.get_uniform_location(p, name)
+        .ok_or_else(|| JsValue::from_str(&format!("no {name}")))
+}
+
+/// A picture to draw into and read from: RGBA, 8 bits, blended when read.
+fn picture(gl: &GL, w: i32, h: i32) -> Result<(WebGlFramebuffer, WebGlTexture), JsValue> {
+    let tex = gl.create_texture().ok_or("no texture")?;
+    gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
+    gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::RGBA8, w, h);
+    for (k, v) in [
+        (GL::TEXTURE_MIN_FILTER, GL::LINEAR),
+        (GL::TEXTURE_MAG_FILTER, GL::LINEAR),
+        (GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE),
+        (GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE),
+    ] {
+        gl.tex_parameteri(GL::TEXTURE_2D, k, v as i32);
+    }
+    let fbo = gl.create_framebuffer().ok_or("no framebuffer")?;
+    gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&fbo));
+    gl.framebuffer_texture_2d(
+        GL::FRAMEBUFFER,
+        GL::COLOR_ATTACHMENT0,
+        GL::TEXTURE_2D,
+        Some(&tex),
+        0,
+    );
+    Ok((fbo, tex))
+}
+
+/// Glow (bloom): the picture is drawn off screen, what glows in it is taken out small, blurred,
+/// and laid back over it on the screen.
+struct Bloom {
+    /// Where the scene is drawn (several samples a pixel when edges are smoothed).
+    scene: WebGlFramebuffer,
+    /// The scene's picture (the samples blended into it first, when there are several).
+    resolve: Option<WebGlFramebuffer>,
+    pic: WebGlTexture,
+    size: [i32; 2],
+    /// Two small pictures (a quarter as wide and high), blurred from one to the other.
+    small: [(WebGlFramebuffer, WebGlTexture); 2],
+    small_size: [i32; 2],
+    bright: WebGlProgram,
+    bright_texel: WebGlUniformLocation,
+    blur: WebGlProgram,
+    blur_step: WebGlUniformLocation,
+    compose: WebGlProgram,
+}
+
+impl Bloom {
+    fn new(gl: &GL, w: i32, h: i32, smooth: bool) -> Result<Bloom, JsValue> {
+        let (resolve, pic) = picture(gl, w, h)?;
+        let depth = gl.create_renderbuffer().ok_or("no renderbuffer")?;
+        let samples = if smooth {
+            gl.get_parameter(GL::MAX_SAMPLES)?
+                .as_f64()
+                .unwrap_or(0.0)
+                .min(4.0) as i32
+        } else {
+            0
+        };
+        let (scene, resolve) = if samples > 1 {
+            let scene = gl.create_framebuffer().ok_or("no framebuffer")?;
+            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&scene));
+            let colour = gl.create_renderbuffer().ok_or("no renderbuffer")?;
+            gl.bind_renderbuffer(GL::RENDERBUFFER, Some(&colour));
+            gl.renderbuffer_storage_multisample(GL::RENDERBUFFER, samples, GL::RGBA8, w, h);
+            gl.framebuffer_renderbuffer(
+                GL::FRAMEBUFFER,
+                GL::COLOR_ATTACHMENT0,
+                GL::RENDERBUFFER,
+                Some(&colour),
+            );
+            gl.bind_renderbuffer(GL::RENDERBUFFER, Some(&depth));
+            gl.renderbuffer_storage_multisample(
+                GL::RENDERBUFFER,
+                samples,
+                GL::DEPTH_COMPONENT24,
+                w,
+                h,
+            );
+            gl.framebuffer_renderbuffer(
+                GL::FRAMEBUFFER,
+                GL::DEPTH_ATTACHMENT,
+                GL::RENDERBUFFER,
+                Some(&depth),
+            );
+            (scene, Some(resolve))
+        } else {
+            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&resolve));
+            gl.bind_renderbuffer(GL::RENDERBUFFER, Some(&depth));
+            gl.renderbuffer_storage(GL::RENDERBUFFER, GL::DEPTH_COMPONENT24, w, h);
+            gl.framebuffer_renderbuffer(
+                GL::FRAMEBUFFER,
+                GL::DEPTH_ATTACHMENT,
+                GL::RENDERBUFFER,
+                Some(&depth),
+            );
+            (resolve, None)
+        };
+        if gl.check_framebuffer_status(GL::FRAMEBUFFER) != GL::FRAMEBUFFER_COMPLETE {
+            gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+            return Err("glow: the picture cannot be drawn off screen".into());
+        }
+        let small_size = [(w / 4).max(1), (h / 4).max(1)];
+        let small = [
+            picture(gl, small_size[0], small_size[1])?,
+            picture(gl, small_size[0], small_size[1])?,
+        ];
+        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        let bright = program(gl, FULL_VS, BRIGHT_FS)?;
+        let blur = program(gl, FULL_VS, BLUR_FS)?;
+        let compose = program(gl, FULL_VS, COMPOSE_FS)?;
+        gl.use_program(Some(&compose));
+        gl.uniform1i(Some(&uniform(gl, &compose, "pic")?), 0);
+        gl.uniform1i(Some(&uniform(gl, &compose, "glow")?), 1);
+        gl.uniform1f(
+            Some(&uniform(gl, &compose, "strength")?),
+            rr_play::light::GLOW_STRENGTH,
+        );
+        Ok(Bloom {
+            scene,
+            resolve,
+            pic,
+            size: [w, h],
+            small,
+            small_size,
+            bright_texel: uniform(gl, &bright, "texel")?,
+            bright,
+            blur_step: uniform(gl, &blur, "step_")?,
+            blur,
+            compose,
+        })
+    }
+
+    /// After the scene is drawn into `scene`: the glow, and the picture with it onto the screen.
+    fn finish(&self, gl: &GL) {
+        let [w, h] = self.size;
+        let [sw, sh] = self.small_size;
+        if let Some(r) = &self.resolve {
+            gl.bind_framebuffer(GL::READ_FRAMEBUFFER, Some(&self.scene));
+            gl.bind_framebuffer(GL::DRAW_FRAMEBUFFER, Some(r));
+            gl.blit_framebuffer(0, 0, w, h, 0, 0, w, h, GL::COLOR_BUFFER_BIT, GL::NEAREST);
+        }
+        gl.disable(GL::DEPTH_TEST);
+        gl.depth_mask(false);
+        gl.active_texture(GL::TEXTURE0);
+        // What glows, small.
+        gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.small[0].0));
+        gl.viewport(0, 0, sw, sh);
+        gl.use_program(Some(&self.bright));
+        gl.uniform2f(Some(&self.bright_texel), 1.0 / w as f32, 1.0 / h as f32);
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.pic));
+        gl.draw_arrays(GL::TRIANGLES, 0, 3);
+        // Blurred across and down, twice (wider each time).
+        gl.use_program(Some(&self.blur));
+        for spread in [1.0f32, 2.0] {
+            for (from, to, d) in [(0, 1, [1.0f32, 0.0]), (1, 0, [0.0, 1.0])] {
+                gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.small[to].0));
+                gl.bind_texture(GL::TEXTURE_2D, Some(&self.small[from].1));
+                gl.uniform2f(
+                    Some(&self.blur_step),
+                    d[0] * spread / sw as f32,
+                    d[1] * spread / sh as f32,
+                );
+                gl.draw_arrays(GL::TRIANGLES, 0, 3);
+            }
+        }
+        // The picture and its glow, onto the screen.
+        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        gl.viewport(0, 0, w, h);
+        gl.use_program(Some(&self.compose));
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.pic));
+        gl.active_texture(GL::TEXTURE1);
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.small[0].1));
+        gl.draw_arrays(GL::TRIANGLES, 0, 3);
+        gl.bind_texture(GL::TEXTURE_2D, None);
+        gl.active_texture(GL::TEXTURE0);
+        gl.depth_mask(true);
+        gl.enable(GL::DEPTH_TEST);
+    }
+}
 
 /// The scene's program and the places of its per-frame settings.
 struct Shading {
@@ -732,6 +993,8 @@ struct App {
     height: u32,
     main: Shading,
     shadow: Shadow,
+    /// Glow: the picture drawn off screen first (none when it is off, or cannot be).
+    bloom: Option<Bloom>,
     sky: Sky,
     map: (WebGlBuffer, i32),
     pieces: rr_play::pieces::Pieces,
@@ -974,7 +1237,12 @@ impl App {
         let cfg = game_config();
         // Smooth edges: the browser's own multisampling of the page's picture.
         let opts = js_sys::Object::new();
-        js_sys::Reflect::set(&opts, &"antialias".into(), &cfg.smooth.into())?;
+        // With glow the picture is drawn off screen, smoothed there: the screen's own is not needed.
+        js_sys::Reflect::set(
+            &opts,
+            &"antialias".into(),
+            &(cfg.smooth && !cfg.glow).into(),
+        )?;
         let gl: GL = canvas
             .get_context_with_context_options("webgl2", &opts)?
             .ok_or("WebGL2 is not available")?
@@ -1390,6 +1658,24 @@ impl App {
             fbo,
             tex,
         };
+        // Glow, if asked for and the picture can be drawn off screen here.
+        let bloom = if cfg.glow {
+            match Bloom::new(&gl, width as i32, height as i32, cfg.smooth) {
+                Ok(b) => Some(b),
+                Err(e) => {
+                    log(&format!(
+                        "rr-glow off: {}",
+                        e.as_string().unwrap_or_default()
+                    ));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        // The screen stays opaque: its alpha is cleared to 1 and never written (the scene keeps
+        // how much it glows there, see FS).
+        gl.clear_color(0.0, 0.0, 0.0, 1.0);
 
         let kprog = program(&gl, SKY_VS, SKY_FS)?;
         gl.use_program(Some(&kprog));
@@ -1785,6 +2071,7 @@ impl App {
             height,
             main,
             shadow,
+            bloom,
             sky,
             map: (map_buf, (verts.len() / 9) as i32),
             pieces,
@@ -3669,9 +3956,12 @@ impl App {
 
         // 2. The picture: the scene, lit, shadowed and hazy; then the sky, only where nothing else
         //    is (drawn last at the far end of the depth range, so covered pixels cost nothing).
-        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        gl.bind_framebuffer(GL::FRAMEBUFFER, self.bloom.as_ref().map(|b| &b.scene));
         gl.viewport(0, 0, self.width as i32, self.height as i32);
+        gl.color_mask(true, true, true, true);
         gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
+        // On the screen itself, alpha is not written (it says how much things glow).
+        gl.color_mask(true, true, true, self.bloom.is_some());
         gl.use_program(Some(&self.main.prog));
         gl.uniform_matrix4fv_with_f32_array(Some(&self.main.view_proj), false, &vp.to_cols_array());
         gl.uniform1f(Some(&self.main.clock), ((now() / 1000.0) % 3600.0) as f32);
@@ -3704,6 +3994,10 @@ impl App {
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
         gl.depth_mask(true);
         gl.depth_func(GL::LESS);
+        // 3. After the picture: the glow over it, onto the screen.
+        if let Some(b) = &self.bloom {
+            b.finish(gl);
+        }
         #[cfg(not(feature = "physics"))]
         let _ = dt;
 
