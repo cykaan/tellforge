@@ -801,6 +801,19 @@ fn told_look(r: &mut Recipe) -> Result<(), String> {
         p.actions.clone_from(&c.actions);
         p.walk_speed = c.walk_speed;
         p.run_speed = c.run_speed;
+    } else if look.four_legged() {
+        // A being of the table on four legs: the wolf's moves, at its own speeds.
+        p.stand = "bekle".into();
+        p.walk = "yürü".into();
+        p.run = "koş".into();
+        p.actions = rr_play::varlik::FOUR_ACTIONS
+            .iter()
+            .map(|a| a.to_string())
+            .collect();
+        if let Some((w, r)) = look.speeds() {
+            p.walk_speed = Some(w);
+            p.run_speed = Some(r);
+        }
     }
     Ok(())
 }

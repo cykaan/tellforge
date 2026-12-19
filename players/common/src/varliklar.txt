@@ -1,0 +1,118 @@
+# Varlıklar: yazıyla istenebilen karakterler (bkz. varlik.rs). Her satır bir varlık:
+#   türkçe adlar | english names | українські назви : vücut ölçüler renkler özellikler
+# Adlar: Türkçe ekler (dinozoru, dinozorlar) ve İngilizce çoğul (-s) kendiliğinden okunur;
+# Ukraynaca adlar kök olarak yazılır (4 harf ve uzunu, ardından gelen ekle okunur).
+# Vücut: iki (iki ayaklı), dort (dört ayaklı), kus (iki ayaklı, kolları kanat, gagalı),
+#   ayaksiz (bacakları gövdesinde gizli: yılan, balık).
+# Ölçüler (metre ya da kat): boy (iki ayaklıda tüm boy, dört ayaklıda omuz yüksekliği),
+#   uzun (dört ayaklının gövde uzunluğu), en, kafa, boyun, kuyruk, bacak, kol.
+# Renkler: renk (gövde), bas (kafa), alt (bacaklar), ek (özellikler); ad ya da r,g,b.
+# Özellikler: kulak=uzun|sivri|yuvarlak|buyuk, boynuz, hortum, yele, gaga, kanat, diken,
+#   yuzgec, anten, kabuk, cizgi=renk, benek=renk, burun (uzun ağız), kutukafa, gozsuz,
+#   ve kılık eklentileri (sapka, tac, migfer, sac, sakal, gozluk, maske, pelerin, canta,
+#   kilic, kalkan, tabanca). yakin=ad: oyunun kendi karakterlerinden en yakını.
+
+# --- Masal ve hayal ---
+dinozor, tiranozor | dinosaur, t-rex, trex | динозавр, тиранозавр : iki boy=3.6 kafa=1.9 kutukafa kol=0.45 bacak=1.15 en=1.4 kuyruk=2.8 renk=0.32,0.55,0.25 bas=0.32,0.55,0.25 alt=0.26,0.45,0.2 diken ek=0.85,0.8,0.5 yakin=kurt
+uzun boyunlu dinozor, brontozor, diplodok | long-necked dinosaur, brontosaurus, diplodocus | бронтозавр, диплодок : dort boy=2.2 uzun=3.4 en=1.3 boyun=2.4 kuyruk=3.2 kafa=0.8 renk=0.45,0.55,0.4 bas=0.45,0.55,0.4 alt=0.38,0.48,0.34 yakin=at
+ejderha, ejder | dragon | дракон : dort boy=1.6 uzun=2.6 en=1.2 boyun=1.0 kuyruk=2.4 kafa=1.1 burun renk=0.7,0.12,0.1 bas=0.7,0.12,0.1 alt=0.5,0.08,0.06 kanat diken boynuz ek=0.95,0.75,0.2 yakin=kurt
+robot | robot | робот : iki boy=2.1 kutukafa en=1.3 renk=gümüş bas=0.6,0.62,0.68 alt=0.45,0.47,0.52 anten ek=0.9,0.2,0.15
+astronot | astronaut, spaceman | астронавт, космонавт : iki boy=1.95 en=1.25 kafa=1.3 renk=beyaz bas=beyaz alt=beyaz canta migfer ek=0.95,0.6,0.15
+uzaylı | alien, martian | інопланетянин, інопланетян, прибульц : iki boy=1.6 kafa=1.7 en=0.8 kol=1.2 renk=0.4,0.85,0.35 bas=0.4,0.85,0.35 alt=0.3,0.65,0.25 anten ek=0.4,0.85,0.35
+cadı | witch | відьма, відьм : iki boy=1.85 renk=0.25,0.1,0.35 bas=0.55,0.75,0.4 alt=0.1,0.1,0.12 sapka sac ek=0.1,0.1,0.12 yakin=iskelet
+peri | fairy, pixie | фея, фею, феї : iki boy=1.1 en=0.75 renk=pembe bas=ten alt=pembe kanat sac ek=0.75,0.9,1.0
+dev adam, trol | ogre, troll | огр, троль : iki boy=3.6 en=1.5 kafa=1.1 renk=0.45,0.5,0.3 bas=0.55,0.6,0.38 alt=0.35,0.28,0.18 yakin=şövalye
+cüce | dwarf | гном : iki boy=1.2 en=1.35 kafa=1.15 renk=0.5,0.2,0.12 bas=ten alt=0.3,0.2,0.12 sakal migfer ek=0.75,0.45,0.2
+mumya | mummy | мумія, мумі : iki boy=1.9 renk=0.85,0.8,0.65 bas=0.85,0.8,0.65 alt=0.85,0.8,0.65 cizgi=0.7,0.65,0.5 yakin=iskelet
+vampir, drakula | vampire, dracula | вампір, дракула : iki boy=1.95 en=0.9 renk=0.08,0.08,0.1 bas=0.85,0.85,0.88 alt=0.08,0.08,0.1 pelerin sac ek=0.08,0.08,0.1 yakin=iskelet
+kardan adam | snowman | сніговик : iki boy=1.8 en=1.6 kafa=1.4 kol=0.6 bacak=0.5 renk=beyaz bas=beyaz alt=beyaz sapka ek=0.1,0.1,0.12
+şeytan, iblis | devil, demon | диявол, демон, біс : iki boy=2.0 renk=0.7,0.08,0.06 bas=0.7,0.08,0.06 alt=0.4,0.04,0.04 boynuz kuyruk=1.0 ek=0.15,0.1,0.1
+melek | angel | ангел : iki boy=1.95 renk=beyaz bas=ten alt=beyaz kanat sac ek=beyaz
+canavar, yaratık | monster, beast, creature | монстр, чудовиськ, потвор : iki boy=2.6 en=1.5 kafa=1.3 kol=1.3 renk=0.35,0.25,0.5 bas=0.35,0.25,0.5 alt=0.25,0.18,0.38 boynuz diken ek=0.9,0.85,0.7 yakin=kurt
+tek boynuzlu at, unicorn | unicorn | єдиноріг : dort boy=1.5 uzun=1.6 boyun=0.7 kuyruk=0.8 kafa=0.9 burun renk=beyaz bas=beyaz alt=beyaz yele boynuz ek=0.95,0.6,0.85 yakin=at
+kurtadam | werewolf | перевертень, вовкулак : iki boy=2.2 en=1.3 kafa=1.2 kutukafa burun renk=0.4,0.32,0.25 bas=0.4,0.32,0.25 alt=0.3,0.24,0.18 kulak=sivri kuyruk=0.6 yakin=kurt
+ruh | spirit | дух : iki boy=1.8 renk=0.85,0.9,0.95 bas=0.85,0.9,0.95 alt=0.85,0.9,0.95 yakin=iskelet
+deniz kızı | mermaid | русалка, русалк : ayaksiz boy=1.1 uzun=1.8 kafa=0.9 kuyruk=0.8 renk=0.2,0.65,0.6 bas=ten alt=0.2,0.65,0.6 sac yuzgec ek=0.95,0.5,0.15
+
+# --- Meslekler ve insanlar ---
+itfaiyeci | firefighter, fireman | пожежник, пожежн : iki boy=1.95 en=1.15 renk=0.85,0.15,0.1 bas=ten alt=0.12,0.12,0.14 migfer ek=0.95,0.8,0.1
+aşçı | cook, chef | кухар, шеф-кухар : iki boy=1.9 en=1.2 renk=beyaz bas=ten alt=0.15,0.15,0.18 sapka ek=beyaz
+futbolcu | footballer, football player, soccer player | футболіст : iki boy=1.95 renk=0.1,0.35,0.85 bas=ten alt=beyaz sac ek=0.2,0.12,0.08
+kovboy | cowboy | ковбой : iki boy=1.95 renk=0.6,0.35,0.15 bas=ten alt=0.15,0.25,0.5 sapka tabanca ek=0.45,0.28,0.14
+samuray | samurai | самурай, самура : iki boy=1.9 renk=0.6,0.1,0.1 bas=ten alt=0.1,0.1,0.12 migfer kilic ek=0.15,0.15,0.18 yakin=ninja
+viking | viking | вікінг : iki boy=2.05 en=1.3 renk=0.45,0.3,0.18 bas=ten alt=0.35,0.25,0.15 migfer sakal kalkan boynuz ek=0.6,0.62,0.66 yakin=şövalye
+prenses | princess | принцеса, принцес : iki boy=1.8 en=0.9 renk=pembe bas=ten alt=pembe tac sac ek=0.95,0.75,0.2
+kral | king | король, корол : iki boy=2.0 en=1.15 renk=0.5,0.08,0.12 bas=ten alt=0.35,0.06,0.1 tac sakal pelerin ek=0.95,0.75,0.2
+kraliçe | queen | королева, королев : iki boy=1.9 renk=0.45,0.1,0.55 bas=ten alt=0.45,0.1,0.55 tac sac pelerin ek=0.95,0.75,0.2
+prens | prince | принц : iki boy=1.95 renk=0.15,0.25,0.65 bas=ten alt=beyaz tac pelerin ek=0.95,0.75,0.2
+denizci, gemici | sailor | моряк, матрос : iki boy=1.95 renk=beyaz bas=ten alt=0.08,0.12,0.38 sapka ek=beyaz
+pilot | pilot | пілот, льотчик : iki boy=1.95 renk=0.08,0.12,0.38 bas=ten alt=0.08,0.12,0.38 sapka gozluk ek=0.08,0.12,0.38
+işçi, inşaatçı | worker, builder | робітник, будівельник : iki boy=1.95 en=1.15 renk=turuncu bas=ten alt=0.2,0.3,0.55 migfer ek=0.95,0.8,0.1
+hemşire | nurse | медсестра, медсестр : iki boy=1.8 renk=beyaz bas=ten alt=beyaz sapka ek=beyaz
+öğretmen | teacher | вчитель, вчител, учител : iki boy=1.9 renk=0.35,0.45,0.3 bas=ten alt=0.25,0.25,0.3 gozluk
+bilim insanı, profesör | scientist, professor | науковець, науков, професор : iki boy=1.9 renk=beyaz bas=ten alt=0.25,0.25,0.3 gozluk sac ek=0.7,0.7,0.72
+dedektif | detective | детектив : iki boy=1.95 renk=0.6,0.5,0.35 bas=ten alt=0.3,0.25,0.2 sapka ek=0.35,0.28,0.2
+bebek | baby | немовля, немовл, малюк : iki boy=0.8 kafa=1.5 en=1.2 renk=0.95,0.85,0.9 bas=ten alt=0.95,0.85,0.9
+okçu | archer | лучник : iki boy=1.95 renk=0.2,0.45,0.2 bas=ten alt=0.35,0.25,0.15 sapka canta ek=0.25,0.5,0.25
+gladyatör | gladiator | гладіатор : iki boy=2.0 en=1.3 renk=0.6,0.35,0.15 bas=ten alt=0.5,0.3,0.12 migfer kilic kalkan ek=0.8,0.6,0.25 yakin=şövalye
+dalgıç | diver | водолаз, дайвер : iki boy=1.95 renk=0.08,0.08,0.1 bas=0.08,0.08,0.1 alt=0.08,0.08,0.1 gozluk canta ek=0.95,0.8,0.1
+palyaço | clown | клоун : iki boy=1.9 en=1.3 renk=0.95,0.8,0.15 bas=beyaz alt=0.85,0.15,0.1 sac sapka ek=0.85,0.15,0.1
+
+# --- Memeliler ---
+ayı | bear | ведмід, ведмед : dort boy=1.1 uzun=1.6 en=1.4 boyun=0.3 kuyruk=0.15 kafa=1.1 kulak=yuvarlak renk=0.42,0.28,0.15 bas=0.42,0.28,0.15 alt=0.35,0.22,0.12 yakin=köpek
+kutup ayısı | polar bear | білий ведмід : dort boy=1.1 uzun=1.7 en=1.4 boyun=0.35 kuyruk=0.15 kafa=1.0 kulak=yuvarlak renk=0.95,0.95,0.92 bas=0.95,0.95,0.92 alt=0.9,0.9,0.86 yakin=köpek
+panda | panda | панда, панд : dort boy=0.9 uzun=1.3 en=1.4 boyun=0.25 kafa=1.2 kulak=yuvarlak renk=beyaz bas=beyaz alt=0.08,0.08,0.1 ek=0.08,0.08,0.1 yakin=köpek
+aslan | lion | лев, лева : dort boy=1.1 uzun=1.7 boyun=0.4 kuyruk=0.9 kafa=1.0 renk=0.85,0.62,0.3 bas=0.85,0.62,0.3 alt=0.8,0.58,0.28 yele ek=0.6,0.35,0.15 yakin=kurt
+kaplan | tiger | тигр : dort boy=1.0 uzun=1.8 boyun=0.35 kuyruk=0.9 kafa=1.0 kulak=yuvarlak renk=turuncu bas=turuncu alt=turuncu cizgi=0.08,0.08,0.1 yakin=kurt
+leopar, çita, jaguar | leopard, cheetah, jaguar | леопард, гепард, ягуар : dort boy=0.85 uzun=1.4 en=0.85 boyun=0.35 kuyruk=0.9 kafa=0.85 renk=0.9,0.75,0.4 bas=0.9,0.75,0.4 alt=0.9,0.75,0.4 benek=0.1,0.08,0.06 yakin=kurt
+fil | elephant | слон : dort boy=2.6 uzun=3.0 en=1.6 boyun=0.3 kuyruk=0.6 kafa=1.3 hortum kulak=buyuk renk=0.55,0.55,0.58 bas=0.55,0.55,0.58 alt=0.5,0.5,0.53 ek=0.55,0.55,0.58 yakin=at
+zürafa | giraffe | жираф : dort boy=2.0 uzun=1.8 en=0.8 boyun=2.4 kuyruk=0.6 kafa=0.75 boynuz renk=0.92,0.75,0.4 bas=0.92,0.75,0.4 alt=0.92,0.75,0.4 benek=0.55,0.32,0.12 yakin=at
+zebra | zebra | зебра, зебр : dort boy=1.3 uzun=1.6 boyun=0.7 kuyruk=0.6 kafa=0.85 burun yele renk=beyaz bas=beyaz alt=beyaz cizgi=0.08,0.08,0.1 ek=0.08,0.08,0.1 yakin=at
+inek, sığır, boğa | cow, cattle, bull, ox | корова, корів, коров, бик, віл : dort boy=1.4 uzun=2.0 en=1.3 boyun=0.4 kuyruk=0.7 kafa=0.95 burun boynuz renk=beyaz bas=beyaz alt=beyaz benek=0.08,0.08,0.1 ek=0.9,0.85,0.75 yakin=at
+domuz | pig, hog | свиня, свин, порося, кабан : dort boy=0.7 uzun=1.2 en=1.4 boyun=0.15 kuyruk=0.15 kafa=1.0 burun kulak=sivri renk=0.95,0.65,0.65 bas=0.95,0.65,0.65 alt=0.95,0.65,0.65 yakin=köpek
+koyun, kuzu | sheep, lamb | вівця, вівц, баран, ягня : dort boy=0.8 uzun=1.1 en=1.5 boyun=0.3 kuyruk=0.15 kafa=0.8 kulak=uzun renk=0.95,0.95,0.9 bas=0.2,0.18,0.18 alt=0.2,0.18,0.18 yakin=köpek
+keçi | goat | коза, коз : dort boy=0.8 uzun=1.0 boyun=0.4 kuyruk=0.15 kafa=0.8 burun boynuz sakal renk=0.85,0.82,0.75 bas=0.85,0.82,0.75 alt=0.6,0.55,0.48 yakin=köpek
+tilki | fox | лисиця, лис : dort boy=0.5 uzun=0.8 en=0.8 boyun=0.25 kuyruk=0.6 kafa=0.85 burun kulak=sivri renk=turuncu bas=turuncu alt=0.1,0.08,0.06 ek=beyaz yakin=köpek
+maymun, şempanze | monkey, chimp, chimpanzee | мавпа, мавп, шимпанзе : iki boy=1.2 kol=1.4 bacak=0.8 kafa=1.1 kuyruk=0.8 kulak=yuvarlak renk=0.45,0.3,0.18 bas=0.75,0.6,0.45 alt=0.45,0.3,0.18
+goril | gorilla | горила, горил : iki boy=1.8 en=1.6 kol=1.5 bacak=0.8 kafa=1.15 renk=0.12,0.12,0.14 bas=0.25,0.25,0.28 alt=0.12,0.12,0.14
+kanguru | kangaroo | кенгуру : iki boy=1.6 en=1.1 kol=0.6 kafa=0.9 burun kuyruk=1.1 kulak=uzun renk=0.7,0.5,0.32 bas=0.7,0.5,0.32 alt=0.65,0.45,0.28
+fare, sıçan | mouse, rat | миша, миш, щур : dort boy=0.3 uzun=0.5 en=0.9 boyun=0.1 kuyruk=0.5 kafa=1.0 burun kulak=yuvarlak renk=0.55,0.55,0.58 bas=0.55,0.55,0.58 alt=0.95,0.75,0.75 yakin=kedi
+sincap | squirrel | білка, білк : dort boy=0.3 uzun=0.45 boyun=0.1 kuyruk=0.5 kafa=1.0 kulak=sivri renk=0.7,0.38,0.15 bas=0.7,0.38,0.15 alt=0.7,0.38,0.15 yakin=tavşan
+kirpi | hedgehog | їжак : dort boy=0.25 uzun=0.45 en=1.3 boyun=0.05 kafa=0.8 burun renk=0.45,0.35,0.25 bas=0.75,0.65,0.55 alt=0.45,0.35,0.25 diken ek=0.3,0.22,0.15 yakin=tavşan
+deve | camel | верблюд : dort boy=2.0 uzun=2.0 boyun=1.2 kuyruk=0.5 kafa=0.85 burun renk=0.8,0.65,0.42 bas=0.8,0.65,0.42 alt=0.75,0.6,0.38 kabuk ek=0.8,0.65,0.42 yakin=at
+geyik, ren geyiği | deer, reindeer, moose, elk | олен, лос : dort boy=1.3 uzun=1.4 en=0.9 boyun=0.8 kuyruk=0.2 kafa=0.85 burun boynuz kulak=sivri renk=0.6,0.4,0.22 bas=0.6,0.4,0.22 alt=0.55,0.36,0.2 ek=0.85,0.8,0.7 yakin=at
+eşek | donkey | осел, віслюк : dort boy=1.1 uzun=1.3 boyun=0.6 kuyruk=0.5 kafa=0.85 burun kulak=uzun renk=0.55,0.55,0.58 bas=0.55,0.55,0.58 alt=0.5,0.5,0.53 yele ek=0.25,0.25,0.28 yakin=at
+gergedan | rhino, rhinoceros | носоріг : dort boy=1.6 uzun=2.6 en=1.5 boyun=0.3 kuyruk=0.4 kafa=1.2 burun boynuz renk=0.55,0.55,0.55 bas=0.55,0.55,0.55 alt=0.5,0.5,0.5 ek=0.85,0.82,0.75 yakin=at
+su aygırı | hippo, hippopotamus | бегемот : dort boy=1.3 uzun=2.6 en=1.7 boyun=0.2 kuyruk=0.25 kafa=1.4 burun renk=0.55,0.45,0.5 bas=0.55,0.45,0.5 alt=0.5,0.4,0.45 yakin=at
+vaşak | lynx | рись : dort boy=0.6 uzun=0.9 boyun=0.25 kuyruk=0.15 kafa=0.9 kulak=sivri renk=0.75,0.6,0.42 bas=0.75,0.6,0.42 alt=0.7,0.55,0.38 benek=0.4,0.3,0.2 yakin=kedi
+yarasa | bat | кажан : kus boy=0.5 kafa=1.2 kulak=sivri renk=0.15,0.12,0.12 bas=0.15,0.12,0.12 alt=0.15,0.12,0.12 gozsuz
+kunduz | beaver | бобер : dort boy=0.35 uzun=0.8 en=1.3 boyun=0.1 kuyruk=0.4 kafa=1.0 kulak=yuvarlak renk=0.45,0.28,0.15 bas=0.45,0.28,0.15 alt=0.35,0.22,0.12 yakin=tavşan
+koala | koala | коала, коал : iki boy=0.8 en=1.4 kafa=1.4 kulak=buyuk renk=0.6,0.6,0.62 bas=0.6,0.6,0.62 alt=0.6,0.6,0.62
+
+# --- Kuşlar ---
+kuş, serçe | bird, sparrow | птах, пташ, горобець : kus boy=0.5 kafa=1.3 renk=0.55,0.4,0.25 bas=0.55,0.4,0.25 alt=0.85,0.6,0.2 kuyruk=0.25 ek=0.85,0.6,0.2
+penguen | penguin | пінгвін : kus boy=1.0 en=1.3 kafa=1.0 bacak=0.4 renk=0.08,0.08,0.1 bas=0.08,0.08,0.1 alt=0.95,0.6,0.1 ek=0.95,0.6,0.1
+tavuk, horoz | chicken, hen, rooster | курка, кур, півень, півн : kus boy=0.6 en=1.2 kafa=1.0 renk=beyaz bas=beyaz alt=0.95,0.7,0.2 kuyruk=0.3 ek=0.85,0.15,0.1
+ördek | duck | качка, качк, качур : kus boy=0.5 en=1.2 kafa=1.0 renk=beyaz bas=0.2,0.5,0.25 alt=0.95,0.6,0.1 ek=0.95,0.6,0.1
+baykuş | owl | сова, сов, сич, пугач : kus boy=0.7 en=1.3 kafa=1.4 kulak=sivri renk=0.55,0.42,0.28 bas=0.6,0.48,0.32 alt=0.85,0.65,0.25 ek=0.85,0.65,0.25
+kartal, şahin | eagle, hawk, falcon | орел, орл, яструб, сокіл : kus boy=0.9 kafa=1.0 renk=0.4,0.25,0.12 bas=beyaz alt=0.95,0.75,0.2 kuyruk=0.3 ek=0.95,0.75,0.2
+papağan | parrot | папуга, папуг : kus boy=0.6 kafa=1.1 renk=0.15,0.65,0.25 bas=0.85,0.15,0.1 alt=0.25,0.25,0.28 kuyruk=0.4 ek=0.95,0.8,0.15
+flamingo | flamingo | фламінго : kus boy=1.4 en=0.8 bacak=2.2 kafa=0.7 renk=0.98,0.55,0.65 bas=0.98,0.55,0.65 alt=0.98,0.55,0.65 ek=0.1,0.1,0.12
+devekuşu | ostrich | страус : kus boy=2.2 en=1.1 bacak=1.8 kafa=0.7 renk=0.15,0.12,0.12 bas=0.75,0.65,0.6 alt=0.75,0.65,0.6 ek=0.9,0.75,0.5
+
+# --- Sürüngenler, balıklar, böcekler ---
+timsah | crocodile, alligator, croc | крокодил, алігатор : dort boy=0.35 uzun=2.4 en=1.6 boyun=0.15 kuyruk=2.0 kafa=1.3 burun diken renk=0.3,0.45,0.22 bas=0.3,0.45,0.22 alt=0.26,0.4,0.18 ek=0.24,0.36,0.17 yakin=kurt
+kertenkele | lizard, gecko, iguana | ящірка, ящірк, гекон, ігуан : dort boy=0.2 uzun=0.6 en=1.3 boyun=0.1 kuyruk=0.7 kafa=1.0 renk=0.45,0.7,0.3 bas=0.45,0.7,0.3 alt=0.4,0.62,0.26 yakin=kedi
+kaplumbağa | turtle, tortoise | черепаха, черепах : dort boy=0.35 uzun=0.8 en=1.7 boyun=0.2 kuyruk=0.1 kafa=0.9 kabuk renk=0.45,0.6,0.35 bas=0.45,0.6,0.35 alt=0.45,0.6,0.35 ek=0.4,0.3,0.15 yakin=tavşan
+yılan | snake, serpent, python, cobra | змія, змі, гадюк, пітон, кобр : ayaksiz boy=0.25 uzun=1.6 en=0.8 kafa=1.0 kuyruk=1.4 renk=0.3,0.55,0.2 bas=0.3,0.55,0.2 alt=0.3,0.55,0.2 benek=0.95,0.85,0.3
+kurbağa | frog, toad | жаба, жаб, ропух : dort boy=0.25 uzun=0.5 en=1.6 boyun=0.05 kafa=1.3 bacak=0.8 renk=0.3,0.7,0.25 bas=0.3,0.7,0.25 alt=0.3,0.7,0.25 yakin=tavşan
+balık | fish | риба, риб : ayaksiz boy=0.6 uzun=1.0 en=0.6 kafa=1.0 kuyruk=0.5 renk=0.3,0.55,0.85 bas=0.3,0.55,0.85 alt=0.3,0.55,0.85 yuzgec ek=0.95,0.6,0.15
+köpekbalığı | shark | акула, акул : ayaksiz boy=0.9 uzun=2.6 en=0.8 kafa=1.1 burun kuyruk=1.0 renk=0.5,0.55,0.62 bas=0.5,0.55,0.62 alt=0.9,0.92,0.94 yuzgec ek=0.5,0.55,0.62
+yunus | dolphin | дельфін : ayaksiz boy=0.7 uzun=2.0 en=0.7 kafa=1.0 burun kuyruk=0.7 renk=0.45,0.6,0.75 bas=0.45,0.6,0.75 alt=0.85,0.9,0.95 yuzgec ek=0.45,0.6,0.75
+balina | whale | кит, кита : ayaksiz boy=2.0 uzun=6.0 en=1.0 kafa=1.3 kuyruk=2.0 renk=0.2,0.3,0.45 bas=0.2,0.3,0.45 alt=0.75,0.8,0.85 yuzgec ek=0.2,0.3,0.45
+ahtapot | octopus | восьминог, спрут : ayaksiz boy=0.8 uzun=0.6 en=1.4 kafa=1.6 renk=0.85,0.35,0.45 bas=0.85,0.35,0.45 alt=0.85,0.35,0.45 anten ek=0.85,0.35,0.45
+örümcek | spider | павук : dort boy=0.3 uzun=0.5 en=1.4 boyun=0.05 kafa=1.0 bacak=1.6 renk=0.1,0.1,0.12 bas=0.1,0.1,0.12 alt=0.1,0.1,0.12 benek=0.85,0.15,0.1 yakin=kedi
+karınca | ant | мураха, мураш : dort boy=0.15 uzun=0.4 en=0.8 boyun=0.05 kafa=1.2 bacak=1.4 renk=0.12,0.08,0.06 bas=0.12,0.08,0.06 alt=0.12,0.08,0.06 anten ek=0.12,0.08,0.06 yakin=kedi
+arı | bee, wasp | бджола, бджол, ос : kus boy=0.3 en=1.3 kafa=1.0 renk=0.95,0.8,0.15 bas=0.1,0.1,0.12 alt=0.1,0.1,0.12 cizgi=0.1,0.1,0.12 anten ek=0.85,0.9,1.0 gozsuz
+kelebek | butterfly, moth | метелик : kus boy=0.3 en=0.7 kafa=0.9 renk=0.1,0.1,0.12 bas=0.1,0.1,0.12 alt=0.1,0.1,0.12 anten ek=0.95,0.5,0.15
+salyangoz | snail | равлик, слимак : ayaksiz boy=0.2 uzun=0.5 kafa=0.8 kabuk anten renk=0.75,0.7,0.55 bas=0.75,0.7,0.55 alt=0.75,0.7,0.55 ek=0.6,0.38,0.2

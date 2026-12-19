@@ -29,6 +29,13 @@ tarayıcıda (Chrome, Edge ya da Firefox) açılır.
   şişman) ve şapka, taç, miğfer, saç, sakal, gözlük, maske, boynuz, pelerin,
   kanat, çanta, kılıç, kalkan, tabanca. Yer adıyla birlikte de yazılabilir:
   "Messina'da altın taçlı beyaz bir kedi olarak oyna".
+- Hazır modeli olmayan varlıklar da adıyla olur: "dinozor olarak oyna",
+  "karakterim minik pembe bir fil olsun". 95 varlık var: dinozor, ejderha, robot,
+  astronot, uzaylı, cadı, kral, prenses, itfaiyeci, ayı, aslan, fil, zürafa,
+  penguen, kartal, timsah, yılan, köpekbalığı, örümcek, arı... (tam liste:
+  kaynak klasöründe değil, motorun içinde; yeni varlık eklemek için Kaan'a yaz).
+- İngilizce ve Ukraynaca da yazılabilir: "Play as a giant knight with a red hat",
+  "Грати за дракона", "Мій персонаж — маленький білий кіт із золотою короною".
 - Oyunda "Düzenle" ile haritaya duvar, ev, yol, tepe, gölet, zemin (çim, taş,
   tahta) koyabilir, döndürüp boyutlandırabilirsin. "Kod" ile Türkçe kod yazılır.
 - Yürüme: W A S D ya da oklar. Koşma: Shift. Kamera: fareyle sürükle.
