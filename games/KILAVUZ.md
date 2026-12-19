@@ -13,7 +13,7 @@ Ayar adları Türkçe, İngilizce ya da Ukraynaca yazılabilir. Türkçe harfli 
 |---|---|
 | `ad` | oyunun adı |
 | `[harita]` | `osm` (harita dosyası) ya da `yer` (yer adı, internetten indirilir); `mevsim` (yaz, sonbahar, kış); `arazi` (yükseklik dosyası); `yikim`, `yikim_duzeyi` |
-| `[oyuncu]` | oynanan karakter: `model`, `dur`, `yuru`, `kos` (hareket adları), `hareketler` (1, 2, 3... tuşları), `helikopter = true` |
+| `[oyuncu]` | oynanan karakter: `model` ya da `gorunus` (yazıyla: `gorunus = "kırmızı şapkalı dev bir şövalye"`; kımıltı onu oyunun karakterlerinden birinden yeni yapar: renkler, boy, en, şapka, taç, miğfer, saç, sakal, gözlük, maske, boynuz, pelerin, kanat, çanta, kılıç, kalkan, tabanca), `dur`, `yuru`, `kos` (hareket adları), `hareketler` (1, 2, 3... tuşları), `helikopter = true` |
 | `[karakterler."tavşan"]` | yerine oynanabilecek başka karakterler, `[oyuncu]` gibi; `yurume_hizi`, `kosma_hizi` |
 | `[[kalabalik]]` | yürüyenler: `model`, `sayi`, `aralik`; `kovalayanlar` (kaçı kovalar), `kovalayan_gorunusu` (zombi, polis, asker, hayalet, haydut); `hayvanlar`, `hayvan` (köpek, kedi) |
 | `[vucutlar]` | kovalayanların ve hayvanların modelleri: `zombi = "../bodies/zombi.kimilti"` |

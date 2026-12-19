@@ -19,6 +19,7 @@ pub mod effects;
 pub mod feet;
 pub mod flight;
 mod hero;
+pub mod kilik;
 pub mod lamps;
 pub mod lang;
 pub mod light;

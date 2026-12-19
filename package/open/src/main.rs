@@ -125,7 +125,7 @@ fn serve(stream: TcpStream, root: &Path) -> std::io::Result<()> {
         let mut parts = first.split_whitespace();
         let (method, target) = (parts.next().unwrap_or(""), parts.next().unwrap_or("/"));
         let path = target.split(['?', '#']).next().unwrap_or("/");
-        if path == "/rr/yer" {
+        if path == "/rr/yer" || path == "/rr/yap" {
             let (code, json) = if ours {
                 place(root, target)
             } else {
@@ -171,8 +171,10 @@ fn serve(stream: TcpStream, root: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Builds (once) the game on a real place: `target` is `/rr/yer?ad=<name>&mevsim=<season>`.
-/// Gives the HTTP status and the JSON answer.
+/// Builds (once) a game told on the page: `target` is `/rr/yap?temel=<map>&ad=<place>&
+/// kilik=<character>&mevsim=<season>` (`/rr/yer` the same): on one of the page's maps, or on a
+/// real place's (`ad`, fetched by Fl0wers), with a character told in words (`kilik`, made by
+/// kımıltı). Gives the HTTP status and the JSON answer.
 fn place(root: &Path, target: &str) -> (u16, String) {
     let query = target.split_once('?').map_or("", |(_, q)| q);
     let get = |key: &str| {
@@ -181,27 +183,49 @@ fn place(root: &Path, target: &str) -> (u16, String) {
             (k == key).then(|| decode(&v.replace('+', " "))).flatten()
         })
     };
-    let Some(name) = get("ad")
-        .map(|n| {
-            n.chars()
-                .filter(|c| !c.is_control() && !"\"\\".contains(*c))
-                .take(80)
-                .collect::<String>()
-        })
-        .filter(|n| !n.trim().is_empty())
-    else {
-        return (400, err("no place given"));
+    let text = |key: &str| {
+        get(key)
+            .map(|n| {
+                n.chars()
+                    .filter(|c| !c.is_control() && !"\"\\".contains(*c))
+                    .take(120)
+                    .collect::<String>()
+            })
+            .filter(|n| !n.trim().is_empty())
     };
+    let name = text("ad");
+    let look = text("kilik");
+    let base = match get("temel").as_deref() {
+        Some(b @ ("tepe" | "harabe" | "alan")) => b.to_string(),
+        _ => "mahalle".to_string(),
+    };
+    if name.is_none() && look.is_none() {
+        return (400, err("no place or character given"));
+    }
     let season = match get("mevsim").as_deref() {
         Some("winter") => "winter",
         Some("autumn") => "autumn",
         _ => "summer",
     };
-    let slug = format!(
-        "yer-{}{}",
-        slug(&name),
-        if season == "summer" { "" } else { "-kis" }
-    );
+    // The folder: by the place, and a number for the character and the map.
+    let mut h: u32 = 5381;
+    for c in look.iter().flat_map(|l| l.chars()).chain(base.chars()) {
+        h = h.wrapping_mul(33) ^ c as u32;
+    }
+    let slug = match &name {
+        Some(n) => format!(
+            "yer-{}{}{}",
+            slug(n),
+            if season == "summer" { "" } else { "-kis" },
+            if look.is_some() {
+                format!("-k{h:08x}")
+            } else {
+                String::new()
+            }
+        ),
+        None => format!("ozel-{base}-{h:08x}"),
+    };
+    let name = name.unwrap_or_default();
     let game = root.join(&slug);
     let _one = BUILDING.lock().unwrap_or_else(|e| e.into_inner());
     if game.join("index.html").is_file() {
@@ -215,21 +239,21 @@ fn place(root: &Path, target: &str) -> (u16, String) {
         .map(PathBuf::from)
         .unwrap_or_else(|| beside("kaynak").join("oyunlar"));
     let rr = motor.join(format!("rr{}", std::env::consts::EXE_SUFFIX));
-    let town = kaynak.join("anlat").join("mahalle").join("recipe.toml");
+    let town = kaynak.join("anlat").join(&base).join("recipe.toml");
     let (Ok(recipe), true) = (std::fs::read_to_string(&town), rr.is_file()) else {
         return (
             501,
             err("the factory is not here (motor, kaynak beside Rustreal.exe)"),
         );
     };
-    // The town's recipe, on the place's map.
+    // The map's recipe: on the place's map, with the character told.
     let map = format!("[map]\nplace = \"{name}\"\nradius = 250\nseason = \"{season}\"\n");
     let mut out = String::new();
     let mut skip = false;
     for line in recipe.lines() {
         let t = line.trim();
         if t.starts_with('[') {
-            skip = t == "[map]";
+            skip = t == "[map]" && !name.is_empty();
             if skip {
                 out += &map;
                 continue;
@@ -238,6 +262,11 @@ fn place(root: &Path, target: &str) -> (u16, String) {
         if !skip {
             out += line;
             out.push('\n');
+            if t == "[player]"
+                && let Some(l) = &look
+            {
+                out += &format!("look = \"{l}\"\n");
+            }
         }
     }
     let dir = kaynak.join("anlat").join(&slug);
@@ -246,7 +275,12 @@ fn place(root: &Path, target: &str) -> (u16, String) {
     {
         return (500, err(&e.to_string()));
     }
-    println!("{name}: harita kuruluyor / building the map (Fl0wers)...");
+    let name = if name.is_empty() {
+        look.clone().unwrap_or_default()
+    } else {
+        name
+    };
+    println!("{name}: kuruluyor / building (Fl0wers, kımıltı)...");
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut paths = vec![motor.clone()];
     paths.extend(std::env::split_paths(&path));

@@ -376,6 +376,9 @@ Then, as before (the first three bring "make the game you want" closest):
    - step 2 (done 2026-12-19): a game told in a real place ("Messina'da gece 5 taş topla"):
      Rustreal.exe has Fl0wers fetch the map and the factory build the game, then the page opens
      it. Maps with their own road paint get no lines from the players. See measurement 113.
+   - step 3 (done 2026-12-19): a character told in words ("kırmızı şapkalı dev bir şövalye
+     olarak oyna"; `[oyuncu] gorunus` in recipes) is made anew by kımıltı from one of the
+     game's characters: size, width, colours, and things on it. See measurement 114.
 
 ## Later
 

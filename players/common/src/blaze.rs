@@ -368,7 +368,10 @@ impl Blaze {
         let spread = SPREADS * (1.0 - rain).max(0.0) * if rain > 0.8 { 0.0 } else { 1.0 };
         let mut catch = Vec::new();
         let mut out = Vec::new();
-        let now: Vec<((usize, usize), f32)> = self.burning.iter().map(|(k, v)| (*k, *v)).collect();
+        // In a fixed order (a map's own is not), so the same fire spreads the same way.
+        let mut now: Vec<((usize, usize), f32)> =
+            self.burning.iter().map(|(k, v)| (*k, *v)).collect();
+        now.sort_unstable_by_key(|x| x.0);
         for (c, left) in now {
             let left = left - dt * shorten;
             if left <= 0.0 {

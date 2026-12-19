@@ -77,6 +77,9 @@ pub struct Hero {
     /// Where the camera is: the way it looks, and how far behind it can stay.
     look: f32,
     back: f32,
+    /// How much bigger than a person it is (1 for a person or anything smaller): the camera
+    /// stands as much higher and further back.
+    big: f32,
     /// One bit per cell of the ground: open sky, so a camera fits there.
     sky: Vec<u8>,
     /// Where an action that has just begun should face.
@@ -127,6 +130,17 @@ impl Hero {
         let mut nodes = Vec::new();
         rig.play(STAND, 0.0, 1.0, &mut nodes);
         let root = nodes.get(rig.root()).copied().unwrap_or_default();
+        // How tall it stands.
+        let top = model
+            .parts
+            .iter()
+            .flat_map(|p| {
+                let m = nodes.get(p.node as usize).copied().unwrap_or_default();
+                p.vertices
+                    .iter()
+                    .map(move |v| m.transform_point3(Vec3::new(v[0], v[1], v[2])).y)
+            })
+            .fold(0.0f32, f32::max);
         let [walk, run] = speeds.map(|s| s[0].hypot(s[1]).max(0.1));
         Ok(Hero {
             walk,
@@ -143,6 +157,7 @@ impl Hero {
             since: EASE,
             look: 0.0,
             back: 6.0,
+            big: (top / PERSON).clamp(1.0, 3.0),
             sky,
             aim: 0.0,
             stride: 0.0,
@@ -363,10 +378,12 @@ impl Hero {
 
     /// Where the camera is and what it looks at.
     pub fn camera(&self) -> (Vec3, Vec3) {
-        let at = Vec3::new(self.pos[0], self.y + 1.4, self.pos[1]);
+        let k = self.big;
+        let at = Vec3::new(self.pos[0], self.y + 1.4 * k, self.pos[1]);
         let (s, c) = self.look.sin_cos();
+        let back = self.back * k;
         (
-            at + Vec3::new(-s * self.back, 0.7 + self.back * 0.25, -c * self.back),
+            at + Vec3::new(-s * back, 0.7 * k + back * 0.25, -c * back),
             at,
         )
     }
@@ -376,6 +393,9 @@ impl Hero {
         self.nodes[node]
     }
 }
+
+/// How tall a person stands, metres, with a hat on (the camera is set for one).
+const PERSON: f32 = 2.3;
 
 /// How fast a clip that walks on the spot goes over the ground (x, z, metres per second): the
 /// other way from the foot that stands on it.

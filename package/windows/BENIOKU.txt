@@ -21,6 +21,14 @@ tarayıcıda (Chrome, Edge ya da Firefox) açılır.
   Fl0wers o yerin gerçek haritasını internetten (OpenStreetMap) indirip şehri
   kurar, oyun birkaç saniyede açılır. Bunun için internet gerekir; bir kez
   kurulan yer bir daha indirilmez.
+- Kendi karakterini yazarak yap: "kırmızı şapkalı, pelerinli dev bir şövalye
+  olarak oyna" ya da "karakterim mavi gömlekli, sakallı, şişman bir adam olsun".
+  kımıltı onu oyunun karakterlerinden biriyle (adam, şövalye, korsan, ninja,
+  iskelet, kedi, köpek, tavşan, at, kurt, büyücü, polis, asker, zombi...) yeniden
+  yapar: renkler (kırmızı, mavi...), boy (minik, küçük, büyük, dev), en (zayıf,
+  şişman) ve şapka, taç, miğfer, saç, sakal, gözlük, maske, boynuz, pelerin,
+  kanat, çanta, kılıç, kalkan, tabanca. Yer adıyla birlikte de yazılabilir:
+  "Messina'da altın taçlı beyaz bir kedi olarak oyna".
 - Oyunda "Düzenle" ile haritaya duvar, ev, yol, tepe, gölet, zemin (çim, taş,
   tahta) koyabilir, döndürüp boyutlandırabilirsin. "Kod" ile Türkçe kod yazılır.
 - Yürüme: W A S D ya da oklar. Koşma: Shift. Kamera: fareyle sürükle.
