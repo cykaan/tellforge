@@ -231,7 +231,11 @@ F. **Sound**: sound that comes from where its source is, music.
    - done (2026-12-18): the driven car's engine; crashes, breaking and tyres heard from where
      they happen; chasers call out ("hey!" seeing, "hm?" coming to look); sounds behind a wall
      or a house come muffled. See measurement 69.
-   - next: echo in streets and rooms, more voices for walkers.
+   - done (2026-12-19): echo: every sound goes through a reverb and an echo set by the place round
+     the ears (open field little, a street between houses a clear echo off the walls, under a
+     roof a room); walkers near the ears hum, laugh, cough, whistle and call out now and then,
+     each in a voice of its own, and cry out when knocked down. See measurement 107.
+   - next: footsteps that sound of what is underfoot (grass, asphalt, wood).
 G. **Effects**: fire, smoke, explosions.
    - done (2026-12-18): a hurt car smokes from its engine; one done for (or on its roof) smokes
      black, catches fire after 4 s and blows up after 12 s (not with the character in it). The

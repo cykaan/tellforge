@@ -1320,7 +1320,7 @@ struct App {
     hero_feet: Option<rr_play::sound::Feet>,
     heard: Vec<Vec3>,
     /// Sounds started since the last frame-rate line (footsteps, bumps), for the log.
-    played: [u32; 2],
+    played: [u32; 3],
     #[cfg(feature = "physics")]
     bumped: Vec<([f32; 3], f32)>,
     /// Rain or snow and dust (drawn in the picture only, not the sun's view).
@@ -1355,6 +1355,11 @@ struct App {
     /// The camera that follows a walker, and where it has open sky.
     follow: rr_play::Follow,
     sky_bits: Vec<u8>,
+    /// When the walkers' chatter and the place's echo were last seen to (ms), who chatters next,
+    /// and which walkers were down then (one going down cries out).
+    talk_ms: f64,
+    chatter: rr_audio::Chatter,
+    down_was: Vec<bool>,
     /// Where the frame's time goes ("Ölçüm"), and the draws asked for in it so far.
     prof: rr_play::prof::Prof,
     tally: std::cell::Cell<[u64; 2]>,
@@ -2563,7 +2568,7 @@ impl App {
             audio: None,
             hero_feet,
             heard: Vec::new(),
-            played: [0; 2],
+            played: [0; 3],
             #[cfg(feature = "physics")]
             bumped: Vec::new(),
             effects,
@@ -2628,6 +2633,9 @@ impl App {
             heli,
             flying: false,
             sky_bits,
+            talk_ms: 0.0,
+            chatter: rr_audio::Chatter::default(),
+            down_was: Vec::new(),
             events: Default::default(),
         })
     }
@@ -3563,6 +3571,44 @@ impl App {
         audio.tick_music(urgent);
         let ear = rr_play::sound::ear(eye, at);
         audio.listen(ear.to_array(), at.to_array());
+        // Four times a second: how the place round the ears echoes, and the walkers near them
+        // chattering (and crying out when knocked down).
+        let ms = now();
+        let dt = ((ms - self.talk_ms) / 1000.0) as f32;
+        if dt >= 0.25 {
+            self.talk_ms = ms;
+            if let Some(g) = self.walkers.ground() {
+                let e = rr_play::sound::echo_at(g, &self.sky_bits, [ear.x, ear.z]);
+                audio.echo(e.reverb, e.slap, e.delay);
+                if let Some(w) = web_sys::window() {
+                    let v = js_sys::Float64Array::from(
+                        &[e.reverb as f64, e.slap as f64, e.delay as f64][..],
+                    );
+                    let _ = js_sys::Reflect::set(&w, &"RR_ECHO".into(), &v);
+                }
+            }
+            let mut places = Vec::new();
+            self.walkers.places3(&mut places);
+            let near: Vec<(usize, f32)> = places
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !self.walkers.is_down(*i))
+                .map(|(i, p)| (i, Vec3::from(*p).distance(ear)))
+                .collect();
+            if let Some((i, say)) = self.chatter.step(dt.min(1.0), &near) {
+                audio.say(places[i], say, rr_audio::voice_of(i), false);
+                self.played[2] += 1;
+            }
+            self.down_was.resize(places.len(), false);
+            for (i, p) in places.iter().enumerate() {
+                let down = self.walkers.is_down(i);
+                if down && !self.down_was[i] && Vec3::from(*p).distance(ear) < 40.0 {
+                    audio.say(*p, rr_audio::Say::Ouch, rr_audio::voice_of(i), false);
+                    self.played[2] += 1;
+                }
+                self.down_was[i] = down;
+            }
+        }
         let ear = ear.to_array();
         self.heard.clear();
         self.walkers.footsteps(&mut self.heard);
@@ -4664,13 +4710,14 @@ impl App {
             self.report(self.frames as f64 * 1000.0 / (ms - self.since));
             if let Some(audio) = &mut self.audio {
                 log(&format!(
-                    "rr-sound steps={} bumps={} playing={} clock={:.2}",
+                    "rr-sound steps={} bumps={} said={} playing={} clock={:.2}",
                     self.played[0],
                     self.played[1],
+                    self.played[2],
                     audio.playing(),
                     audio.clock()
                 ));
-                self.played = [0; 2];
+                self.played = [0; 3];
             }
             #[cfg(feature = "physics")]
             if let Some(b) = &self.boxes {
