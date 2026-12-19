@@ -125,7 +125,11 @@ M. **Physics for everything**: any object knocking into others and rolling, and 
    - step 2 (done 2026-12-19): joints: a door on hinges swings open away from whoever walks into
      it and slowly stops; a chain with a weight hangs from a frame, swings when run into and knocks
      balls. "🚪 Menteşeli kapı" and "⛓ Zincir" in the editor. See measurement 98.
-   - next: a ragdoll whose trunk bends, and props from code and the "anlat" page.
+   - step 3 (done 2026-12-19): the trunk bends too: a thrown or fallen body folds at the hips
+     (its trunk and head swing over its legs, held up only weakly while limp, stopped by the
+     ground), a head nods on a stiff neck. People only; horses and dogs stay one piece. See
+     measurement 99.
+   - next: props from code and the "anlat" page (and saved with the game).
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
    motion blur; sharper shadows near the camera.
 
