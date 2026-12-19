@@ -1646,7 +1646,7 @@ impl App {
         };
         let road_lines = match walkers.ground() {
             Some(g) if !road_bits.is_empty() && cfg.detail => {
-                rr_play::markings::dashes(g, &road_bits)
+                rr_play::markings::lines(g, &road_bits)
             }
             _ => Vec::new(),
         };
