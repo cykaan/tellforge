@@ -48,7 +48,24 @@ pub struct Land {
     origin: [f32; 2],
     w: usize,
     h: usize,
-    grass: Vec<bool>,
+    /// What each patch is underfoot (`Floor`).
+    floor: Vec<Floor>,
+}
+
+/// What a patch of the map is underfoot (for the footsteps' sound, and what burns).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Floor {
+    /// Not known (no map ground there, or only plain parts).
+    #[default]
+    None,
+    /// Grass, green or dried: it burns.
+    Grass,
+    /// Bare ground: earth, gravel.
+    Earth,
+    /// A road: asphalt.
+    Road,
+    /// Stone, paving.
+    Stone,
 }
 
 impl Land {
@@ -71,7 +88,7 @@ impl Land {
             origin: lo,
             w,
             h,
-            grass: vec![false; w * h],
+            floor: vec![Floor::None; w * h],
         };
         // What each corner is made of, and its colour.
         let mut stuff = vec![(material::PLAIN, [0.0f32; 3]); map.positions.len()];
@@ -86,23 +103,30 @@ impl Land {
         }
         for t in map.indices.as_chunks::<3>().0 {
             let (m, c) = stuff[t[0] as usize];
-            if m != material::GROUND || !grassy(c) {
-                continue;
-            }
-            let p: Vec<[f32; 2]> = t
+            let q: Vec<Vec3> = t
                 .iter()
-                .map(|&i| {
-                    let q = map.positions[i as usize];
-                    [q[0], q[2]]
-                })
+                .map(|&i| Vec3::from(map.positions[i as usize]))
                 .collect();
-            land.fill(&p);
+            // Only what faces up is underfoot (not the walls, nor the roofs' slopes).
+            let up = (q[1] - q[0]).cross(q[2] - q[0]).normalize_or_zero().y.abs() > 0.7;
+            let floor = match m {
+                material::GROUND if grassy(c) => Floor::Grass,
+                material::GROUND => Floor::Earth,
+                material::ROAD if up => Floor::Road,
+                material::STONE | material::PLAIN if up && q.iter().all(|p| p.y < 3.0) => {
+                    Floor::Stone
+                }
+                _ => continue,
+            };
+            let p: Vec<[f32; 2]> = q.iter().map(|q| [q.x, q.z]).collect();
+            land.fill(&p, floor);
         }
         land
     }
 
-    /// Marks the patches whose middles are in the triangle `t` (x, z) as grass.
-    fn fill(&mut self, t: &[[f32; 2]]) {
+    /// Marks the patches whose middles are in the triangle `t` (x, z) as `floor` (a road or stone
+    /// over ground wins: it is laid on top).
+    fn fill(&mut self, t: &[[f32; 2]], floor: Floor) {
         let lo = [
             t.iter().map(|p| p[0]).fold(f32::MAX, f32::min),
             t.iter().map(|p| p[1]).fold(f32::MAX, f32::min),
@@ -126,7 +150,8 @@ impl Land {
                     side(t[2], t[0], m),
                 ];
                 if s.iter().all(|&v| v >= 0.0) || s.iter().all(|&v| v <= 0.0) {
-                    self.grass[j * self.w + i] = true;
+                    let f = &mut self.floor[j * self.w + i];
+                    *f = (*f).max(floor);
                 }
             }
         }
@@ -148,13 +173,18 @@ impl Land {
 
     /// Whether there is grass at `p` (x, z).
     pub fn grass(&self, p: [f32; 2]) -> bool {
+        self.floor_at(p) == Floor::Grass
+    }
+
+    /// What is underfoot at `p` (x, z).
+    pub fn floor_at(&self, p: [f32; 2]) -> Floor {
         self.cell_of(p)
-            .is_some_and(|(i, j)| self.grass[j * self.w + i])
+            .map_or(Floor::None, |(i, j)| self.floor[j * self.w + i])
     }
 
     /// How many patches are grass.
     pub fn grass_count(&self) -> usize {
-        self.grass.iter().filter(|g| **g).count()
+        self.floor.iter().filter(|g| **g == Floor::Grass).count()
     }
 }
 
@@ -277,7 +307,7 @@ impl Blaze {
     }
 
     fn catch(&mut self, land: &Land, c: (usize, usize)) -> bool {
-        if !land.grass[c.1 * land.w + c.0]
+        if land.floor[c.1 * land.w + c.0] != Floor::Grass
             || self.burning.contains_key(&c)
             || self.burnt.contains(&c)
             || self.burning.len() >= MOST
@@ -446,6 +476,9 @@ mod tests {
         let land = Land::of(&map);
         assert!(land.grass([10.0, 10.0]) && land.grass([10.0, 50.0]));
         assert!(!land.grass([10.0, 30.0]), "the road is not grass");
+        assert_eq!(land.floor_at([10.0, 30.0]), Floor::Road);
+        assert_eq!(land.floor_at([10.0, 10.0]), Floor::Grass);
+        assert_eq!(land.floor_at([-50.0, 10.0]), Floor::None);
         let mut b = Blaze {
             seed: 7,
             ..Blaze::default()
@@ -520,5 +553,26 @@ mod tests {
         assert!((c[0] - Vec3::new(55.0, 8.0 + CHIMNEY_HIGH, 48.0)).length() < 4.5);
         assert!(house_chimney(&built[2]).is_some_and(|t| t.y > built[2].height));
         assert!(house_chimney(&built[0]).is_none());
+    }
+
+    #[test]
+    fn footsteps_sound_of_what_is_underfoot_and_the_weather() {
+        use crate::sound::{Underfoot, underfoot};
+        let land = Land::of(&field());
+        let pond = crate::built::parse(&[6.0, 5.0, 0.0, 5.0, 9.0, 9.0, 1.0]);
+        let at = |p: [f32; 2], rain: f32, snow: f32| underfoot(&land, &pond, p, rain, snow);
+        assert_eq!(at([20.0, 15.0], 0.0, 0.0), Underfoot::Grass);
+        assert_eq!(at([20.0, 30.0], 0.0, 0.0), Underfoot::Hard);
+        assert_eq!(at([7.0, 7.0], 0.0, 0.0), Underfoot::Water);
+        assert_eq!(at([-40.0, 7.0], 0.0, 0.0), Underfoot::Hard, "off the map");
+        // Rain wets the road, not the grass; snow lies on the grass, and on the road only when
+        // it is deep.
+        assert_eq!(at([20.0, 30.0], 0.6, 0.0), Underfoot::Wet);
+        assert_eq!(at([20.0, 15.0], 0.6, 0.0), Underfoot::Grass);
+        assert_eq!(at([20.0, 15.0], 0.0, 0.3), Underfoot::Snow);
+        assert_eq!(at([20.0, 30.0], 0.0, 0.3), Underfoot::Hard);
+        assert_eq!(at([20.0, 30.0], 0.0, 0.8), Underfoot::Snow);
+        // Wading beats snow.
+        assert_eq!(at([7.0, 7.0], 0.0, 0.8), Underfoot::Water);
     }
 }

@@ -29,8 +29,8 @@ const SOUND_SPEED: f32 = 343.0;
 
 /// How the place at `at` (x, z) on `ground` echoes: from how many of 16 ways round it a wall
 /// (ground that cannot be walked on: a house, a wall) stands within `ECHO_REACH`, and how far;
-/// under a roof (`sky`, one bit per cell, set where the sky is open; empty when not known) it is
-/// a room.
+/// under a roof (`sky`, one bit per cell, set where the sky is open; empty when not known) with
+/// walls round at least half of it, it is a room.
 pub fn echo_at(ground: &rr_nav::NavGrid, sky: &[u8], at: [f32; 2]) -> Echo {
     const WAYS: usize = 16;
     let step = ground.cell.max(0.25);
@@ -63,7 +63,8 @@ pub fn echo_at(ground: &rr_nav::NavGrid, sky: &[u8], at: [f32; 2]) -> Echo {
         && ground
             .cell_of(at)
             .is_some_and(|c| sky.get(c / 8).is_some_and(|b| b >> (c % 8) & 1 == 0));
-    if roofed {
+    // A roof with walls round it is a room (leaves overhead in the open are not).
+    if roofed && closed >= 0.5 {
         return Echo {
             reverb: 0.55,
             slap: 0.15,
@@ -74,6 +75,50 @@ pub fn echo_at(ground: &rr_nav::NavGrid, sky: &[u8], at: [f32; 2]) -> Echo {
         reverb: 0.08 + 0.3 * closed,
         slap: (closed * 1.1 - 0.25).clamp(0.0, 0.45),
         delay: (2.0 * far / SOUND_SPEED).clamp(0.03, 0.25),
+    }
+}
+
+/// What a footstep sounds of (the players turn it into a sound).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Underfoot {
+    Hard,
+    Stone,
+    Grass,
+    Earth,
+    Snow,
+    Wet,
+    Water,
+}
+
+/// What is underfoot at `p` (x, z): built water (a pond, a river) first, then the map's ground
+/// (`land`), with the weather on it: snow lying (`snow`, 0 to 1) over all but busy roads, and
+/// hard ground wet in the rain.
+pub fn underfoot(
+    land: &crate::blaze::Land,
+    built: &[crate::built::Piece],
+    p: [f32; 2],
+    rain: f32,
+    snow: f32,
+) -> Underfoot {
+    use crate::blaze::Floor;
+    let wading = built.iter().filter(|b| crate::built::is_water(b)).any(|b| {
+        b.rects_among(built)
+            .iter()
+            .any(|r| p[0] >= r[0] && p[0] <= r[2] && p[1] >= r[1] && p[1] <= r[3])
+    });
+    if wading {
+        return Underfoot::Water;
+    }
+    let floor = land.floor_at(p);
+    if snow > 0.2 && (floor != Floor::Road || snow > 0.5) {
+        return Underfoot::Snow;
+    }
+    match floor {
+        Floor::Grass => Underfoot::Grass,
+        Floor::Earth => Underfoot::Earth,
+        _ if rain > 0.1 => Underfoot::Wet,
+        Floor::Stone => Underfoot::Stone,
+        Floor::Road | Floor::None => Underfoot::Hard,
     }
 }
 
@@ -270,6 +315,8 @@ mod tests {
         let sky = vec![0u8; 3600 / 8 + 1];
         let room = echo_at(&street, &sky, [30.0, 30.0]);
         assert!(room.reverb > between.reverb);
+        // Under leaves in the open: not a room.
+        assert_eq!(echo_at(&field, &sky, [30.0, 30.0]), open);
         // Open sky everywhere: as without knowing.
         let open_sky = vec![0xffu8; 3600 / 8 + 1];
         assert_eq!(echo_at(&street, &open_sky, [30.0, 30.0]), between);
