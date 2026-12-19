@@ -89,7 +89,34 @@ pub enum Kind {
     /// they swing (see `props`).
     Door,
     Chain,
+    /// Ground laid over the map in a rectangle between the two points (`Cover`, in the height):
+    /// grass, earth, sand, paving or a wooden deck. It changes how the ground looks, what a step
+    /// on it sounds of, and whether fire creeps over it; it is in no one's way.
+    Patch,
 }
+
+/// What a `Kind::Patch` lays on the ground.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cover {
+    Grass,
+    Earth,
+    Sand,
+    Paving,
+    Deck,
+}
+
+/// The colours of the covers (the players know paving and decks by them, to draw slabs and
+/// planks).
+pub const COVERS: [[f32; 3]; 5] = [
+    [0.34, 0.53, 0.22],
+    [0.42, 0.32, 0.21],
+    [0.8, 0.72, 0.5],
+    [0.6, 0.58, 0.55],
+    [0.5, 0.33, 0.19],
+];
+/// How high a cover lies over the ground it was laid on (a deck stands up on its frame), metres.
+pub const COVER_THICK: f32 = 0.05;
+pub const DECK_THICK: f32 = 0.15;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Piece {
@@ -128,6 +155,7 @@ pub fn parse(flat: &[f32]) -> Vec<Piece> {
                 15 => Kind::Crate,
                 16 => Kind::Door,
                 17 => Kind::Chain,
+                18 => Kind::Patch,
                 _ => return None,
             };
             Some(Piece {
@@ -185,7 +213,8 @@ impl Piece {
             | Kind::Ball
             | Kind::Crate
             | Kind::Door
-            | Kind::Chain => Mat4::IDENTITY,
+            | Kind::Chain
+            | Kind::Patch => Mat4::IDENTITY,
             Kind::House => Mat4::from_scale_rotation_translation(
                 Vec3::new(
                     (bx - ax).abs().max(LEAST),
@@ -248,6 +277,28 @@ impl Piece {
             });
         }
         (left, mid)
+    }
+
+    /// What a patch lays on the ground (none for other pieces).
+    pub fn cover(&self) -> Option<Cover> {
+        (self.kind == Kind::Patch).then(|| match self.height.round() as i32 {
+            1 => Cover::Grass,
+            2 => Cover::Earth,
+            3 => Cover::Sand,
+            4 => Cover::Paving,
+            _ => Cover::Deck,
+        })
+    }
+
+    /// The rectangle between its two points, (x0, z0) to (x1, z1), at least a metre each way.
+    pub fn span(&self) -> ([f32; 2], [f32; 2]) {
+        let (ax, az, bx, bz) = (self.a.x, self.a.z, self.b[0], self.b[1]);
+        let (cx, cz) = ((ax + bx) / 2.0, (az + bz) / 2.0);
+        let (hx, hz) = (
+            ((bx - ax).abs() / 2.0).max(0.5),
+            ((bz - az).abs() / 2.0).max(0.5),
+        );
+        ([cx - hx, cz - hz], [cx + hx, cz + hz])
     }
 
     /// The ground it stands on, as rectangles (x0, z0, x1, z1) no one can walk into, with the
@@ -317,7 +368,8 @@ impl Piece {
             | Kind::Ball
             | Kind::Crate
             | Kind::Door
-            | Kind::Chain => Vec::new(),
+            | Kind::Chain
+            | Kind::Patch => Vec::new(),
             Kind::Pond | Kind::River => self.rects_among(&[]),
             Kind::Barrel => vec![[ax - BARREL_R, az - BARREL_R, ax + BARREL_R, az + BARREL_R]],
             Kind::Bin => vec![[ax - 0.35, az - 0.35, ax + 0.35, az + 0.35]],
@@ -406,6 +458,78 @@ pub fn pit_lids(pieces: &[Piece]) -> Vec<f32> {
         }
     }
     v
+}
+
+/// A patch of ground cover. Grass, earth, sand and paving lie on the ground in tiles of a metre
+/// or so, each corner just over the ground (`ground`, or the height of its first point where
+/// that is not known). A deck is level, standing just over the highest ground under it, with its
+/// sides down into the ground.
+fn patch(v: &mut Vec<f32>, p: &Piece, ground: &dyn Fn([f32; 2]) -> Option<f32>) {
+    let Some(cover) = p.cover() else { return };
+    let ([x0, z0], [x1, z1]) = p.span();
+    let c = COVERS[cover as usize];
+    let at = |x, y, z| Vec3::new(x, y, z);
+    let under = |x: f32, z: f32| ground([x, z]).unwrap_or(p.a.y);
+    // Tiles: about a metre, fewer on a very large patch.
+    let size = ((x1 - x0).max(z1 - z0) / 40.0).max(1.0);
+    let (nx, nz) = (
+        ((x1 - x0) / size).ceil().max(1.0) as usize,
+        ((z1 - z0) / size).ceil().max(1.0) as usize,
+    );
+    let corner = |i: usize, j: usize| {
+        (
+            x0 + (x1 - x0) * i as f32 / nx as f32,
+            z0 + (z1 - z0) * j as f32 / nz as f32,
+        )
+    };
+    if cover == Cover::Deck {
+        let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+        for j in 0..=nz {
+            for i in 0..=nx {
+                let (x, z) = corner(i, j);
+                let y = under(x, z);
+                (lo, hi) = (lo.min(y), hi.max(y));
+            }
+        }
+        let (y0, y1) = (lo - 0.3, hi + DECK_THICK);
+        tri(v, at(x0, y1, z0), at(x1, y1, z1), at(x1, y1, z0), c);
+        tri(v, at(x0, y1, z0), at(x0, y1, z1), at(x1, y1, z1), c);
+        let side = [c[0] * 0.7, c[1] * 0.7, c[2] * 0.7];
+        for (a, b) in [
+            ((x0, z0), (x1, z0)),
+            ((x1, z0), (x1, z1)),
+            ((x1, z1), (x0, z1)),
+            ((x0, z1), (x0, z0)),
+        ] {
+            // Facing out.
+            tri(
+                v,
+                at(a.0, y0, a.1),
+                at(a.0, y1, a.1),
+                at(b.0, y1, b.1),
+                side,
+            );
+            tri(
+                v,
+                at(a.0, y0, a.1),
+                at(b.0, y1, b.1),
+                at(b.0, y0, b.1),
+                side,
+            );
+        }
+        return;
+    }
+    let top = |i, j| {
+        let (x, z) = corner(i, j);
+        at(x, under(x, z) + COVER_THICK, z)
+    };
+    for j in 0..nz {
+        for i in 0..nx {
+            let (a, b, c2, d) = (top(i, j), top(i + 1, j), top(i + 1, j + 1), top(i, j + 1));
+            tri(v, a, c2, b, c);
+            tri(v, a, d, c2, c);
+        }
+    }
 }
 
 /// A pit's earth.
@@ -712,6 +836,16 @@ fn water(v: &mut Vec<f32>, p: &Piece) {
 /// normal, colour for each corner (nine numbers), three corners a triangle; at most `most`
 /// numbers (whole triangles).
 pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
+    shape_mesh_on(pieces, most, &|_| None)
+}
+
+/// The same, with the ground's height where it is known (`ground`, at x, z): ground covers laid
+/// in the editor follow it.
+pub fn shape_mesh_on(
+    pieces: &[Piece],
+    most: usize,
+    ground: &dyn Fn([f32; 2]) -> Option<f32>,
+) -> Vec<f32> {
     const RINGS: usize = 10;
     const SIDES: usize = 28;
     let mut v = Vec::new();
@@ -725,6 +859,7 @@ pub fn shape_mesh(pieces: &[Piece], most: usize) -> Vec<f32> {
             Kind::Fence => fence(&mut v, p),
             Kind::Bin => bin(&mut v, p.a),
             Kind::Pond | Kind::River => water(&mut v, p),
+            Kind::Patch => patch(&mut v, p, ground),
             _ => {}
         }
         let Some((c, r, h)) = p.hill() else {
@@ -1180,5 +1315,56 @@ mod tests {
         let (a, _) = p[0].broken([4.0, 10.3], 3.4);
         let (b, _) = p[Piece::wall_at(&p, [4.0, 10.3]).unwrap()].broken([4.0, 10.3], 3.4);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn ground_covers_lie_flat_over_their_rectangle_and_decks_stand_up() {
+        let all = parse(&[
+            18.0, 4.0, 1.0, 2.0, 0.0, 6.0, 4.0, //
+            18.0, 0.0, 1.0, 0.0, 2.0, 1.0, 5.0, //
+            18.0, 0.0, 0.0, 0.0, 1.0, 1.0, 9.0,
+        ]);
+        assert_eq!(
+            all.iter().map(|p| p.cover()).collect::<Vec<_>>(),
+            [Some(Cover::Paving), Some(Cover::Deck), Some(Cover::Deck)]
+        );
+        // The corners given either way round; at least a metre each way.
+        assert_eq!(all[0].span(), ([0.0, 2.0], [4.0, 6.0]));
+        assert_eq!(all[1].span(), ([0.0, 0.0], [2.0, 1.0]));
+        assert!(all[0].rects().is_empty(), "in no one's way");
+        // Paving: tiles of a metre (two triangles each) facing up, just over the ground, in its
+        // colour.
+        let v = shape_mesh(&all[..1], SHAPE_FLOATS);
+        assert_eq!(v.len(), 16 * 2 * 3 * 9);
+        for c in v.as_chunks::<9>().0 {
+            assert!(
+                (c[1] - 1.0 - COVER_THICK).abs() < 1e-5 && c[4] > 0.99,
+                "{c:?}"
+            );
+            assert_eq!([c[6], c[7], c[8]], COVERS[Cover::Paving as usize]);
+        }
+        // A deck: its top higher, and four sides facing out.
+        let v = shape_mesh(&all[1..2], SHAPE_FLOATS);
+        assert_eq!(v.len(), 10 * 3 * 9);
+        for c in v.as_chunks::<9>().0.iter().skip(6) {
+            let (p, n) = (Vec3::new(c[0], 0.0, c[2]), Vec3::new(c[3], c[4], c[5]));
+            assert!(
+                n.y.abs() < 1e-5 && n.dot(p - Vec3::new(1.0, 0.0, 0.5)) > 0.0,
+                "{c:?}"
+            );
+        }
+        assert!((v[1] - 1.0 - DECK_THICK).abs() < 1e-5);
+        // On sloping ground: paving follows it, a deck stands level over its highest point.
+        let slope = |p: [f32; 2]| Some(p[0] * 0.5);
+        let v = shape_mesh_on(&all[..1], SHAPE_FLOATS, &slope);
+        for c in v.as_chunks::<9>().0 {
+            assert!((c[1] - c[0] * 0.5 - COVER_THICK).abs() < 1e-5, "{c:?}");
+        }
+        let v = shape_mesh_on(&all[1..2], SHAPE_FLOATS, &slope);
+        assert!(
+            (v[1] - 1.0 - DECK_THICK).abs() < 1e-5,
+            "level at x = 2: {}",
+            v[1]
+        );
     }
 }

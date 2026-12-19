@@ -88,6 +88,7 @@ pub enum Underfoot {
     Snow,
     Wet,
     Water,
+    Wood,
 }
 
 /// What is underfoot at `p` (x, z): built water (a pond, a river) first, then the map's ground
@@ -118,6 +119,7 @@ pub fn underfoot(
         Floor::Earth => Underfoot::Earth,
         _ if rain > 0.1 => Underfoot::Wet,
         Floor::Stone => Underfoot::Stone,
+        Floor::Wood => Underfoot::Wood,
         Floor::Road | Floor::None => Underfoot::Hard,
     }
 }
