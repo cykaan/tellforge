@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! A game told in plain Turkish, turned into a plan the factory and the players understand: which
 //! map, day or night, the weather, how many walkers and cars, whether someone plays, and the goal.
 //! It knows a fixed set of words (no AI; English and Ukrainian are said again in Turkish first,

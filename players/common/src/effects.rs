@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Effects: rain or snow falling around the camera, and puffs of dust where things land. They are
 //! small boxes drawn many times (one draw each kind), worked out here; the players draw them.
 

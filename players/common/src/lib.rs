@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! What both Tellforge players share: [`Walkers`], which puts
 //! one drawn copy of the walker wherever each walker is.
 //!

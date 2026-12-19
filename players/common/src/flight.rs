@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! A helicopter the player's character can fly: it stands parked near where the character starts;
 //! in it, the character takes off, flies over the town (above its roofs, or along the streets
 //! lower down) and lands again wherever there is open ground. Kept apart from the character's own

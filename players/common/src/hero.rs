@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The character the player moves: stands, walks and runs where it is told over the same ground the
 //! crowd uses, does its actions, and has a camera behind it.
 //!

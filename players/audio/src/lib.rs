@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Tellforge sound in the browser. Every sound is made on the spot from noise and tones (Web Audio),
 //! so a game carries no sound files: footsteps, boxes bumping, and the sound of the place (wind or
 //! a far city hum). Sounds come from where they happen: louder near the camera, from the side

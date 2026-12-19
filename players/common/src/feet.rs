@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Feet on the ground: a walk made on flat ground, played on a slope or a step, leaves one foot in
 //! the air and the other in the ground. Each leg here is bent to fit: the body goes down as far as
 //! the lower foot needs, and the other leg bends at the knee so its foot comes up onto the ground

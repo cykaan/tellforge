@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Makes a built game installable as an app (a web app: "Add to Home Screen" on a phone, "Install"
 //! in a desktop browser): a manifest with its name and colours, its icon, and a service worker that
 //! keeps its files so it also starts without the internet.

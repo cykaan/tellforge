@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! A look inside a running game, for finding faults: what the game "sees" drawn over the picture,
 //! and the same told in numbers for the page.
 //!

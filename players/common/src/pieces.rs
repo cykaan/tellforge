@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The map in pieces: its triangles sorted into squares on the ground, each piece with the box
 //! around it, so a frame draws only the pieces a view can see. The map file stays as it is; the
 //! players sort its triangles once, when they load it.

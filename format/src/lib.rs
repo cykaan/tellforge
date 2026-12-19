@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The `.rrm` map format: a level that never moves, made small for download.
 //!
 //! - positions are 16-bit steps inside the map's bounding box (about 7 mm on a 480 m map), stored

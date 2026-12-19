@@ -1,3 +1,4 @@
+# Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
 # SPDX-License-Identifier: Apache-2.0
 """Fail when an access token, key or secret file is in the repository. Run by CI on every change.
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+# SPDX-License-Identifier: Apache-2.0
 """Makes Tellforge.zip: everything a friend needs to tell and build games on their own computer
 (Windows, Mac or Linux), with no AI and nothing to install.
 

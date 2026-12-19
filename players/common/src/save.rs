@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! A game saved to go on later: where the character stands, how the game stands (time, lives,
 //! gems), how its rules stand (things shown and taken, the bag, its numbers, which rules have
 //! happened) and how many chasers there are, as a few lines of text the page keeps.

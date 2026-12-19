@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! White lines on the roads, found from the road cells alone (the map has no road lines in it):
 //! each road cell's distance to the road's edge is worked out, and the cells along the ridge of
 //! that distance are the road's middle. Only roads wide enough for two lanes get lines: a dash of

@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+# SPDX-License-Identifier: Apache-2.0
 # Builds the Windows package into out/Tellforge-Windows.zip: the "tell a game" page with its four
 # maps and the opener (Tellforge.exe, which serves it to this computer and opens the browser), and
 # the factory with its three tools (rr, fl0wers, kimilti, sculta .exe) and the example recipes.

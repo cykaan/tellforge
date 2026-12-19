@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! When things make a sound: a foot touching the ground. Both players turn these moments into
 //! sounds (see the players' audio code); nothing here plays anything.
 

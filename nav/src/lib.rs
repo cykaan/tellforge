@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Tellforge walking.
 //!
 //! - [`NavGrid`]: the ground as a grid of 1 m cells (by default): the height to stand at in each

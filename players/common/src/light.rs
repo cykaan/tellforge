@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Light both players share: one sun with shadows, light from the sky and from the ground, a sky
 //! that fades to the horizon and haze in the distance. The players only differ in how they draw.
 

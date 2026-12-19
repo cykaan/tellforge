@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! What the page's editor needs from the player: where the camera looks (to show its marks over
 //! the map), and the point of the ground under a tap.
 

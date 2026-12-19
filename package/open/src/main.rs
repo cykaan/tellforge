@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! `Tellforge`: opens a built game on this computer. It serves the folder `oyunlar` beside it (or
 //! the folder given) to this computer only, on a free port, and opens it in the default browser.
 //! A browser will not run a game's WebAssembly from a file opened by double-click, so this small

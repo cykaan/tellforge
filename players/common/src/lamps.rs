@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Street lamps: posts the factory placed along the streets, and at night the light they give.
 //! Only the lamps nearest to what the camera looks at light up their surroundings (the players have
 //! room for `LIT` lights); every lamp's head glows, near or far.

@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Rules of the game's own: things to take and places to reach, named by the game, and "when this
 //! happens, do that" rules. Kept apart from the character's own code: it only reads where the
 //! character is.

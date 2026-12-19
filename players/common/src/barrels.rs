@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Barrels that blow up, and what any explosion does to the things around it.
 //!
 //! A barrel is a built piece (`built::Kind::Barrel`). It goes up when it is shot, when a car
