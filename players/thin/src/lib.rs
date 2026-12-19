@@ -1386,6 +1386,10 @@ struct App {
     breaks: Vec<rr_play::save::Break>,
     /// The built pieces before anything was broken (to mend them, loading a save).
     built_base: Vec<rr_play::built::Piece>,
+    /// Where the grass is, the fire going on it, and the map's chimneys (see `rr_play::blaze`).
+    land: rr_play::blaze::Land,
+    blaze: rr_play::blaze::Blaze,
+    chimneys: Vec<Vec3>,
     built_seen: f64,
     built_cfg: Vec<f32>,
     /// Hills: one mesh of all of them (with how many corners), and the ground they lift for the
@@ -1539,6 +1543,14 @@ impl App {
         // The map: already merged by the factory (.rrm); one buffer, one draw.
         let map_rrm = fetch("map.rrm").await?;
         let map = rr_format::decode(&map_rrm).map_err(|e| JsValue::from_str(&e))?;
+        // Where grass can burn and where the houses' chimneys stand.
+        let land = rr_play::blaze::Land::of(&map);
+        let chimneys = rr_play::blaze::chimneys(&map);
+        log(&format!(
+            "rr-land grass={} chimneys={}",
+            land.grass_count(),
+            chimneys.len()
+        ));
         let normals = rr_format::normals(&map);
         let mut colors = vec![[0.8f32; 3]; map.positions.len()];
         let mut stuff = vec![0u8; map.positions.len()];
@@ -2579,6 +2591,9 @@ impl App {
             built_blocked: 0,
             breaks: Vec::new(),
             built_base: Vec::new(),
+            land,
+            blaze: rr_play::blaze::Blaze::default(),
+            chimneys,
             built_seen: -1.0,
             built_cfg: cfg.built.clone(),
             hills: (hills, 0),
@@ -3131,6 +3146,13 @@ impl App {
 
     /// Draws `built` and puts its new pieces in the way (all after `built_blocked`).
     fn apply_built(&mut self) {
+        // The chimneys: the map's houses' and those of the houses built.
+        self.debris.0.chimneys = self
+            .chimneys
+            .iter()
+            .copied()
+            .chain(self.built.iter().filter_map(rr_play::blaze::house_chimney))
+            .collect();
         let mesh = rr_play::built::shape_mesh(&self.built, rr_play::built::SHAPE_FLOATS);
         let mesh = &mesh[..];
         self.hills.1 = (mesh.len() / 9) as u32;
@@ -3211,7 +3233,11 @@ impl App {
             self.debris.0.explode(at, size);
         }
         self.debris.0.props.blast(at, rr_play::BLAST_REACH);
-        log(&format!("rr-boom {:.1} {:.1}", at.x, at.z));
+        // The grass round it catches fire.
+        let lit = self
+            .blaze
+            .ignite(&self.land, [at.x, at.z], rr_play::blaze::BLAST_FIRE);
+        log(&format!("rr-boom {:.1} {:.1} fire={lit}", at.x, at.z));
         let c = [at.x, at.z];
         for (i, p) in self.others.clone().iter().enumerate() {
             let d = (p[0] - c[0]).hypot(p[1] - c[1]);
@@ -3329,6 +3355,78 @@ impl App {
         (mid, opened)
     }
 
+    /// The wooden thing whose middle was at `m` burnt away: gone from the map, its ground open
+    /// again, kept to be gone again on loading a save. Whether it was there.
+    fn burnt_away(&mut self, m: [f32; 2]) -> bool {
+        let Some(k) = rr_play::blaze::burnt_piece(&self.built, m) else {
+            return false;
+        };
+        self.built.remove(k);
+        self.built_blocked = self.built.len();
+        self.reopen_near(m, 2.0);
+        self.apply_built();
+        self.breaks.push(rr_play::save::Break::Burnt(m));
+        true
+    }
+
+    /// Fire spreading on the grass and into wooden things, and the chimneys smoking, `dt`
+    /// seconds on, round `at` (what the camera looks at).
+    fn burn(&mut self, dt: f32, at: Vec3) {
+        use rr_play::blaze;
+        let gone = self.blaze.step(&self.land, &self.built, dt, self.rain);
+        for m in gone {
+            if self.burnt_away(m) {
+                log(&format!("rr-burnt {:.1} {:.1}", m[0], m[1]));
+            }
+        }
+        let height = |p: [f32; 2]| {
+            self.walkers
+                .ground()
+                .and_then(|g| g.height_at(p))
+                .unwrap_or(at.y - 1.0)
+        };
+        // The flames nearest the camera (there is room for only so many puffs).
+        let near = |p: [f32; 2]| (p[0] - at.x).hypot(p[1] - at.z);
+        let mut flames: Vec<([f32; 2], f32)> = self.blaze.flames(&self.land).collect();
+        flames.sort_by(|a, b| near(a.0).total_cmp(&near(b.0)));
+        let fires: Vec<(Vec3, f32)> = flames
+            .iter()
+            .take(10)
+            .map(|(p, k)| (Vec3::new(p[0], height(*p) + 0.1, p[1]), 0.15 + 0.25 * k))
+            .collect();
+        for (p, k) in fires {
+            self.debris.0.fire(p, k, dt);
+        }
+        // Built things on fire: flames on them while they burn, a burnt-out house smoking.
+        let pieces = self.blaze.pieces.clone();
+        for (m, left, house) in pieces {
+            let top = self
+                .built
+                .iter()
+                .find(|p| blaze::middle(p) == m)
+                .map_or(1.0, |p| p.a.y + if house { p.height } else { 0.8 });
+            let p = Vec3::new(m[0], top, m[1]);
+            if left > 0.0 {
+                self.debris.0.fire(p, if house { 1.0 } else { 0.6 }, dt);
+            } else if house {
+                self.debris.0.smoke(p, 1.0, dt);
+            }
+        }
+        // Chimneys smoke a little: the nearest few to the camera, of the map's houses and those
+        // built in the editor.
+        let mut tops: Vec<Vec3> = self
+            .chimneys
+            .iter()
+            .copied()
+            .chain(self.built.iter().filter_map(blaze::house_chimney))
+            .filter(|c| (c.x - at.x).hypot(c.z - at.z) < 90.0)
+            .collect();
+        tops.sort_by(|a, b| near([a.x, a.z]).total_cmp(&near([b.x, b.z])));
+        for c in tops.into_iter().take(6) {
+            self.debris.0.smoke(c, 0.0, dt);
+        }
+    }
+
     /// Everything built as it was before anything broke: walls whole and barrels back, in the way
     /// again.
     fn mend(&mut self) {
@@ -3353,6 +3451,10 @@ impl App {
                 let opened = rr_play::built::Piece::wall_at(&self.built, at)
                     .map(|k| self.wall_broken(k, at).1);
                 log(&format!("rr-again wall opened={opened:?}"));
+            }
+            rr_play::save::Break::Burnt(m) => {
+                let gone = self.burnt_away(m);
+                log(&format!("rr-again burnt {gone}"));
             }
         }
     }
@@ -4390,6 +4492,7 @@ impl App {
         self.walkers.look(vp, eye, rr_play::sound::ear(eye, at));
         // The page's editor: where the camera looks, and the ground under a tap.
         rr_play::edit::serve_page(vp, eye, self.walkers.ground(), (self.map_lo, self.map_hi));
+        self.burn(dt, at);
         self.move_effects(dt, at, eye);
         self.prof.lap(Stage::Rules, now());
         let mut g = Vec::with_capacity(72);

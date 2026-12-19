@@ -241,7 +241,12 @@ G. **Effects**: fire, smoke, explosions.
      told in words), and a barrel piece in the editor that blows up when shot, run into by a car
      or near another blast, so a row of them goes up one after another; a blast near a car sets
      it on fire. See measurement 71.
-   - next: smoke from chimneys, fire that spreads (grass, wooden houses).
+   - done (2026-12-19): fire that spreads: a blast sets the grass (green or dried) round it on
+     fire; it creeps from patch to patch, burns out and leaves burnt ground; benches, stalls and
+     fences built in the editor catch, burn and are gone (kept in a save); built houses catch
+     and burn; rain slows it and a downpour puts it out. Chimneys on the map's pitched roofs and
+     on built houses, smoking a little. See measurement 106.
+   - next: burnt ground drawn darker; fire hurting the character and frightening walkers.
 H. **Ready-made content**: many more models and bodies to choose from (now 21 things and a few
    bodies).
    - done (2026-12-18): 10 more things to take (lantern, ring, crown, compass, shield, hammer,

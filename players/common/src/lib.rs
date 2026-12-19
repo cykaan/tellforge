@@ -8,6 +8,7 @@
 use glam::{Mat4, Quat, Vec3};
 
 pub mod barrels;
+pub mod blaze;
 pub mod built;
 pub mod code;
 pub mod debris;
