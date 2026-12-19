@@ -1510,6 +1510,70 @@ pub fn title(s: &str) -> String {
     }
 }
 
+/// A character told in English or Ukrainian, taken out of the text: after "as" ("play as a
+/// giant knight with a red hat"), "character" or "hero" ("my character is a pink elephant"),
+/// "за" ("грати за велетенського лицаря") or "персонаж" ("мій персонаж — маленький слон"), up
+/// to the end of the sentence's part.
+pub fn look_of(text: &str) -> (String, Option<crate::kilik::Look>) {
+    use crate::kilik::Look;
+    let words: Vec<(usize, &str)> = text
+        .split_inclusive(char::is_whitespace)
+        .scan(0, |at, w| {
+            let start = *at;
+            *at += w.len();
+            Some((start, w))
+        })
+        .collect();
+    let clean = |w: &str| fold(w.trim().trim_matches(|c: char| !c.is_alphanumeric()));
+    let ends = |w: &str| w.trim_end().ends_with([',', '.', ';', '!', '?', ':']);
+    for (i, (_, w)) in words.iter().enumerate() {
+        let lw = clean(w);
+        let after_play = i > 0
+            && [
+                "play",
+                "playing",
+                "грати",
+                "граю",
+                "гратиму",
+                "грай",
+                "зіграти",
+            ]
+            .contains(&clean(words[i - 1].1).as_str());
+        let anchor = (lw == "as" && (after_play || i + 1 < words.len()))
+            || ["character", "hero", "персонаж", "герой", "героєм"].contains(&lw.as_str())
+            || ((lw == "за" || lw == "як") && after_play);
+        if !anchor || ends(w) && !w.trim_end().ends_with(':') {
+            continue;
+        }
+        let mut j = i + 1;
+        let mut said = Vec::new();
+        while j < words.len() {
+            let x = clean(words[j].1);
+            let filler = ["is", "be", "will", "буде", "це", "—", "-", ""].contains(&x.as_str());
+            if !filler && !Look::is_word(&x) {
+                break;
+            }
+            if !filler {
+                said.push(x);
+            }
+            j += 1;
+            if ends(words[j - 1].1) {
+                break;
+            }
+        }
+        let read: Vec<&str> = said.iter().map(String::as_str).collect();
+        if let Some(look) = Look::read(&read) {
+            let (a, b) = (words[i].0, words[j - 1].0 + words[j - 1].1.len());
+            let rest = format!("{} {}", &text[..a], &text[b..]);
+            return (
+                rest.split_whitespace().collect::<Vec<_>>().join(" "),
+                Some(look),
+            );
+        }
+    }
+    (text.to_string(), None)
+}
+
 /// The game's own character of a kind, to play as where a told one cannot be made.
 fn fallback(base: &str) -> Option<&'static str> {
     [
@@ -1771,7 +1835,7 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
     if let Some((look, own)) = look_told(&w, &mut used) {
         p.player = true;
         if own {
-            p.play_as = fallback(look.base);
+            p.play_as = look.near().and_then(fallback);
         }
         p.look = Some(look);
     }
@@ -2556,9 +2620,15 @@ pub fn describe_in(text: &str, lang: Option<Lang>) -> (Plan, Lang) {
         return (describe(text), lang);
     }
     let (text, place) = place_of(text);
+    let (text, look) = look_of(&text);
     let (text, lines) = quotes(&text, lang == Lang::Tr);
     let mut p = read(&to_turkish(&text, lang), &lines);
     p.told_place(place);
+    if let Some(look) = look {
+        p.player = true;
+        p.play_as = look.near().and_then(fallback);
+        p.look = Some(look);
+    }
     p.unknown = p
         .unknown
         .iter()
@@ -2642,10 +2712,10 @@ impl Plan {
         if let Some(look) = &self.look {
             out.push(match l {
                 Lang::Tr => look.summary(),
-                _ => format!(
-                    "{}: {} (kımıltı)",
-                    l.pick("", "Character", "Персонаж"),
-                    look.words()
+                Lang::En => format!("Character: {} (made anew by kımıltı)", look.words_in(1)),
+                Lang::Uk => format!(
+                    "Персонаж: {} (kımıltı зробить його заново)",
+                    look.words_in(2)
                 ),
             });
         }
@@ -2731,7 +2801,8 @@ impl Plan {
                 ),
             });
         }
-        if let Some(who) = self.play_as.filter(|_| self.player) {
+        // (Not for a character told in words: its own line says what it is.)
+        if let Some(who) = self.play_as.filter(|_| self.player && self.look.is_none()) {
             let icon = match who {
                 "tavşan" => "🐇",
                 "köpek" => "🐕",
@@ -4370,5 +4441,65 @@ mod tests {
         let p = describe("Messina'da altın taçlı minik bir kedi olarak oyna");
         assert_eq!(p.place.as_deref(), Some("Messina"));
         assert_eq!(p.look.map(|l| (l.base, l.size)), Some(("kedi", 0.6)));
+    }
+
+    #[test]
+    fn beings_and_characters_are_told_in_three_languages() {
+        // A being with no model in the game, by name: made from the table, the wolf where
+        // it cannot be.
+        let p = describe("dinozor olarak oyna, 5 taş topla");
+        assert_eq!(p.look.as_ref().map(|l| l.base), Some("dinozor"));
+        assert_eq!(p.play_as, Some("kurt"));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let p = describe("karakterim minik pembe bir fil olsun");
+        let l = p.look.unwrap();
+        assert_eq!(
+            (l.base, l.size, l.main),
+            ("fil", 0.6, Some([0.95, 0.5, 0.7]))
+        );
+        // English.
+        let (p, lang) = describe_in(
+            "Play as a giant knight with a red hat, collect 5 gems at night",
+            None,
+        );
+        assert_eq!(lang, Lang::En);
+        let l = p.look.clone().expect("a character");
+        assert_eq!((l.base, l.size), ("şövalye", 1.6));
+        assert_eq!(
+            l.extras,
+            vec![(crate::kilik::Extra::Hat, Some([0.8, 0.1, 0.08]))]
+        );
+        assert_eq!(p.play_as, Some("şövalye"));
+        assert!(p.night && p.goal.is_some_and(|g| g.collect == 5), "{p:?}");
+        let (p, _) = describe_in("My character is a tiny pink elephant", None);
+        assert_eq!(p.look.map(|l| (l.base, l.size)), Some(("fil", 0.6)));
+        let (p, _) = describe_in("Play as a polar bear in Oslo", None);
+        assert_eq!(p.look.map(|l| l.base), Some("kutup ayısı"));
+        assert_eq!(p.place.as_deref(), Some("Oslo"));
+        // Ukrainian.
+        let (p, lang) = describe_in(
+            "Грати за велетенського лицаря у червоному капелюсі, вночі збери 5 каменів",
+            None,
+        );
+        assert_eq!(lang, Lang::Uk);
+        let l = p.look.clone().expect("a character");
+        assert_eq!((l.base, l.size), ("şövalye", 1.6));
+        assert_eq!(l.extras[0].0, crate::kilik::Extra::Hat);
+        assert!(p.night && p.goal.is_some_and(|g| g.collect == 5), "{p:?}");
+        let (p, _) = describe_in(
+            "Мій персонаж — маленький білий кіт із золотою короною",
+            None,
+        );
+        let l = p.look.unwrap();
+        assert_eq!(
+            (l.base, l.size, l.main),
+            ("kedi", 0.65, Some([0.92, 0.92, 0.9]))
+        );
+        assert_eq!(
+            l.extras[0],
+            (crate::kilik::Extra::Crown, Some([0.95, 0.75, 0.2]))
+        );
+        let (p, _) = describe_in("Грати за дракона", None);
+        assert_eq!(p.look.map(|l| l.base), Some("ejderha"));
     }
 }

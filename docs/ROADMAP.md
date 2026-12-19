@@ -379,6 +379,9 @@ Then, as before (the first three bring "make the game you want" closest):
    - step 3 (done 2026-12-19): a character told in words ("kırmızı şapkalı dev bir şövalye
      olarak oyna"; `[oyuncu] gorunus` in recipes) is made anew by kımıltı from one of the
      game's characters: size, width, colours, and things on it. See measurement 114.
+   - step 4 (done 2026-12-19): beings by name with no AI model (a table of 95, written once:
+     dinosaur, dragon, elephant, penguin, robot, king...), made by a generator kımıltı moves;
+     characters told in Turkish, English and Ukrainian. See measurement 115.
 
 ## Later
 

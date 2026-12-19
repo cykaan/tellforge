@@ -36,6 +36,7 @@ pub mod sound;
 pub mod strike;
 pub mod stumble;
 pub mod traffic;
+pub mod varlik;
 pub use hero::{Hero, Input, ground_speed};
 
 pub use rr_anim::Rig;
