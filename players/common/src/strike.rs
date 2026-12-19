@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The character's actions landing on walkers: a kick or a swing knocks down the walkers in front
 //! of it, within reach. Kept apart from the character's own code: it only reads where the
 //! character stands and which way it faces.

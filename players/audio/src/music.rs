@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Music made on the spot: a slow pad of chords and a few soft plucked notes over it, chosen bar by
 //! bar from a short progression. What plays when is worked out here (and tested); `Audio` turns it
 //! into sound.

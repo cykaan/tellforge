@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Things built in the editor on top of the map: walls and houses, each a box. The page keeps them
 //! as numbers, seven for each piece: kind, the first point (x, ground height, z), the second
 //! point (x, z), and the height.

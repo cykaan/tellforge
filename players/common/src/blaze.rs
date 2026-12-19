@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Fire that spreads, and chimneys that smoke.
 //!
 //! A blast sets the grass round it on fire. The fire creeps from patch to patch of grass,

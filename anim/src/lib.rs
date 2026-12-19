@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Tellforge animation, the same for every player: plays a model's clips in the order its show
 //! gives, easing from each into the next. The pose depends only on the time, so a game that skips
 //! frames ends up in the same place.

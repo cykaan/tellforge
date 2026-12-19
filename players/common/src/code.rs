@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The game's own code ("kod"): a small language for what one-line rules cannot say, with
 //! numbers, text, lists, `if`, loops, functions of one's own and events.
 //!

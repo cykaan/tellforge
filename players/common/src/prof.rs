@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Where a frame's time goes, for the players' "Ölçüm" panel and log: the time each stage of a
 //! frame takes on the CPU, and what was asked of the GPU (draws, triangles), averaged over a
 //! second; the time between frames for the last few seconds (to see stutters), and the slowest

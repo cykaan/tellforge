@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The "tell a game" page's translator: plain Turkish in, what was understood out, as JSON:
 //! `{"base": map, "name": name, "summary": [lines], "notes": [what is done instead],
 //! "unknown": [words not understood], "settings": {...}}`.

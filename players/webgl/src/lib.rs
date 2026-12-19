@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Tellforge trial player (measurement 3): the thin player drawing with WebGL2 directly instead of
 //! through wgpu. Same files, same scene, same logs ("rr-ready", "rr-fps N"); only the drawing
 //! layer differs, to measure what wgpu costs in the browser.

@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Tellforge physics (Rapier). Only games whose recipe has a `[physics]` part get it, so games
 //! without it stay small.
 //!

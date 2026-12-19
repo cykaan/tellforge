@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Cars on the map's roads: each picks a place along the roads, finds the way there and drives it
 //! on the right, slowing for corners and stopping for whoever is in front (people, the player's
 //! character, other cars).

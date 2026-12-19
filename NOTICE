@@ -1,8 +1,12 @@
-Tellforge
-Copyright 2026 Kaan Aykol (github.com/cykaan) and the Tellforge contributors
+Made with Tellforge (https://github.com/cykaan/tellforge)
+Copyright 2026 Kaan Aykol and the Tellforge contributors
 
-This product includes Tellforge, a game engine by Kaan Aykol:
-https://github.com/cykaan/tellforge
+This product includes Tellforge, a game engine by Kaan Aykol, licensed under the Apache
+License, Version 2.0.
 
-Games made with Tellforge carry this notice (as a NOTICE file next to the game, put there by the
-factory), as section 4(d) of the Apache License 2.0 asks of works made from it.
+Anything made from Tellforge and shared (a game, a changed engine, a part of its code) must keep
+this notice with it, as section 4(d) of the Apache License 2.0 asks, and must keep the copyright
+lines at the top of Tellforge's files. Changed files must say that they were changed.
+
+Games made with Tellforge carry this file next to them (the factory puts it there) and show
+"Made with Tellforge" / "Tellforge ile yapıldı" / "Зроблено на Tellforge" on their start screen.

@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! `rr`: Tellforge's factory. Reads a recipe, runs Fl0wers (level), kımıltı and Sculta-TR
 //! (moving models), and writes a folder that opens as the game in any browser.
 
@@ -3241,6 +3244,50 @@ mod tests {
             .unwrap();
             let e = load(&f).unwrap_err();
             assert!(e.contains(says), "{crowd}: {e}");
+        }
+    }
+
+    #[test]
+    fn every_source_file_carries_the_copyright_line() {
+        // Apache-2.0, section 4(c): the lines are kept by whoever changes the code, so every file
+        // has to start with them.
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                if p.is_dir() {
+                    if ![
+                        "target",
+                        "out",
+                        "dist",
+                        "pkg",
+                        "pkg-physics",
+                        ".git",
+                        "node_modules",
+                    ]
+                    .contains(&name)
+                    {
+                        walk(&p, out);
+                    }
+                } else if name.ends_with(".rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        assert!(files.len() > 40, "{}", files.len());
+        for f in files {
+            let text = fs::read_to_string(&f).unwrap();
+            let head: Vec<&str> = text.lines().take(2).collect();
+            let head = head.join("\n");
+            assert!(
+                head.contains("Copyright 2026 Kaan Aykol and the Tellforge contributors")
+                    && head.contains("SPDX-License-Identifier: Apache-2.0"),
+                "{} has no copyright line",
+                f.display()
+            );
         }
     }
 

@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+# SPDX-License-Identifier: Apache-2.0
 # Builds a player for the browser into players/<name>/pkg (the factory copies it from there).
 # Usage: scripts/build-player.sh [thin|webgl] [physics]   (default: thin, no physics)
 # With "physics" the player is built with Rapier, into players/<name>/pkg-physics.

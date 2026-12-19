@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! What the "anlat" page makes of each line: `cargo run --example anlat -- "cümle" ...`.
 fn main() {
     for text in std::env::args().skip(1) {

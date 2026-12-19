@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The languages a game can be told and shown in: Turkish, English and Ukrainian.
 //!
 //! A description in English or Ukrainian is first said again in the plain Turkish the reader in

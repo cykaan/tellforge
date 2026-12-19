@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! The player's character among the crowd, apart from the character's own code: it cannot pass
 //! through a walker, and running into one knocks it down for a moment. The players call this after
 //! the character's own step; it only moves where the character stands and tips the drawn body.

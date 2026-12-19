@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! A character told in words ("kırmızı şapkalı dev bir şövalye", "mavi gömlekli, sakallı,
 //! şişman bir adam", "altın taçlı minik bir kedi"), made into a new kımıltı model: one of the
 //! game's own characters to start from, made bigger or smaller, wider or thinner, in other

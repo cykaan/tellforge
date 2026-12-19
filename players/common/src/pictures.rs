@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Pictures of models of one's own, drawn as real textures (sharp up close).
 //!
 //! The page reads a `.glb`'s pictures and hands them over in `textures.bin`: each one SIZE × SIZE

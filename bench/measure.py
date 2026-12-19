@@ -1,3 +1,5 @@
+# Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+# SPDX-License-Identifier: Apache-2.0
 """Tellforge measurement: open each player in headless Chrome, time loading and count frames.
 Runs on the cloud machine's CPU (SwiftShader, no GPU): numbers compare the players with each
 other, they are not what a phone with a GPU will show."""

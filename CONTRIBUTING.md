@@ -85,7 +85,10 @@ python3 scripts/check_secrets.py                               # no keys or toke
    Tellforge stays Apache-2.0.
 5. **No AI needed.** The translator is rules and tables. An AI may rewrite a description for
    it, but never decides what is built.
-6. **Small and fast.** Only what a game asks for goes into it. If your change makes games
+6. **Keep the credit.** Every source file starts with the copyright line and
+   `SPDX-License-Identifier: Apache-2.0` (a test checks the Rust files); a new file gets them too.
+   Never take out the NOTICE or the "Made with Tellforge" line.
+7. **Small and fast.** Only what a game asks for goes into it. If your change makes games
    noticeably bigger or slower, say so in the PR with the numbers.
 
 ## Sending Changes

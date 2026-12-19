@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Beings told by name with no model of them in the game ("dinozor", "a penguin", "слон"): what
 //! each looks like is kept in a table (`varliklar.txt`: a body, its measures, its colours and
 //! what it has, one line each, with its names in Turkish, English and Ukrainian), and its

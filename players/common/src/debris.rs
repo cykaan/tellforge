@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Bits of things that break: a lamp's glass and post, a car's paint and lights when it crashes.
 //! Each bit is a small box thrown out from where it broke; it flies, spins, bounces on the ground,
 //! slides to rest, lies a while and sinks away. The players draw the bits of each kind (colour)

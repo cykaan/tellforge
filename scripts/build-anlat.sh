@@ -1,4 +1,6 @@
 #!/usr/bin/env sh
+# Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+# SPDX-License-Identifier: Apache-2.0
 # Builds the "tell a game" page into out/anlat: the page with its Turkish translator, and the
 # three maps games are told on (games/anlat/*), built in advance with the WebGL player.
 # Needs what build-player.sh needs, and the factory's tools (kimilti, sculta) on PATH.

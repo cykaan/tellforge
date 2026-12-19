@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! What the factory says (its summary, its progress and its errors) in Turkish, English or
 //! Ukrainian: `--lang`, else RR_LANG, else the system's LANG, else Turkish.
 //!

@@ -145,7 +145,9 @@ Apache License 2.0 ([LICENSE](LICENSE)). Use it in any project, open or closed.
 
 Games made with Tellforge must keep its [NOTICE](NOTICE): the factory puts a copy next to every
 game it builds, and the game shows "Tellforge ile yapıldı" (Made with Tellforge) on its start
-screen. Keep the NOTICE file with the game wherever you share it. The Tellforge name is not
+screen. Keep the NOTICE file with the game wherever you share it. A changed version of
+Tellforge, or a part of its code, keeps the NOTICE and the copyright line at the top of each
+file too, and says which files were changed (Apache-2.0, section 4). The Tellforge name is not
 licensed with the code ([TRADEMARKS.md](TRADEMARKS.md)).
 
 © 2026 Kaan Aykol and the Tellforge contributors.

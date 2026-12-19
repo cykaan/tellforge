@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Loose things that are knocked about: balls roll, crates slide and tumble. The character
 //! shoves them by walking into them and sends them flying with a kick; cars and blasts throw
 //! them; they bounce off walls and off each other, roll down slopes, and knock over the walkers

@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Game rules, kept apart from the character itself: things to collect, a clock, lives lost to the
 //! crowd, and winning or losing. They only read where the player's character is (and where the
 //! walkers are); the character's own code knows nothing of them.

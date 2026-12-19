@@ -1,3 +1,6 @@
+// Copyright 2026 Kaan Aykol and the Tellforge contributors (github.com/cykaan/tellforge)
+// SPDX-License-Identifier: Apache-2.0
+
 //! Limbs that hang limp: a thrown body's arms, legs and head each swing on their own from where
 //! they join the body, as pendulums. Gravity pulls each down, the body's jolts (the hit, the
 //! landing) swing them, a joint bends only so far, and a limb that reaches the ground stays on it.
