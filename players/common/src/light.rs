@@ -192,6 +192,17 @@ pub fn shadow_area(map_lo: Vec3, map_hi: Vec3, focus: Option<Vec3>) -> (Vec3, f3
     }
 }
 
+/// Half the width of the second, finer shadow map near the camera (metres): about three times
+/// as sharp as the first (`shadow_area`'s 45).
+pub const NEAR_HALF: f32 = 15.0;
+
+/// Where the finer shadow map near the camera looks: a little ahead of what the camera looks at
+/// (`at`, from `eye`), where the character is and what it walks into.
+pub fn near_shadow_area(eye: Vec3, at: Vec3) -> (Vec3, f32) {
+    let ahead = Vec3::new(at.x - eye.x, 0.0, at.z - eye.z).normalize_or_zero();
+    (at + ahead * (NEAR_HALF * 0.35), NEAR_HALF)
+}
+
 /// From the world to the shadow map: the sun's view of `half` metres around `centre`, moved only by
 /// whole texels so shadow edges stay still while the camera moves. `gl_depth`: depth from -1 to 1
 /// (WebGL) instead of 0 to 1 (wgpu). `reach`: how far above and below things can be, metres.
@@ -321,5 +332,26 @@ mod tests {
         assert!(smear(before * now.inverse(), side).x > 0.002);
         assert!(smear(before * now.inverse(), p).length() < 1e-4);
         assert!(blur_asked("n3", true) && !blur_asked("n3-noblur", true));
+    }
+
+    #[test]
+    fn the_near_shadow_map_holds_the_character_and_what_is_ahead() {
+        let (eye, at) = (Vec3::new(0.0, 5.0, -8.0), Vec3::new(0.0, 1.0, 0.0));
+        let (c, half) = near_shadow_area(eye, at);
+        assert!(c.z > at.z && half == NEAR_HALF);
+        let near = shadow_matrix(c, half, 60.0, true);
+        let far = shadow_matrix(at, 45.0, 60.0, true);
+        // The character, and 8 m ahead of it, are well inside the near map.
+        for p in [at, Vec3::new(0.0, 0.0, 8.0), Vec3::new(3.0, 0.0, 2.0)] {
+            let q = near.project_point3(p);
+            assert!(q.x.abs() < 0.8 && q.y.abs() < 0.8, "{p} -> {q}");
+        }
+        // Three times finer: the same step moves three times as far on the near map.
+        let step = |m: Mat4| {
+            (m.project_point3(Vec3::X) - m.project_point3(Vec3::ZERO))
+                .truncate()
+                .length()
+        };
+        assert!((step(near) / step(far) - 3.0).abs() < 0.01);
     }
 }

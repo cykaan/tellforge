@@ -465,7 +465,10 @@ precision highp float;
 precision highp sampler2DShadow;
 uniform vec3 sun, sun_colour, eye, sky_top, sky_horizon, ground;
 uniform float fog, texel, shadows;
-uniform sampler2DShadow shadow_map;
+uniform sampler2DShadow shadow_map, shadow_near;
+// The finer shadow map near the camera: the sun's view of it, and whether it is in use.
+uniform mat4 light_near;
+uniform float near_on;
 uniform highp sampler2DArray textures;
 in vec3 v_normal; in vec3 v_color; in vec3 v_world; in vec4 v_light;
 in vec2 v_uv; flat in float v_tex;
@@ -591,7 +594,8 @@ vec3 lamplight(vec3 n) {
     }
     return lamp_colour * sum * 2.2;
 }
-// How much of the sun reaches this point: 0 in shadow, 1 in the light, soft at the edges.
+// How much of the sun reaches this point: 0 in shadow, 1 in the light, soft at the edges. Near
+// the camera from the finer map, blending into the other towards its edge.
 float sunlit() {
     vec3 p = v_light.xyz / v_light.w * 0.5 + 0.5;
     if (shadows < 0.5 || p.z > 1.0 || p.x < 0.0 || p.y < 0.0 || p.x > 1.0 || p.y > 1.0) return 1.0;
@@ -601,7 +605,20 @@ float sunlit() {
         vec2 o = (vec2(i & 1, i >> 1) - 0.5) * texel;
         s += texture(shadow_map, vec3(p.xy + o, p.z - 0.0008));
     }
-    return s * 0.25;
+    s *= 0.25;
+    vec4 ln = light_near * vec4(v_world, 1.0);
+    vec3 q = ln.xyz / ln.w;
+    float edge = max(abs(q.x), abs(q.y));
+    if (near_on > 0.5 && edge < 0.95 && q.z < 1.0) {
+        q = q * 0.5 + 0.5;
+        float n = 0.0;
+        for (int i = 0; i < 4; i++) {
+            vec2 o = (vec2(i & 1, i >> 1) - 0.5) * texel;
+            n += texture(shadow_near, vec3(q.xy + o, q.z - 0.0008));
+        }
+        s = mix(n * 0.25, s, smoothstep(0.75, 0.95, edge));
+    }
+    return s;
 }
 void main() {
     // How many metres a pixel covers here (worked out before anything branches).
@@ -1155,6 +1172,8 @@ struct Shading {
     clock: WebGlUniformLocation,
     view_proj: WebGlUniformLocation,
     light_vp: WebGlUniformLocation,
+    light_near: WebGlUniformLocation,
+    near_on: WebGlUniformLocation,
     eye: WebGlUniformLocation,
     lamps: WebGlUniformLocation,
 }
@@ -1163,6 +1182,8 @@ struct Shading {
 struct Shadow {
     fbo: web_sys::WebGlFramebuffer,
     tex: web_sys::WebGlTexture,
+    /// The finer map near the camera, the same size.
+    near: (web_sys::WebGlFramebuffer, web_sys::WebGlTexture),
     prog: WebGlProgram,
     light_vp: WebGlUniformLocation,
 }
@@ -1226,6 +1247,8 @@ struct App {
     ready: bool,
     near: bool,
     shadows: bool,
+    /// The finer shadow map near the camera (off with `#...-farshadow`, for comparing).
+    near_shadows: bool,
     eye: Option<[Vec3; 2]>,
     /// Sound: what the place sounds like, the sound itself once the page allows it, the player's
     /// feet, and this frame's footsteps and bumps.
@@ -1789,6 +1812,7 @@ impl App {
             1.0 / light::SHADOW_SIZE as f32,
         );
         gl.uniform1i(Some(&place(&prog, "shadow_map")?), 0);
+        gl.uniform1i(Some(&place(&prog, "shadow_near")?), 4);
         gl.uniform1i(Some(&place(&prog, "textures")?), 1);
         let lc = rr_play::lamps::LIGHT;
         gl.uniform3f(Some(&place(&prog, "lamp_colour")?), lc[0], lc[1], lc[2]);
@@ -1822,6 +1846,8 @@ impl App {
             clock: place(&prog, "clock")?,
             view_proj: place(&prog, "view_proj")?,
             light_vp: place(&prog, "light_vp")?,
+            light_near: place(&prog, "light_near")?,
+            near_on: place(&prog, "near_on")?,
             eye: place(&prog, "eye")?,
             lamps: place(&prog, "lamps")?,
             prog,
@@ -1829,38 +1855,46 @@ impl App {
 
         // The shadow map: a depth picture of the scene from the sun, read back with comparison
         // (each look says "in light" or "in shadow", blended at the edges).
-        let tex = gl.create_texture().ok_or("no texture")?;
-        gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
-        let size = light::SHADOW_SIZE as i32;
-        gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::DEPTH_COMPONENT24, size, size);
-        for (k, v) in [
-            (GL::TEXTURE_MIN_FILTER, GL::LINEAR),
-            (GL::TEXTURE_MAG_FILTER, GL::LINEAR),
-            (GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE),
-            (GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE),
-            (GL::TEXTURE_COMPARE_MODE, GL::COMPARE_REF_TO_TEXTURE),
-            (GL::TEXTURE_COMPARE_FUNC, GL::LEQUAL),
-        ] {
-            gl.tex_parameteri(GL::TEXTURE_2D, k, v as i32);
-        }
-        let fbo = gl.create_framebuffer().ok_or("no framebuffer")?;
-        gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&fbo));
-        gl.framebuffer_texture_2d(
-            GL::FRAMEBUFFER,
-            GL::DEPTH_ATTACHMENT,
-            GL::TEXTURE_2D,
-            Some(&tex),
-            0,
-        );
-        gl.draw_buffers(&js_sys::Array::of1(&GL::NONE.into()));
-        gl.read_buffer(GL::NONE);
-        gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        let depth_map =
+            || -> Result<(web_sys::WebGlFramebuffer, web_sys::WebGlTexture), JsValue> {
+                let tex = gl.create_texture().ok_or("no texture")?;
+                gl.bind_texture(GL::TEXTURE_2D, Some(&tex));
+                let size = light::SHADOW_SIZE as i32;
+                gl.tex_storage_2d(GL::TEXTURE_2D, 1, GL::DEPTH_COMPONENT24, size, size);
+                for (k, v) in [
+                    (GL::TEXTURE_MIN_FILTER, GL::LINEAR),
+                    (GL::TEXTURE_MAG_FILTER, GL::LINEAR),
+                    (GL::TEXTURE_WRAP_S, GL::CLAMP_TO_EDGE),
+                    (GL::TEXTURE_WRAP_T, GL::CLAMP_TO_EDGE),
+                    (GL::TEXTURE_COMPARE_MODE, GL::COMPARE_REF_TO_TEXTURE),
+                    (GL::TEXTURE_COMPARE_FUNC, GL::LEQUAL),
+                ] {
+                    gl.tex_parameteri(GL::TEXTURE_2D, k, v as i32);
+                }
+                let fbo = gl.create_framebuffer().ok_or("no framebuffer")?;
+                gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&fbo));
+                gl.framebuffer_texture_2d(
+                    GL::FRAMEBUFFER,
+                    GL::DEPTH_ATTACHMENT,
+                    GL::TEXTURE_2D,
+                    Some(&tex),
+                    0,
+                );
+                gl.draw_buffers(&js_sys::Array::of1(&GL::NONE.into()));
+                gl.read_buffer(GL::NONE);
+                gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+                Ok((fbo, tex))
+            };
+        let (fbo, tex) = depth_map()?;
+        // The finer one near the camera (only drawn into while following the character).
+        let near = depth_map()?;
         let sprog = program(&gl, SHADOW_VS, SHADOW_FS)?;
         let shadow = Shadow {
             light_vp: place(&sprog, "light_vp")?,
             prog: sprog,
             fbo,
             tex,
+            near,
         };
         // Glow, shade in corners and motion blur, if asked for and the picture can be drawn off
         // screen here.
@@ -2301,6 +2335,7 @@ impl App {
             ready: false,
             near: cfg.near,
             shadows: cfg.shadows,
+            near_shadows: !hash_has("farshadow"),
             eye: cfg.eye,
             ambient: cfg.sound.as_deref().map(rr_audio::Ambient::named),
             audio: None,
@@ -4125,8 +4160,13 @@ impl App {
         let vp =
             Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
         let (centre, half) = light::shadow_area(self.map_lo, self.map_hi, close.then_some(at));
-        let light_vp =
-            light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, true);
+        let reach = self.map_hi.y - self.map_lo.y + 20.0;
+        let light_vp = light::shadow_matrix(centre, half, reach, true);
+        // Following the character: a finer shadow map near the camera too.
+        let near_vp = (close && self.shadows && self.near_shadows).then(|| {
+            let (c, h) = light::near_shadow_area(eye, at);
+            light::shadow_matrix(c, h, reach, true)
+        });
         self.prof.lap(Stage::Upload, now());
         self.hear(eye, at);
         self.prof.lap(Stage::Sound, now());
@@ -4158,6 +4198,20 @@ impl App {
             gl.enable(GL::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.0, 4.0);
             self.draw_scene(true);
+            // The finer map near the camera: the same, in the sun's nearer view.
+            if let Some(nv) = near_vp {
+                gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow.near.0));
+                gl.clear(GL::DEPTH_BUFFER_BIT);
+                gl.use_program(Some(&self.shadow.prog));
+                gl.uniform_matrix4fv_with_f32_array(
+                    Some(&self.shadow.light_vp),
+                    false,
+                    &nv.to_cols_array(),
+                );
+                self.lid_view[0] = nv;
+                self.draw_scene(true);
+                self.lid_view[0] = light_vp;
+            }
             gl.disable(GL::POLYGON_OFFSET_FILL);
         }
 
@@ -4178,6 +4232,19 @@ impl App {
             &light_vp.to_cols_array(),
         );
         gl.uniform3f(Some(&self.main.eye), eye.x, eye.y, eye.z);
+        gl.uniform1f(
+            Some(&self.main.near_on),
+            if near_vp.is_some() { 1.0 } else { 0.0 },
+        );
+        if let Some(nv) = near_vp {
+            gl.uniform_matrix4fv_with_f32_array(
+                Some(&self.main.light_near),
+                false,
+                &nv.to_cols_array(),
+            );
+            gl.active_texture(GL::TEXTURE4);
+            gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.near.1));
+        }
         if let (true, Some((lamps, _))) = (self.night, &self.lamps) {
             let lit = lamps.nearest(at);
             gl.uniform4fv_with_f32_array(Some(&self.main.lamps), lit.as_flattened());

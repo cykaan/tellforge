@@ -468,6 +468,9 @@ fn game_config() -> Config {
     }
 }
 
+/// The size of the shaders' `Globals`, bytes.
+const GLOBALS: u64 = 592;
+
 const SHADER: &str = r#"
 // Same light as the WebGL player (see rr_play::light): one sun with soft shadows, light from the
 // sky and the ground, haze in the distance, a sky that fades to the horizon.
@@ -482,12 +485,15 @@ struct Globals {
     lamp_colour: vec4<f32>,  // w: 1 at night
     extra: vec4<f32>,        // x: how wet the streets are (the rain's strength), y: how hard it snows
     lamps: array<vec4<f32>, 12>, // where the nearest lamps' light is, w: how strong
+    light_near: mat4x4<f32>, // the sun's view of the finer shadow map near the camera
+    near_on: vec4<f32>,      // x: 1 while that map is in use
 };
 @group(0) @binding(0) var<uniform> g: Globals;
 @group(0) @binding(1) var shadow_map: texture_depth_2d;
 @group(0) @binding(2) var shadow_cmp: sampler_comparison;
 @group(0) @binding(3) var textures: texture_2d_array<f32>;
 @group(0) @binding(4) var textures_s: sampler;
+@group(0) @binding(5) var shadow_near: texture_depth_2d;
 
 struct VIn {
     @location(0) pos: vec3<f32>, @location(1) normal: vec3<f32>, @location(2) color: vec3<f32>,
@@ -547,16 +553,29 @@ fn placed(v: VIn) -> mat4x4<f32> {
 }
 
 // How much of the sun reaches a point: four looks half a texel apart, each blended over four texels.
-fn sunlit(lp: vec4<f32>) -> f32 {
+// Near the camera from the finer map (`world`: where the point is), blending into the other
+// towards its edge.
+fn sunlit(lp: vec4<f32>, world: vec3<f32>) -> f32 {
     let p = lp.xyz / lp.w;
     let uv = vec2<f32>(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
     var s = 0.0;
+    let ln = g.light_near * vec4<f32>(world, 1.0);
+    let q = ln.xyz / ln.w;
+    let quv = vec2<f32>(q.x * 0.5 + 0.5, 0.5 - q.y * 0.5);
+    var n = 0.0;
+    // Sampled in step everywhere (as the shader language asks), used where it counts.
     for (var i = 0u; i < 4u; i++) {
         let o = (vec2<f32>(f32(i & 1u), f32(i >> 1u)) - 0.5) * g.sky_top.w;
         s += textureSampleCompare(shadow_map, shadow_cmp, uv + o, p.z - 0.0008);
+        n += textureSampleCompare(shadow_near, shadow_cmp, quv + o, q.z - 0.0008);
+    }
+    s *= 0.25;
+    let edge = max(abs(q.x), abs(q.y));
+    if (g.near_on.x > 0.5 && edge < 0.95 && q.z < 1.0) {
+        s = mix(n * 0.25, s, smoothstep(0.75, 0.95, edge));
     }
     let outside = p.z > 1.0 || uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0;
-    return select(s * 0.25, 1.0, outside || g.sky_horizon.w < 0.5);
+    return select(s, 1.0, outside || g.sky_horizon.w < 0.5);
 }
 
 
@@ -679,7 +698,7 @@ fn shade(i: VOut) -> vec4<f32> {
     var n = normalize(i.normal);
     if (water) { n = waves(i.world); }
     let d = max(dot(n, g.sun.xyz), 0.0);
-    let lit = sunlit(i.light) * step(0.0001, d);
+    let lit = sunlit(i.light, i.world) * step(0.0001, d);
     // In the shade the open sky lights a little more, bluer; and light bouncing off the sunlit
     // ground reaches what faces sideways or down.
     let around = mix(g.ground.xyz, g.sky_top.xyz, n.y * 0.5 + 0.5) * 0.55 * mix(1.18, 1.0, d * lit)
@@ -1239,6 +1258,10 @@ struct App {
     bind: wgpu::BindGroup,
     /// For the sun's pass: the settings only (the shadow map is being drawn, not read).
     shadow_bind: wgpu::BindGroup,
+    /// The finer shadow map near the camera: its picture, settings and what its pass reads.
+    shadow_near: wgpu::TextureView,
+    near_globals: wgpu::Buffer,
+    shadow_bind_near: wgpu::BindGroup,
     shadow: wgpu::TextureView,
     depth: wgpu::TextureView,
     /// Where the picture is drawn when edges are smoothed (`None`: straight onto the screen).
@@ -1272,6 +1295,8 @@ struct App {
     ready: bool,
     near: bool,
     shadows: bool,
+    /// The finer shadow map near the camera (off with `#...-farshadow`, for comparing).
+    near_shadows: bool,
     eye: Option<[Vec3; 2]>,
     /// Sound: what the place sounds like, the sound itself once the page allows it, the player's
     /// feet, and this frame's footsteps and bumps.
@@ -1779,7 +1804,14 @@ impl App {
         });
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("globals"),
-            size: 512,
+            size: GLOBALS,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        // The same for the finer shadow map near the camera: its sun's view where the other's is.
+        let near_globals = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("globals, near shadow"),
+            size: GLOBALS,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -1787,6 +1819,23 @@ impl App {
         let shadow = device
             .create_texture(&wgpu::TextureDescriptor {
                 label: Some("shadow map"),
+                size: wgpu::Extent3d {
+                    width: size,
+                    height: size,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        let shadow_near = device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("shadow map, near"),
                 size: wgpu::Extent3d {
                     width: size,
                     height: size,
@@ -1922,6 +1971,16 @@ impl App {
                     ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                     count: None,
                 },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
             ],
         });
         let shadow_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1952,6 +2011,10 @@ impl App {
                     binding: 4,
                     resource: wgpu::BindingResource::Sampler(&pictures_s),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(&shadow_near),
+                },
             ],
         });
         let shadow_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -1960,6 +2023,14 @@ impl App {
             entries: &[wgpu::BindGroupEntry {
                 binding: 0,
                 resource: globals.as_entire_binding(),
+            }],
+        });
+        let shadow_bind_near = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &shadow_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: near_globals.as_entire_binding(),
             }],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -2423,6 +2494,9 @@ impl App {
             globals,
             bind,
             shadow_bind,
+            shadow_near,
+            near_globals,
+            shadow_bind_near,
             shadow,
             depth,
             msaa,
@@ -2450,6 +2524,7 @@ impl App {
             ready: false,
             near: cfg.near,
             shadows: cfg.shadows,
+            near_shadows: !hash_has("farshadow"),
             eye: cfg.eye,
             ambient: cfg.sound.as_deref().map(rr_audio::Ambient::named),
             audio: None,
@@ -4206,8 +4281,13 @@ impl App {
         let vp =
             Mat4::perspective_rh(0.8, aspect, 1.0, 2000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
         let (centre, half) = light::shadow_area(self.map_lo, self.map_hi, close.then_some(at));
-        let light_vp =
-            light::shadow_matrix(centre, half, self.map_hi.y - self.map_lo.y + 20.0, false);
+        let reach = self.map_hi.y - self.map_lo.y + 20.0;
+        let light_vp = light::shadow_matrix(centre, half, reach, false);
+        // Following the character: a finer shadow map near the camera too.
+        let near_vp = (close && self.shadows && self.near_shadows).then(|| {
+            let (c, h) = light::near_shadow_area(eye, at);
+            light::shadow_matrix(c, h, reach, false)
+        });
         self.prof.lap(Stage::Physics, now());
         self.hear(eye, at);
         self.prof.lap(Stage::Sound, now());
@@ -4254,8 +4334,16 @@ impl App {
             (Some((lamps, ..)), true) => g.extend(lamps.nearest(at).as_flattened()),
             _ => g.extend([0.0; 48]),
         }
+        g.extend(near_vp.unwrap_or(Mat4::IDENTITY).to_cols_array());
+        g.extend([if near_vp.is_some() { 1.0 } else { 0.0 }, 0.0, 0.0, 0.0]);
         self.queue
             .write_buffer(&self.globals, 0, bytemuck::cast_slice(&g));
+        // The near shadow pass reads the same, with its own sun's view.
+        if let Some(nv) = near_vp {
+            g[16..32].copy_from_slice(&nv.to_cols_array());
+            self.queue
+                .write_buffer(&self.near_globals, 0, bytemuck::cast_slice(&g));
+        }
 
         let out = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(t)
@@ -4281,6 +4369,25 @@ impl App {
             });
             pass.set_pipeline(&self.shadow_pipeline);
             pass.set_bind_group(0, &self.shadow_bind, &[]);
+            self.draw_scene(&mut pass, true);
+        }
+        // The finer map near the camera: the same, in the sun's nearer view.
+        if near_vp.is_some() {
+            let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("shadow, near"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &self.shadow_near,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.shadow_pipeline);
+            pass.set_bind_group(0, &self.shadow_bind_near, &[]);
             self.draw_scene(&mut pass, true);
         }
         // 2. The picture: the scene, lit, shadowed and hazy; then the sky where nothing else is.
