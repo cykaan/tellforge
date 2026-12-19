@@ -122,8 +122,10 @@ M. **Physics for everything**: any object knocking into others and rolling, and 
      roll, crates slide and tumble; shoved by walking, kicked, thrown by cars and blasts; off
      walls and each other, down slopes; they knock walkers over. "⚽ Top" and "📦 Kasa" in the
      editor. See measurement 97.
-   - next: joints (a door on hinges that swings when pushed, a hanging chain), a ragdoll whose
-     trunk bends, and props from code and the "anlat" page.
+   - step 2 (done 2026-12-19): joints: a door on hinges swings open away from whoever walks into
+     it and slowly stops; a chain with a weight hangs from a frame, swings when run into and knocks
+     balls. "🚪 Menteşeli kapı" and "⛓ Zincir" in the editor. See measurement 98.
+   - next: a ragdoll whose trunk bends, and props from code and the "anlat" page.
 N. **Effects after the picture is drawn**: glow (bloom), shade in corners (ambient occlusion),
    motion blur; sharper shadows near the camera.
 

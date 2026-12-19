@@ -3463,7 +3463,8 @@ impl App {
         let cars: Vec<([f32; 2], [f32; 2])> =
             self.traffic.iter().flat_map(|(t, _)| t.moving()).collect();
         // Balls and crates: shoved by the character and the cars, knocking walkers over.
-        if !self.debris.0.props.all.is_empty() {
+        let props = &self.debris.0.props;
+        if !(props.all.is_empty() && props.doors.is_empty() && props.chains.is_empty()) {
             let y = self.hero.as_ref().map_or(0.0, |(h, ..)| h.y);
             let wide = if self.driving.is_some() { 1.5 } else { 0.35 };
             let mut pushers: Vec<rr_play::props::Pusher> = hero_guest
@@ -3521,6 +3522,19 @@ impl App {
                     &w,
                     &"RR_PROPS".into(),
                     &js_sys::Float32Array::from(&at[..]),
+                );
+                // And how far each door is open, then where each chain's weight is.
+                let props = &self.debris.0.props;
+                let joints: Vec<f32> = props
+                    .doors
+                    .iter()
+                    .map(|d| d.open)
+                    .chain(props.chains.iter().flat_map(|c| c.end().to_array()))
+                    .collect();
+                let _ = js_sys::Reflect::set(
+                    &w,
+                    &"RR_JOINTS".into(),
+                    &js_sys::Float32Array::from(&joints[..]),
                 );
             }
         }

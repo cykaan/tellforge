@@ -3,6 +3,9 @@
 //! them; they bounce off walls and off each other, roll down slopes, and knock over the walkers
 //! they hit fast enough. Light on purpose: a few spheres and boxes, no physics library (see the
 //! `[physics]` player for that), so every game can have them.
+//!
+//! Joints too: a door on its hinges swings open when walked into and slowly comes to rest, and a
+//! chain hanging from a frame, with a weight at its end, swings when it is hit.
 
 use crate::built::{Kind, Piece};
 use glam::{Mat4, Quat, Vec3};
@@ -68,15 +71,94 @@ pub struct Pusher {
     pub radius: f32,
 }
 
+/// A door on its hinges: it turns about its hinge when pushed, as far as it may.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Door {
+    /// The hinge, on the ground.
+    pub hinge: Vec3,
+    pub width: f32,
+    /// Which way it lies shut (x, z angle, as `built::Piece::facing`).
+    pub shut: f32,
+    /// How far it is open (radians, either way), and how fast it turns.
+    pub open: f32,
+    pub turning: f32,
+}
+
+/// The most a door opens, either way (radians).
+pub const DOOR_MOST: f32 = 1.75;
+pub const DOOR_HIGH: f32 = 2.1;
+
+impl Door {
+    /// Which way it lies now (x, z).
+    pub fn along(&self) -> [f32; 2] {
+        let a = self.shut + self.open;
+        [a.cos(), a.sin()]
+    }
+}
+
+/// A chain hanging from a frame, its links moved as points kept apart (a weight at its end).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Chain {
+    /// Where it hangs from.
+    pub top: Vec3,
+    pub links: Vec<Vec3>,
+    /// Where each link was the step before (its speed, kept as where it was).
+    was: Vec<Vec3>,
+}
+
+/// A chain's links and how far apart, metres; its frame's height.
+pub const LINKS: usize = 10;
+pub const LINK: f32 = 0.22;
+pub const FRAME_HIGH: f32 = 3.2;
+
+impl Chain {
+    pub fn hung(at: Vec3) -> Chain {
+        let top = at + Vec3::Y * FRAME_HIGH;
+        let links: Vec<Vec3> = (1..=LINKS)
+            .map(|k| top - Vec3::Y * LINK * k as f32)
+            .collect();
+        Chain {
+            top,
+            was: links.clone(),
+            links,
+        }
+    }
+
+    /// Its weight, at the end.
+    pub fn end(&self) -> Vec3 {
+        *self.links.last().expect("links")
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Props {
     pub all: Vec<Prop>,
+    pub doors: Vec<Door>,
+    pub chains: Vec<Chain>,
 }
 
 impl Props {
     /// The balls and crates built in the editor (the other pieces stay where they are built).
     pub fn from_built(pieces: &[Piece]) -> Props {
         Props {
+            doors: pieces
+                .iter()
+                .filter(|p| p.kind == Kind::Door)
+                .map(|p| Door {
+                    hinge: p.a,
+                    width: (p.b[0] - p.a.x).hypot(p.b[1] - p.a.z).clamp(0.6, 3.0),
+                    shut: p.facing(),
+                    open: 0.0,
+                    turning: 0.0,
+                })
+                .take(MOST)
+                .collect(),
+            chains: pieces
+                .iter()
+                .filter(|p| p.kind == Kind::Chain)
+                .map(|p| Chain::hung(p.a))
+                .take(MOST)
+                .collect(),
             all: pieces
                 .iter()
                 .filter_map(|p| match p.kind {
@@ -104,6 +186,21 @@ impl Props {
         if dt == 0.0 {
             return;
         }
+        // The walkers push doors and chains too (they are not in the way of balls: those hit
+        // them).
+        let walkers_as: Vec<Pusher> = walkers
+            .iter()
+            .filter(|w| w[0] < f32::MAX)
+            .map(|w| Pusher {
+                at: Vec3::new(
+                    w[0],
+                    ground.and_then(|g| g.height_at(*w)).unwrap_or(0.0),
+                    w[1],
+                ),
+                vel: Vec3::ZERO,
+                radius: 0.3,
+            })
+            .collect();
         let height = |x: f32, z: f32| ground.and_then(|g| g.height_at([x, z]));
         let wall = |x: f32, z: f32| {
             ground.is_some_and(|g| g.cell_of([x, z]).is_none_or(|c| !g.walkable(c)))
@@ -214,6 +311,76 @@ impl Props {
                 }
             }
         }
+        // Doors: whoever walks into one turns it away from them, about its hinge.
+        for d in &mut self.doors {
+            let [cx, cz] = d.along();
+            for s in pushers.iter().chain(walkers_as.iter()) {
+                let rel = [s.at.x - d.hinge.x, s.at.z - d.hinge.z];
+                let t = rel[0] * cx + rel[1] * cz;
+                let side = -rel[0] * cz + rel[1] * cx;
+                let gap = s.radius + 0.06;
+                if t < 0.05 || t > d.width + s.radius || side.abs() > gap {
+                    continue;
+                }
+                let lever = t.clamp(0.3, d.width);
+                // Away from them: as far as keeps it clear, and turning at their speed.
+                let away = -side.signum();
+                d.open += away * (gap - side.abs()) / lever;
+                let normal = Vec3::new(-cz, 0.0, cx);
+                let speed = (s.vel.dot(normal) * -side.signum()).max(0.6);
+                let want = away * speed / lever;
+                if want.abs() > d.turning.abs() || want.signum() != d.turning.signum() {
+                    d.turning = want;
+                }
+            }
+            d.open += d.turning * dt;
+            d.turning *= (-dt * 1.2).exp();
+            if d.open.abs() > DOOR_MOST {
+                d.open = DOOR_MOST * d.open.signum();
+                d.turning = -d.turning * 0.3;
+            }
+        }
+        // Chains: each link falls, is kept LINK from the next, and is pushed by whoever is in it.
+        for c in &mut self.chains {
+            for (p, w) in c.links.iter_mut().zip(c.was.iter_mut()) {
+                let v = (*p - *w) * 0.995;
+                *w = *p;
+                *p += v + Vec3::NEG_Y * FALL * dt * dt;
+            }
+            for _ in 0..8 {
+                let mut up = c.top;
+                for p in &mut c.links {
+                    let d = *p - up;
+                    let far = d.length().max(1e-4);
+                    *p = up + d / far * LINK;
+                    up = *p;
+                }
+            }
+            for s in pushers.iter().chain(walkers_as.iter()) {
+                for p in &mut c.links {
+                    let d = Vec3::new(p.x - s.at.x, 0.0, p.z - s.at.z);
+                    let far = d.length();
+                    let high = p.y - s.at.y;
+                    if far < s.radius + 0.12 && far > 1e-4 && (0.0..1.9).contains(&high) {
+                        *p += d / far * (s.radius + 0.12 - far)
+                            + Vec3::new(s.vel.x, 0.0, s.vel.z) * dt * 0.8;
+                    }
+                }
+            }
+            // The balls and crates hit by it, and it by them.
+            for q in &mut self.all {
+                let end = *c.links.last().expect("links");
+                let d = q.pos - end;
+                let gap = q.reach() + 0.25;
+                if d.length() < gap && d.length() > 1e-4 {
+                    let u = d / d.length();
+                    let was = c.was.last().copied().unwrap_or(end);
+                    let swing = (end - was) / dt;
+                    q.pos = end + u * gap;
+                    q.vel += u * swing.dot(u).max(0.0) * 1.2;
+                }
+            }
+        }
         // Walkers hit hard enough go down.
         for p in &mut self.all {
             let speed = Vec3::new(p.vel.x, 0.0, p.vel.z).length();
@@ -272,24 +439,69 @@ impl Props {
         self.all.iter().filter(|p| p.vel.length() > 0.05).count()
     }
 
-    /// Those of `kind` (`crate::debris::BALL` or `CRATE`) as matrices (16 floats each).
+    /// Those of `kind` as matrices (16 floats each): balls (and the chains' weights), crates,
+    /// doors, and the doors' posts, the chains' frames and links (dark metal).
     pub fn instances(&self, kind: usize, out: &mut Vec<f32>) {
-        let ball = kind == crate::debris::BALL;
-        if !ball && kind != crate::debris::CRATE {
-            return;
-        }
-        for p in self.all.iter().filter(|p| p.ball == ball) {
-            let m = Mat4::from_scale_rotation_translation(Vec3::splat(p.size * 2.0), p.turn, p.pos);
-            out.extend(m.to_cols_array());
-        }
+        self.each(kind, &mut |m| out.extend(m.to_cols_array()));
     }
 
     pub fn count(&self, kind: usize) -> usize {
-        let ball = kind == crate::debris::BALL;
-        if !ball && kind != crate::debris::CRATE {
-            return 0;
+        let mut n = 0;
+        self.each(kind, &mut |_| n += 1);
+        n
+    }
+
+    fn each(&self, kind: usize, put: &mut dyn FnMut(Mat4)) {
+        use crate::debris::{BALL, CRATE, DOOR, METAL};
+        let srt = Mat4::from_scale_rotation_translation;
+        if kind == BALL || kind == CRATE {
+            for p in self.all.iter().filter(|p| p.ball == (kind == BALL)) {
+                put(srt(Vec3::splat(p.size * 2.0), p.turn, p.pos));
+            }
         }
-        self.all.iter().filter(|p| p.ball == ball).count()
+        if kind == BALL {
+            for c in &self.chains {
+                put(srt(Vec3::splat(0.5), Quat::IDENTITY, c.end()));
+            }
+        }
+        if kind == DOOR {
+            for d in &self.doors {
+                let [cx, cz] = d.along();
+                let mid = d.hinge
+                    + Vec3::new(cx, 0.0, cz) * (d.width / 2.0)
+                    + Vec3::Y * (DOOR_HIGH / 2.0);
+                let turn = Quat::from_rotation_y(-(d.shut + d.open));
+                put(srt(Vec3::new(d.width, DOOR_HIGH, 0.08), turn, mid));
+            }
+        }
+        if kind == METAL {
+            for d in &self.doors {
+                put(srt(
+                    Vec3::new(0.14, DOOR_HIGH + 0.2, 0.14),
+                    Quat::IDENTITY,
+                    d.hinge + Vec3::Y * ((DOOR_HIGH + 0.2) / 2.0),
+                ));
+            }
+            for c in &self.chains {
+                // The frame: two posts and a bar across, the chain hanging from its middle.
+                let foot = c.top - Vec3::Y * FRAME_HIGH;
+                for x in [-0.9, 0.9] {
+                    put(srt(
+                        Vec3::new(0.12, FRAME_HIGH, 0.12),
+                        Quat::IDENTITY,
+                        foot + Vec3::new(x, FRAME_HIGH / 2.0, 0.0),
+                    ));
+                }
+                put(srt(Vec3::new(1.95, 0.12, 0.12), Quat::IDENTITY, c.top));
+                let mut up = c.top;
+                for p in &c.links {
+                    let d = *p - up;
+                    let turn = Quat::from_rotation_arc(Vec3::Y, d.normalize_or(Vec3::NEG_Y));
+                    put(srt(Vec3::new(0.06, LINK, 0.06), turn, up + d / 2.0));
+                    up = *p;
+                }
+            }
+        }
     }
 }
 
@@ -363,6 +575,7 @@ mod tests {
         let g = ground();
         let mut p = Props {
             all: vec![Prop::ball(Vec3::new(30.0, 0.0, 20.0))],
+            ..Props::default()
         };
         assert_eq!(p.kick(Vec3::new(29.3, 0.0, 20.0), [1.0, 0.0], 0.8, 8.0), 1);
         let turn = p.all[0].turn;
@@ -380,6 +593,7 @@ mod tests {
         let g = ground();
         let mut p = Props {
             all: vec![Prop::crate_at(Vec3::new(20.0, 0.0, 20.0), 0.0)],
+            ..Props::default()
         };
         let mut me = Vec3::new(18.5, 0.0, 20.0);
         for _ in 0..120 {
@@ -411,6 +625,7 @@ mod tests {
                 Prop::ball(Vec3::new(10.0, -1.5, 45.0)),
                 Prop::crate_at(Vec3::new(20.0, -1.5, 45.0), 0.0),
             ],
+            ..Props::default()
         };
         run(&mut p, &g, 3.0, &[]);
         assert!(p.all[0].pos.z > 48.0, "rolled down: {}", p.all[0].pos);
@@ -429,6 +644,7 @@ mod tests {
                 Prop::ball(Vec3::new(10.0, 0.0, 10.0)),
                 Prop::ball(Vec3::new(12.0, 0.0, 10.0)),
             ],
+            ..Props::default()
         };
         p.all[0].vel = Vec3::new(6.0, 0.0, 0.0);
         run(&mut p, &g, 0.6, &[]);
@@ -446,6 +662,83 @@ mod tests {
         p.blast(Vec3::new(20.0, 0.0, 10.0), 8.0);
         assert!(p.all.iter().any(|b| b.vel.y > 1.0));
         assert_eq!(Props::from_built(&[]).all.len(), 0);
+    }
+
+    #[test]
+    fn a_door_swings_open_away_from_who_walks_in_and_comes_to_rest() {
+        let g = ground();
+        let mut p = Props {
+            doors: vec![Door {
+                hinge: Vec3::new(20.0, 0.0, 20.0),
+                width: 1.2,
+                shut: 0.0,
+                open: 0.0,
+                turning: 0.0,
+            }],
+            ..Props::default()
+        };
+        // Walking along +z through the middle of the doorway (it lies along x).
+        let mut me = Vec3::new(20.6, 0.0, 18.0);
+        for _ in 0..180 {
+            me.z += 1.4 / 60.0;
+            let push = [Pusher {
+                at: me,
+                vel: Vec3::new(0.0, 0.0, 1.4),
+                radius: 0.35,
+            }];
+            p.step(1.0 / 60.0, Some(&g), &push, &[], &mut Vec::new());
+        }
+        let d = p.doors[0];
+        assert!(d.open > 0.8, "pushed open, the way of going: {}", d.open);
+        assert!(d.open <= DOOR_MOST);
+        // Left, it slows to a stop.
+        run(&mut p, &g, 6.0, &[]);
+        assert!(p.doors[0].turning.abs() < 0.05);
+        let mut out = Vec::new();
+        p.instances(crate::debris::DOOR, &mut out);
+        assert_eq!(out.len(), 16);
+    }
+
+    #[test]
+    fn a_chain_hangs_still_and_swings_when_hit() {
+        let g = ground();
+        let mut p = Props {
+            chains: vec![Chain::hung(Vec3::new(30.0, 0.0, 30.0))],
+            ..Props::default()
+        };
+        run(&mut p, &g, 3.0, &[]);
+        let end = p.chains[0].end();
+        assert!(
+            (end.x - 30.0).abs() < 0.01 && (end.z - 30.0).abs() < 0.01,
+            "hangs straight: {end}"
+        );
+        assert!(
+            (end.y - (FRAME_HIGH - LINK * LINKS as f32)).abs() < 0.05,
+            "{end}"
+        );
+        // Run through by someone: it swings out of the way, then back.
+        let push = [Pusher {
+            at: Vec3::new(29.7, 0.0, 30.0),
+            vel: Vec3::new(4.0, 0.0, 0.0),
+            radius: 0.35,
+        }];
+        p.step(1.0 / 60.0, Some(&g), &push, &[], &mut Vec::new());
+        let mut most: f32 = 0.0;
+        for _ in 0..120 {
+            p.step(1.0 / 60.0, Some(&g), &[], &[], &mut Vec::new());
+            most = most.max((p.chains[0].end().x - 30.0).abs());
+        }
+        assert!(most > 0.15, "it swung: {most}");
+        // Every link still LINK from the next.
+        let c = &p.chains[0];
+        let mut up = c.top;
+        for l in &c.links {
+            assert!(((*l - up).length() - LINK).abs() < 0.01);
+            up = *l;
+        }
+        let mut out = Vec::new();
+        p.instances(crate::debris::METAL, &mut out);
+        assert_eq!(out.len() / 16, 3 + LINKS);
     }
 
     #[test]
