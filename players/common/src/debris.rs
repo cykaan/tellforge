@@ -67,7 +67,9 @@ pub const DOOR: usize = LINE + 3;
 /// At most this many debug marks of each kind.
 pub const MARKS: usize = 1200;
 /// How many of one kind the players make room for: bits, puffs and marks together.
-pub const ROOM: usize = MOST + PUFFS + MARKS;
+/// At most this many road lines (`markings::MOST`).
+pub const LINES: usize = crate::markings::MOST;
+pub const ROOM: usize = MOST + PUFFS + MARKS + LINES;
 
 /// At most this many chimneys drawn.
 pub const CHIMNEYS: usize = 400;
@@ -343,7 +345,7 @@ impl Debris {
             out.extend(m.to_cols_array());
         }
         if kind == LINE {
-            for m in self.lines.iter().take(MARKS) {
+            for m in self.lines.iter().take(LINES) {
                 out.extend(m.to_cols_array());
             }
         }
@@ -366,7 +368,7 @@ impl Debris {
                 .take(MARKS)
                 .count()
             + if kind == LINE {
-                self.lines.len().min(MARKS)
+                self.lines.len().min(LINES)
             } else {
                 0
             }

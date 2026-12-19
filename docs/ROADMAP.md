@@ -354,7 +354,8 @@ Then, as before (the first three bring "make the game you want" closest):
      found from the road cells alone; snow lying on what faces up when it snows (thinner on
      roads). See measurement 81.
    - done (2026-12-19): sharper shadows near the camera (see N, step 4).
-   - later: lane edges and crossings.
+   - done (2026-12-19): solid lines along both edges of wide roads, and zebra crossings a little
+     before each junction. See measurement 109.
 7. **Playing together**: several players in one game (needs a server: to be decided).
 8. **Out of the browser**: games packed for phones (App Store, Google Play) and computers (Steam).
 
