@@ -6,3 +6,8 @@
 /players/*/pkg-physics
 /players/describe/pkg
 __pycache__/
+
+# Gizli anahtarlar asla depoya girmesin
+.env
+.env.*
+!.env.example
