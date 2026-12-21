@@ -303,6 +303,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // The character's moves (the names of its clips).
     'savur': ['swing', 'замах'], 'tekme': ['kick', 'удар'], 'takla': ['roll', 'перекид'], 'ateş': ['shoot', 'постріл'],
     'selam': ['wave', 'привіт'], 'zıpla': ['leap', 'стрибок'],
+    'çömel': ['crouch', 'присісти'], 'savun': ['block', 'захист'], 'yumruk': ['punch', 'удар кулаком'],
+    'otur': ['sit', 'сісти'], 'dans': ['dance', 'танець'], 'fırlat': ['throw', 'кинути'], 'eğil': ['duck', 'нахилитися'],
   };
   const N = n => LANG === 'tr' || !NAMES[n] ? n : NAMES[n][LANG === 'en' ? 0 : 1];
   const L = {
@@ -1924,7 +1926,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           return;
         }
         // A tap on a placed thing picks it (to delete, lock or move it).
-        if (d.obj && !down.size && e.type !== 'pointercancel') { pick = d.obj; say(L.whereTo(d.name)); tools(); return; }
+        // (While choosing an area or pasting, a tap on a mark is a tap on the map under it.)
+        if (d.obj && !down.size && e.type !== 'pointercancel' && pick !== SELECT && pick !== PASTE) { pick = d.obj; say(L.whereTo(d.name)); tools(); return; }
       }
       if (down.size || moved > 8 || e.type === 'pointercancel') return;
       place(e);
@@ -2001,6 +2004,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
             const list = pick === GEM ? gems : chasers;
             list.push(at); undo.push(() => list.pop());
             say(L.put(pick === GEM, list.length));
+          } else if (pieces.includes(pick)) {
+            // A built piece picked from its mark: it goes where the map is tapped.
+            const p = pick, m = markOf(p), dx = at[0] - m[0], dz = at[2] - m[2];
+            const was = { a: p.a.slice(), b: p.b.slice() };
+            p.a = [p.a[0] + dx, p.kind === 3 || p.kind === 8 ? p.a[1] : at[1], p.a[2] + dz]; p.b = [p.b[0] + dx, p.b[1] + dz];
+            undo.push(() => { p.a = was.a; p.b = was.b; });
+            say(L.moved(L.piece(p.kind)));
           } else {
             const t = pick, was = t.at; t.at = at; undo.push(() => { t.at = was; });
             say(L.placed(N(t.name)));
@@ -2146,7 +2156,11 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     if (c.name) document.title = c.name;
     // Whoever the game's data comes from (OpenStreetMap, terrain), as their licences ask.
     // And Tellforge, which every game made with it shows (its NOTICE file goes with the game too).
-    $('credits').textContent = [L.madeWith, ...(c.credits || [])].join(' · '); $('credits').hidden = false;
+    // The factory writes the credits in Turkish; they are said in the page's language.
+    const credit = t => LANG === 'tr' ? t : t
+      .replace('Harita verisi © OpenStreetMap katkıcıları', pick3('', 'Map data © OpenStreetMap contributors', 'Дані мапи © учасники OpenStreetMap'))
+      .replace(/^Yükseklik verisi: /, pick3('', 'Elevation data: ', 'Дані висот: '));
+    $('credits').textContent = [L.madeWith, ...(c.credits || []).map(credit)].join(' · '); $('credits').hidden = false;
     if (c.player) controls(c.actions || []);
     if (c.player && c.goal) rules({ ...c.goal, script: !!c.script });
     for (const k of [...new Set([g.config.walkers, 1, 100, 400, 1000])].sort((x, y) => x - y)) {
