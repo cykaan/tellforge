@@ -27,6 +27,10 @@ game. It uses three sister tools: [Fl0wers](https://github.com/cykaan/fl0wers) f
 [kımıltı](https://github.com/cykaan/kimilti) for motion and
 [Sculta-TR](https://github.com/cykaan/sculta-tr) for things.
 
+![Tellforge in use: a sentence is typed, the page shows what it understood, Messina's real map is built, trees are placed, selected, copied and pasted in the editor, and the game is played](docs/tellforge-demo.gif)
+
+*From one sentence to a game: what it understood, the real map built, things placed in the editor, then played.*
+
 ![Messina at night, built from the sentence "Messina'da gece 5 taş topla, 10 araba olsun": the real streets from OpenStreetMap, walkers, lamps, and the character](docs/measurements/113-gercek-yer.png)
 
 *Messina at night, from one sentence: the real streets, walkers, street lamps and you.*
