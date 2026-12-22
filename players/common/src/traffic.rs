@@ -62,6 +62,8 @@ pub struct Car {
     /// Seconds it has stood waiting for another car (two at a crossing could wait for each other
     /// for ever: after a while one goes on, minding people still).
     waited: f32,
+    /// Seconds it has faced its way and could not go (its way leaves the road just there).
+    blocked: f32,
     /// Taken by the player's character: it drives it, or left it parked. It no longer goes its
     /// own way.
     pub kept: bool,
@@ -114,11 +116,20 @@ pub struct Traffic {
     cells: Vec<usize>,
     wide: Vec<bool>,
     finder: Finder,
+    /// Which joined-up stretch of road each cell is in: a car is never sent where no road goes.
+    areas: Vec<u32>,
+    /// The car a way is being looked for, and from which cell: a little each step, one car at a
+    /// time, so that no frame waits for a long search.
+    planning: Option<(usize, usize)>,
+    turn: usize,
     seed: u64,
     /// Skid marks: where (x, y, z) and which way (radians), a ring of `MARKS`.
     marks: Vec<[f32; 4]>,
     next_mark: usize,
 }
+
+/// How many road cells the searches for the cars' ways look at in one step, at most.
+const PLAN_CELLS: usize = 2_000;
 
 /// How many colours cars come in (one mesh each).
 pub const PAINTS: usize = 4;
@@ -148,12 +159,17 @@ impl Traffic {
                 }
             }
         }
+        let mut finder = Finder::default();
+        let areas = finder.areas(&roads);
         let mut t = Traffic {
             cars: Vec::new(),
             roads,
             cells: cells.clone(),
             wide,
-            finder: Finder::default(),
+            finder,
+            areas,
+            planning: None,
+            turn: 0,
             seed: seed | 1,
             marks: Vec::new(),
             next_mark: 0,
@@ -182,6 +198,7 @@ impl Traffic {
                 next: 0,
                 paint: k % PAINTS,
                 waited: 0.0,
+                blocked: 0.0,
                 kept: false,
                 ride: Ride::default(),
             });
@@ -197,28 +214,67 @@ impl Traffic {
         (self.seed >> 40) as f32 / (1u64 << 24) as f32
     }
 
-    /// A new place on the roads 40 to 160 m away, and the way there, on the right.
-    fn plan(&mut self, i: usize) {
-        let here = self.cars[i].pos;
-        self.cars[i].way.clear();
-        self.cars[i].next = 0;
-        // From the road cell nearest to where it is (it may be over the kerb).
-        let Some(start) = self.nearest_road(here) else {
-            return;
-        };
-        for _ in 0..12 {
+    /// Finds cars their next way: to a new place on the roads 40 to 160 m from where the last one
+    /// ends, on the right. A car on the last leg of its way is given the next one, so it drives
+    /// on without stopping. Looks at `PLAN_CELLS` cells at most; a long search goes on next step.
+    fn plan(&mut self) {
+        let mut nodes = PLAN_CELLS;
+        for _ in 0..self.cars.len() {
+            if nodes == 0 {
+                return;
+            }
+            let (i, start) = match self.planning {
+                // Taken by the player, or thrown off its way, since: looked for afresh.
+                Some((i, _)) if self.cars[i].kept => {
+                    self.planning = None;
+                    continue;
+                }
+                Some(p) => p,
+                None => {
+                    self.turn = (self.turn + 1) % self.cars.len();
+                    let i = self.turn;
+                    let c = &self.cars[i];
+                    if c.kept || c.next + 1 < c.way.len() {
+                        continue;
+                    }
+                    let from = c.way.last().copied().unwrap_or(c.pos);
+                    // From the road cell nearest to it (it may be over the kerb).
+                    let Some(start) = self.nearest_road(from) else {
+                        continue;
+                    };
+                    let Some(goal) = self.somewhere(start) else {
+                        continue;
+                    };
+                    self.finder.begin(&self.roads, start, goal);
+                    (i, start)
+                }
+            };
+            match self.finder.go_on(&self.roads, &mut nodes) {
+                rr_nav::Search::Going => self.planning = Some((i, start)),
+                rr_nav::Search::Nowhere => self.planning = None,
+                rr_nav::Search::Found(cells) => {
+                    self.planning = None;
+                    let way = rr_nav::straighten(&self.roads, &cells);
+                    let way = keep_right(&self.roads, &way);
+                    let c = &mut self.cars[i];
+                    // What it has driven is forgotten; what is left of its way comes first.
+                    c.way.drain(..c.next.min(c.way.len()));
+                    c.next = 0;
+                    c.way.extend(way);
+                }
+            }
+        }
+    }
+
+    /// A road cell 40 to 160 m from `start` that a road goes to (`None` when none came up).
+    fn somewhere(&mut self, start: usize) -> Option<usize> {
+        let (here, area) = (self.roads.centre(start), self.areas[start]);
+        (0..40).find_map(|_| {
             let r = self.rand();
             let gc = self.cells[(r * self.cells.len() as f32) as usize % self.cells.len()];
             let d = dist(here, self.roads.centre(gc));
-            if !(40.0..160.0).contains(&d) {
-                continue;
-            }
-            if let Some(cells) = self.finder.path(&self.roads, start, gc, 60_000) {
-                let way = rr_nav::straighten(&self.roads, &cells);
-                self.cars[i].way = keep_right(&self.roads, &way);
-                return;
-            }
-        }
+            ((40.0..160.0).contains(&d) && self.areas[gc] == area).then_some(gc)
+        })
     }
 
     /// The road cell nearest to `p`, looking up to 3 cells round.
@@ -245,11 +301,7 @@ impl Traffic {
     /// a car never drives into anyone it can see in time.
     pub fn step(&mut self, dt: f32, people: &[[f32; 2]]) {
         let dt = dt.clamp(0.0, 0.1);
-        for i in 0..self.cars.len() {
-            if !self.cars[i].kept && self.cars[i].next >= self.cars[i].way.len() {
-                self.plan(i);
-            }
-        }
+        self.plan();
         let others: Vec<([f32; 2], f32)> = self.cars.iter().map(|c| (c.pos, c.yaw)).collect();
         for (i, c) in self.cars.iter_mut().enumerate() {
             if c.kept {
@@ -332,16 +384,32 @@ impl Traffic {
                 c.pos[0] + c.yaw.sin() * c.speed * dt,
                 c.pos[1] + c.yaw.cos() * c.speed * dt,
             ];
-            if self
-                .roads
-                .cell_of(to)
-                .is_some_and(|k| self.roads.walkable(k))
-            {
+            let on_road = |p: [f32; 2]| {
+                self.roads
+                    .cell_of(p)
+                    .is_some_and(|k| self.roads.walkable(k))
+            };
+            // Pushed over the kerb by another car, it drives along it back onto the road.
+            let over = !on_road(c.pos) && self.roads.cell_of(to).is_some_and(|k| self.wide[k]);
+            if on_road(to) || over {
                 c.pos = to;
             } else {
-                // Off the road: stop and find a new way from here.
+                // Off the road: stop, and turn where it stands towards its way. Facing it and
+                // still in the way of something, find a new one from here.
                 c.speed = 0.0;
-                c.way.clear();
+                c.blocked = if diff.abs() < 0.2 {
+                    c.blocked + dt
+                } else {
+                    0.0
+                };
+                if c.blocked > 1.0 {
+                    c.blocked = 0.0;
+                    c.way.clear();
+                    c.next = 0;
+                    if self.planning.is_some_and(|p| p.0 == i) {
+                        self.planning = None;
+                    }
+                }
             }
             if let Some(y) = self.roads.height_at(c.pos).or_else(|| {
                 self.roads
@@ -580,6 +648,7 @@ impl Car {
             next: 0,
             paint,
             waited: 0.0,
+            blocked: 0.0,
             kept: true,
             ride: Ride::default(),
         }
@@ -999,8 +1068,9 @@ mod tests {
             let before: Vec<[f32; 2]> = t.cars.iter().map(|c| c.pos).collect();
             t.step(1.0 / 60.0, &[]);
             for (c, b) in t.cars.iter().zip(&before) {
+                // (Over the kerb by a wheel at most, when one makes room for another.)
                 assert!(
-                    t.roads.walkable(t.roads.cell_of(c.pos).unwrap()),
+                    t.wide[t.roads.cell_of(c.pos).unwrap()],
                     "off the road at {:?}",
                     c.pos
                 );
@@ -1022,6 +1092,43 @@ mod tests {
         assert!(closest > 1.5, "cars {closest} m apart");
         assert!(fastest > CRUISE * 0.9 && fastest <= CRUISE + 1e-3);
         assert!(went > 4.0 * 60.0 * 2.0, "they drove {went} m in a minute");
+    }
+
+    #[test]
+    fn a_car_over_the_kerb_drives_back_onto_the_road() {
+        let (g, bits) = town();
+        let mut t = Traffic::new(&g, &bits, 1, 5);
+        // Half a metre past the edge of the road (it ends at 18).
+        t.cars[0].pos = [18.5, 40.0];
+        for _ in 0..60 * 20 {
+            t.step(1.0 / 60.0, &[]);
+        }
+        let c = &t.cars[0];
+        assert!(t.roads.walkable(t.roads.cell_of(c.pos).unwrap()));
+        assert!(dist(c.pos, [18.5, 40.0]) > 5.0, "stuck at {:?}", c.pos);
+    }
+
+    #[test]
+    fn a_road_no_car_can_get_to_is_never_looked_for() {
+        // Two rings of road with nothing between them: a way is only sought within its own.
+        let (g, mut bits) = town();
+        for x in 42..46 {
+            for z in 42..46 {
+                let i = z * 90 + x;
+                bits[i / 8] |= 1 << (i % 8);
+            }
+        }
+        let mut t = Traffic::new(&g, &bits, 0, 5);
+        let start = t.roads.cell_of([14.0, 14.0]).unwrap();
+        for _ in 0..200 {
+            if let Some(c) = t.somewhere(start) {
+                assert_eq!(t.areas[c], t.areas[start]);
+            }
+        }
+        assert_ne!(
+            t.areas[t.roads.cell_of([44.0, 44.0]).unwrap()],
+            t.areas[start]
+        );
     }
 
     #[test]
@@ -1164,6 +1271,7 @@ mod tests {
             next: 0,
             paint: 0,
             waited: 0.0,
+            blocked: 0.0,
             kept: false,
             ride: Ride::default(),
         });

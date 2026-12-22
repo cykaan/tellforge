@@ -574,9 +574,47 @@ pub struct Finder {
     round: u32,
     open: BinaryHeap<(Reverse<u32>, u32)>,
     near: Vec<(usize, f32)>,
+    /// The search under way (`begin`): from where, to where.
+    asked: (usize, usize),
+}
+
+/// How a search done a little at a time stands (`Finder::go_on`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Search {
+    /// Not done yet: go on next frame.
+    Going,
+    /// The cells of the way, both ends included.
+    Found(Vec<usize>),
+    /// There is no way.
+    Nowhere,
 }
 
 impl Finder {
+    /// Which stretch of joined-up ground each cell is in (0: none can stand there): between two
+    /// stretches there is no way.
+    pub fn areas(&mut self, g: &NavGrid) -> Vec<u32> {
+        let mut area = vec![0u32; g.heights.len()];
+        let (mut n, mut open) = (0, Vec::new());
+        for first in 0..area.len() {
+            if area[first] != 0 || !g.walkable(first) {
+                continue;
+            }
+            n += 1;
+            area[first] = n;
+            open.push(first);
+            while let Some(i) = open.pop() {
+                g.neighbours(i, &mut self.near);
+                for &(j, _) in &self.near {
+                    if area[j] == 0 {
+                        area[j] = n;
+                        open.push(j);
+                    }
+                }
+            }
+        }
+        area
+    }
+
     /// The cells from `start` to `goal`, both included, or `None` when there is no way within
     /// `limit` looked-at cells.
     pub fn path(
@@ -586,8 +624,22 @@ impl Finder {
         goal: usize,
         limit: usize,
     ) -> Option<Vec<usize>> {
-        if !g.walkable(start) || !g.walkable(goal) {
+        if !self.begin(g, start, goal) {
             return None;
+        }
+        let mut nodes = limit;
+        match self.go_on(g, &mut nodes) {
+            Search::Found(way) => Some(way),
+            _ => None,
+        }
+    }
+
+    /// Starts a search to be done a little at a time (`go_on`), so that a long one does not hold
+    /// up a frame. Gives false when an end cannot be stood on. Another search with this finder
+    /// ends this one.
+    pub fn begin(&mut self, g: &NavGrid, start: usize, goal: usize) -> bool {
+        if !g.walkable(start) || !g.walkable(goal) {
+            return false;
         }
         let n = g.heights.len();
         if self.cost.len() != n {
@@ -601,20 +653,33 @@ impl Finder {
             self.seen.fill(0);
             self.round = 1;
         }
+        self.asked = (start, goal);
+        self.open.clear();
+        self.cost[start] = 0.0;
+        self.from[start] = start as u32;
+        self.seen[start] = self.round;
+        // Non-negative f32s sort the same as their bits. (The first is taken first whatever its guess.)
+        self.open.push((Reverse(0), start as u32));
+        true
+    }
+
+    /// Goes on with the search begun, looking at `nodes` cells at most, and takes those looked at
+    /// off `nodes`.
+    pub fn go_on(&mut self, g: &NavGrid, nodes: &mut usize) -> Search {
+        let (start, goal) = self.asked;
         let (gx, gz) = ((goal % g.w) as f32, (goal / g.w) as f32);
         let guess = |i: usize| {
             let (dx, dz) = (((i % g.w) as f32 - gx).abs(), ((i / g.w) as f32 - gz).abs());
             dx.max(dz) + (std::f32::consts::SQRT_2 - 1.0) * dx.min(dz)
         };
-        self.open.clear();
-        self.cost[start] = 0.0;
-        self.from[start] = start as u32;
-        self.seen[start] = self.round;
-        // Non-negative f32s sort the same as their bits.
-        self.open
-            .push((Reverse(guess(start).to_bits()), start as u32));
-        let mut looked = 0;
-        while let Some((_, i)) = self.open.pop() {
+        loop {
+            // Asked before taking one: what is left waits for the next call.
+            if *nodes == 0 && !self.open.is_empty() {
+                return Search::Going;
+            }
+            let Some((_, i)) = self.open.pop() else {
+                return Search::Nowhere;
+            };
             let i = i as usize;
             if i == goal {
                 let mut way = vec![goal];
@@ -624,12 +689,9 @@ impl Finder {
                     way.push(c);
                 }
                 way.reverse();
-                return Some(way);
+                return Search::Found(way);
             }
-            looked += 1;
-            if looked > limit {
-                return None;
-            }
+            *nodes -= 1;
             let mut near = std::mem::take(&mut self.near);
             g.neighbours(i, &mut near);
             for &(j, d) in &near {
@@ -644,7 +706,6 @@ impl Finder {
             }
             self.near = near;
         }
-        None
     }
 }
 
@@ -743,6 +804,13 @@ pub struct Crowd {
     /// seconds).
     down: Vec<(f32, [f32; 2], f32)>,
     finder: Finder,
+    /// Where the walkers go next is found by a finder of its own, a little each step, for one
+    /// walker at a time: which, how many places it has tried, and the cells still to look at for
+    /// this one (`None` in the middle: no search begun).
+    planner: Finder,
+    planning: Option<(usize, u32, Option<usize>)>,
+    /// Stepped before: at the very first step everyone finds a way at once.
+    begun: bool,
     seed: u64,
     turn: usize,
 }
@@ -763,6 +831,11 @@ pub const SIGHT: f32 = 30.0;
 pub const KNOCKED_REST: f32 = 2.5;
 /// Chasers look for the way to their prey this often (seconds; a little more, so they spread).
 const HUNT_EVERY: f32 = 0.5;
+/// How many cells the walkers' searches for a new place look at in one step, at most (a fraction
+/// of a millisecond): a long search goes on in the next steps, so no frame waits for it.
+const PLAN_NODES: usize = 2_000;
+/// The same for the chasers' (who must not wait long: the prey runs on).
+const CHASE_NODES: usize = 4_000;
 /// A chaser that loses sight of its prey goes where it was last seen and looks round there; after
 /// this long there (seconds) without seeing it again it gives up.
 pub const MEMORY: f32 = 8.0;
@@ -806,6 +879,9 @@ impl Crowd {
             waiting: Vec::new(),
             down: Vec::new(),
             finder: Finder::default(),
+            planner: Finder::default(),
+            planning: None,
+            begun: false,
             seed: seed | 1,
             turn: 0,
         };
@@ -863,21 +939,31 @@ impl Crowd {
         let dt = dt.clamp(0.0, 0.1);
         let n = self.walkers.len();
         self.chase(g, dt);
-        let mut budget = 24;
-        for k in 0..n {
-            let i = (self.turn + k) % n;
-            if budget == 0 {
+        // (All at the start, before anything is seen to move; then only so many cells a step.)
+        let mut nodes = if self.begun { PLAN_NODES } else { usize::MAX };
+        self.begun = true;
+        let mut tries = 0;
+        for _ in 0..n {
+            if nodes == 0 || tries >= 24 {
                 break;
             }
+            let i = match self.planning {
+                Some((i, ..)) if i < n => i,
+                _ => {
+                    self.turn = (self.turn + 1) % n;
+                    self.turn
+                }
+            };
             let resting = self.hunt.get(i).is_some_and(|h| h.2 > 0.0)
                 || self.is_down(i)
                 || self.waiting.get(i).is_some_and(|w| *w > 0.0);
             if self.walkers[i].next >= self.walkers[i].way.len() && !self.hunting(i) && !resting {
-                budget -= 1;
-                self.plan(g, i);
+                tries += 1;
+                self.plan(g, i, &mut nodes);
+            } else {
+                self.planning = None;
             }
         }
-        self.turn = (self.turn + 24) % n.max(1);
 
         // Who is near whom (where everyone was at the start of this step).
         let near = Buckets::new(&self.walkers);
@@ -1218,6 +1304,8 @@ impl Crowd {
         let running = self.prey_vel[0].hypot(self.prey_vel[1]) > 1.5;
         // Each after it takes a side of its own: the order they come in.
         let mut side = 0usize;
+        // Their searches share this many cells a step; those left over look again next step.
+        let mut nodes = CHASE_NODES;
         for i in 0..n {
             if self.hunt[i].2 > 0.0 {
                 continue;
@@ -1278,8 +1366,12 @@ impl Crowd {
             } else {
                 continue;
             };
+            if nodes == 0 {
+                self.hunt[i].0 = 0.0;
+                continue;
+            }
             let goal = self.snap(g, goal).unwrap_or(at);
-            self.go(g, i, goal);
+            nodes = nodes.saturating_sub(self.go(g, i, goal));
         }
     }
 
@@ -1308,7 +1400,9 @@ impl Crowd {
     }
 
     /// Chaser `i` sets off for `goal`: straight when nothing is in between, else along the ways.
-    fn go(&mut self, g: &NavGrid, i: usize, goal: [f32; 2]) {
+    /// Gives how many cells it looked at.
+    fn go(&mut self, g: &NavGrid, i: usize, goal: [f32; 2]) -> usize {
+        let mut looked = 0;
         let here = self.walkers[i].pos;
         if g.line_clear(here, goal) {
             self.walkers[i].way = vec![goal];
@@ -1317,17 +1411,22 @@ impl Crowd {
                 g.cell_of(here).filter(|c| g.walkable(*c)),
                 g.cell_of(goal).filter(|c| g.walkable(*c)),
             ) else {
-                return;
+                return looked;
             };
             let limit = ((SIGHT * 1.5 / g.cell) as usize).pow(2) * 2;
-            let Some(cells) = self.finder.path(g, start, end, limit) else {
-                return;
+            let mut nodes = limit;
+            self.finder.begin(g, start, end);
+            let got = self.finder.go_on(g, &mut nodes);
+            looked = limit - nodes;
+            let Search::Found(cells) = got else {
+                return looked;
             };
             let mut way = straighten(g, &cells);
             way.push(goal);
             self.walkers[i].way = way;
         }
         self.walkers[i].next = 0;
+        looked
     }
 
     /// A new place within `range` and the way there.
@@ -1360,9 +1459,10 @@ impl Crowd {
         }
     }
 
-    fn plan(&mut self, g: &NavGrid, i: usize) {
+    fn plan(&mut self, g: &NavGrid, i: usize, nodes: &mut usize) {
         let here = self.walkers[i].pos;
         let Some(start) = g.cell_of(here).filter(|c| g.walkable(*c)) else {
+            self.planning = None;
             if let Some(p) = self.snap(g, here) {
                 self.walkers[i].way = vec![p];
                 self.walkers[i].next = 0;
@@ -1372,7 +1472,41 @@ impl Crowd {
         // A chaser out of sight of its prey still drifts towards it (to somewhere near it), so a
         // game of getting away has someone to get away from.
         let drift = self.prey.filter(|_| i < self.chasers);
-        for _ in 0..8 {
+        // The search begun for it before goes on; else a first place is tried.
+        let (mut tried, mut left) = match self.planning.take() {
+            Some((j, tried, left)) if j == i => (tried, left),
+            _ => (0, None),
+        };
+        loop {
+            if let Some(most) = left.take() {
+                // With as much as this step has left, and no more than its own.
+                let had = most.min(*nodes);
+                let mut now = had;
+                let got = self.planner.go_on(g, &mut now);
+                *nodes -= had - now;
+                match got {
+                    Search::Found(cells) => {
+                        // Starts at its own cell's centre: the way is only known to be clear from
+                        // there.
+                        self.walkers[i].way = straighten(g, &cells);
+                        self.walkers[i].next = 0;
+                        return;
+                    }
+                    Search::Going if most > had => {
+                        self.planning = Some((i, tried, Some(most - had)));
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+            if tried == 8 {
+                return;
+            }
+            if *nodes == 0 {
+                self.planning = Some((i, tried, None));
+                return;
+            }
+            tried += 1;
             let (a, r) = (
                 self.rand() * std::f32::consts::TAU,
                 self.range * (0.3 + 0.7 * self.rand()),
@@ -1391,12 +1525,7 @@ impl Crowd {
                 continue;
             };
             let limit = ((far / g.cell) as usize).pow(2) * 6;
-            if let Some(cells) = self.finder.path(g, start, gc, limit) {
-                // Starts at its own cell's centre: the way is only known to be clear from there.
-                self.walkers[i].way = straighten(g, &cells);
-                self.walkers[i].next = 0;
-                return;
-            }
+            left = self.planner.begin(g, start, gc).then_some(limit);
         }
     }
 
@@ -1627,6 +1756,39 @@ mod tests {
         }
         assert!(!c.is_down(0));
         assert!(dist(c.walkers[0].pos, lying) > 0.5, "up and walking again");
+    }
+
+    #[test]
+    fn a_search_done_a_little_at_a_time_finds_the_same_way() {
+        // A wall across the middle with a gap at one end.
+        let mut heights = vec![0.0; 60 * 60];
+        for x in 0..55 {
+            heights[30 * 60 + x] = f32::NAN;
+        }
+        let g = NavGrid {
+            origin: [0.0, 0.0],
+            cell: 1.0,
+            w: 60,
+            h: 60,
+            max_step: 0.5,
+            heights,
+        };
+        let (a, b) = (5 * 60 + 5, 55 * 60 + 5);
+        let whole = Finder::default().path(&g, a, b, 100_000).unwrap();
+        let mut f = Finder::default();
+        assert!(f.begin(&g, a, b));
+        let mut steps = 0;
+        let way = loop {
+            let mut nodes = 50;
+            steps += 1;
+            match f.go_on(&g, &mut nodes) {
+                Search::Going => assert_eq!(nodes, 0),
+                Search::Found(w) => break w,
+                Search::Nowhere => panic!("no way"),
+            }
+        };
+        assert_eq!(way, whole);
+        assert!(steps > 5, "{steps}");
     }
 
     #[test]

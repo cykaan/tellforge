@@ -27,7 +27,7 @@ game. It uses three sister tools: [Fl0wers](https://github.com/cykaan/fl0wers) f
 [kımıltı](https://github.com/cykaan/kimilti) for motion and
 [Sculta-TR](https://github.com/cykaan/sculta-tr) for things.
 
-![Tellforge in use: a sentence is typed, the page shows what it understood, Messina's real map is built, trees are placed, selected, copied and pasted in the editor, and the game is played](docs/tellforge-demo.gif)
+![Tellforge in use: a sentence is typed and the page shows what it understood; on Messina's real map gems, a tower, zombies and trees are placed; then the game is played, and it starts to snow at the tower](docs/tellforge-demo.gif)
 
 *From one sentence to a game: what it understood, the real map built, things placed in the editor, then played.*
 

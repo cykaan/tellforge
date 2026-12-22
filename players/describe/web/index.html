@@ -16,7 +16,13 @@ h1 span{color:#ff8a4a}
 p{margin:0;color:#b9c6d8}
 textarea{width:100%;min-height:110px;padding:12px;border-radius:12px;border:1px solid #5d6b82;background:#121b2b;color:#fff;font:inherit;resize:vertical}
 textarea:focus{outline:2px solid #ff6a1a;outline-offset:1px}
-#ex{display:flex;gap:8px;flex-wrap:wrap}
+.two,.col{display:grid;gap:16px;align-content:start;min-width:0}
+/* On a phone the examples are one line that slides, so what was understood is seen at once. */
+#ex{display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;margin:0 -16px;padding:0 16px}
+#ex::-webkit-scrollbar{display:none}
+#ex button{flex:0 0 auto;white-space:nowrap}
+@media (min-width:960px){main{max-width:1080px}.two{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:28px}
+#ex{flex-wrap:wrap;overflow:visible;margin:0;padding:0}#ex button{flex:0 1 auto;white-space:normal;padding:8px 12px}h1{font-size:32px}textarea{min-height:140px;font-size:18px}}
 #ex button{font:14px system-ui,sans-serif;min-height:38px;padding:0 12px;border-radius:19px;border:1px solid #3c4a60;background:#152033;color:#d6deea;text-align:left}
 section{border:1px solid #2a3850;border-radius:14px;padding:14px 16px;background:#111a29;display:grid;gap:8px}
 section h2{margin:0;font-size:15px;color:#b9c6d8;font-weight:600}
@@ -54,9 +60,11 @@ small{color:#8796ad}
 <div id="langs" role="group" aria-label="Dil / Language / Мова"></div>
 <h1 id="h1"></h1>
 <p id="intro"></p>
+<div class="two"><div class="col">
 <label for="text" hidden id="lbl"></label>
 <textarea id="text"></textarea>
 <div id="ex"></div>
+</div><div class="col">
 <section aria-live="polite">
   <h2 id="got"></h2>
   <div id="name">…</div>
@@ -70,6 +78,7 @@ small{color:#8796ad}
 <button id="go" disabled></button>
 <button id="place" disabled></button>
 <div id="msg"></div>
+</div></div>
 <section id="mine" hidden>
   <h2 id="mineH"></h2>
   <ul id="games"></ul>
