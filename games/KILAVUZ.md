@@ -76,3 +76,14 @@ programdan `.glb`. Örnekler: `things/` (eşyalar), `bodies/` (kovalayanlar, hay
 `karakterler/` (tavşan, köpek, kedi), `kahraman/` (insan karakter).
 
 Hata olursa derleme ne olduğunu söyler; düzeltip yeniden **Derle**'ye bas.
+
+### Drift
+
+Betikte tek başına `drift` satırı oyuncuyu drift arabasına koyar; kayışların kazandırdığı puan `drift` sayısında durur:
+
+```
+drift
+rule drift >= 3000 => kazan
+```
+
+Gaz + direksiyon kaydırır, Space el frenidir. Kayış sürdükçe çarpan ×5'e kadar çıkar; bir yere çarparsan o kayışın puanı yanar. "neon" kelimesi binalara parlayan tabelalar asar.

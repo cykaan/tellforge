@@ -876,7 +876,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (far >= 0) parts.push(`<span><i style="transform:rotate(${way}rad)">⬆</i> ${Math.round(far)} m</span>`);
         const html = parts.map(p => p.startsWith('<span') ? p : `<span>${p}</span>`).join('');
         if (html !== told) { told = html; box.innerHTML = html; }
-        box.hidden = false;
+        box.hidden = !html;
         if (state > 0 && !over) {
           over = true;
           forgetProgress();   // a game that is over is not gone on with

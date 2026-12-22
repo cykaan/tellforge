@@ -664,7 +664,9 @@ vec3 neonlight(vec3 n) {
         float fall = L.w * max(1.0 - r2 / 500.0, 0.0) / (1.0 + r2 * 0.09);
         sum += neon_colour[i] * fall * (0.4 + 0.6 * max(dot(n, l * inversesqrt(r2)), 0.0));
     }
-    return sum * 0.55;
+    // (Right by a sign it stays a colour, not white.)
+    sum *= 0.55;
+    return sum / (1.0 + 1.1 * max(sum.r, max(sum.g, sum.b)));
 }
 // The headlights: two cones side by side, dipped to the road.
 vec3 headlight(vec3 n) {
@@ -679,7 +681,13 @@ vec3 headlight(vec3 n) {
         sum += cone * clamp(1.0 - r / 48.0, 0.0, 1.0) / (1.0 + r * r * 0.006) * (0.35 + 0.65 * max(dot(n, w), 0.0));
     }
     // (Bright on the road at a low look, not blinding on a wall.)
-    return vec3(1.0, 0.93, 0.78) * 7.0 * sum / (1.0 + 4.0 * sum);
+    return vec3(1.0, 0.93, 0.78) * 6.0 * sum / (1.0 + 5.5 * sum);
+}
+// All the lights of the night together, held below what turns a pale wall white.
+vec3 nightlight(vec3 n) {
+    vec3 c = lamplight(n) + neonlight(n) + headlight(n);
+    float most = max(c.r, max(c.g, c.b));
+    return most > 0.7 ? c * (0.7 + (most - 0.7) / (1.0 + 1.6 * (most - 0.7))) / most : c;
 }
 // A light seen in the wet road: a long streak under it, towards the eye.
 vec3 streaks(vec3 to_eye, vec3 n, float rough) {
@@ -755,7 +763,7 @@ void main() {
         base = mix(base, vec3(0.9, 0.92, 0.96), clamp(cover * (on_road ? 0.5 : 0.95), 0.0, 1.0));
     }
 
-    vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n) + (night > 0.5 ? neonlight(n) + headlight(n) : vec3(0.0)));
+    vec3 c = base * (around + 1.0 * d * lit * sun_colour + (night > 0.5 ? nightlight(n) : vec3(0.0)));
     vec3 to_eye = normalize(eye - v_world);
     // A soft sheen of the sun on everything.
     c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 20.0) * 0.05 * lit;

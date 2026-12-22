@@ -79,3 +79,14 @@ program. Examples: `things/` (things), `bodies/` (chasers, animals), `karakterle
 cat), `kahraman/` (the person).
 
 If something is wrong the build says what; fix it and press **Build** again.
+
+### Drifting
+
+A line `drift` alone in the script puts the player in a drift car; the points its slides earn are in the number `drift`:
+
+```
+drift
+rule drift >= 3000 => win
+```
+
+Gas + steering slides it, Space is the handbrake. The multiplier grows to ×5 as a slide goes on; running into something loses that slide's points. The word "neon" hangs glowing signs on the buildings.
