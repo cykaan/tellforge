@@ -543,6 +543,10 @@ fn recolour(c0: vec3<f32>, look: vec2<f32>) -> vec3<f32> {
     let hi = max(c0.r, max(c0.g, c0.b));
     let lo = min(c0.r, min(c0.g, c0.b));
     let strong = clamp((hi - lo) * 3.0 - 0.4, 0.0, 1.0);
+    // Skin (`form::SKIN`) keeps its colour and gets a tone of its own, light to dark.
+    if (c0.r > 0.3 && c0.g > c0.r * 0.38 && c0.g < c0.r * 0.64 && c0.b > c0.g * 0.42 && c0.b < c0.g * 0.8) {
+        return c0 * mix(1.08, 0.3, pow(fract(look.x * 3.7 + look.y * 0.29 + 0.1), 1.6));
+    }
     let a = look.x * 6.2831853;
     let k = vec3<f32>(0.57735027);
     let turned = c0 * cos(a) + cross(k, c0) * sin(a) + k * dot(k, c0) * (1.0 - cos(a));
@@ -2325,7 +2329,7 @@ impl App {
         let effect = |colour: [f32; 3], most: usize| Effect {
             vbuf: device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("effect"),
-                contents: bytemuck::cast_slice(&rr_play::effects::cube(colour)),
+                contents: bytemuck::cast_slice(&rr_play::effects::floating(colour)),
                 usage: wgpu::BufferUsages::VERTEX,
             }),
             inst: device.create_buffer(&wgpu::BufferDescriptor {

@@ -588,33 +588,62 @@ fn cone(v: &mut Vec<f32>, foot: Vec3, r0: f32, top: Vec3, r1: f32, sides: usize,
     }
 }
 
-/// A tree: a trunk and two cones of leaves, `h` metres high, its shades and lean its own.
+/// A tree, `h` metres high: a fir in three tiers or a leafy one with a round crown, its shades,
+/// lean and shape its own.
 fn tree(v: &mut Vec<f32>, at: Vec3, h: f32) {
     let h = h.clamp(2.0, 20.0);
     let (x, z) = (at.x, at.z);
-    let shade = 0.8 + 0.4 * hash(x, z, 1);
+    let own = |k: u32| hash(x, z, k);
+    let shade = 0.8 + 0.4 * own(1);
     let leaves = LEAVES.map(|c| (c * shade).min(1.0));
-    let trunk = 0.08 * h + 0.1;
-    cone(v, at, trunk, at + Vec3::Y * h * 0.45, trunk * 0.8, 6, BARK);
-    let wide = h * (0.3 + 0.1 * hash(x, z, 2));
-    cone(
-        v,
-        at + Vec3::Y * h * 0.3,
-        wide,
-        at + Vec3::Y * h * 0.75,
-        0.0,
-        8,
-        leaves,
-    );
-    cone(
-        v,
-        at + Vec3::Y * h * 0.55,
-        wide * 0.7,
-        at + Vec3::Y * h,
-        0.0,
-        8,
-        leaves,
-    );
+    let trunk = 0.028 * h + 0.06;
+    let lean = Vec3::new(own(5) - 0.5, 0.0, own(6) - 0.5) * 0.06 * h;
+    let up = |t: f32| at + lean * t + Vec3::Y * h * t;
+    if own(7) < 0.5 {
+        cone(v, at, trunk * 1.3, up(0.3), trunk, 6, BARK);
+        let wide = h * (0.24 + 0.07 * own(2));
+        for (k, (low, high, r)) in [(0.16, 0.56, 1.0), (0.38, 0.78, 0.76), (0.6, 1.0, 0.5)]
+            .into_iter()
+            .enumerate()
+        {
+            let c = leaves.map(|c| c * (0.86 + 0.14 * k as f32));
+            cone(v, up(low), wide * r, up(high), 0.0, 9, c);
+        }
+        return;
+    }
+    cone(v, at, trunk * 1.5, up(0.5), trunk * 0.8, 6, BARK);
+    let leaves = [leaves[0] * 1.35, leaves[1] * 1.15, leaves[2] * 0.8];
+    let r = h * (0.24 + 0.05 * own(2));
+    let turn = std::f32::consts::TAU * own(8);
+    crown(v, up(0.7), r * 1.1, leaves);
+    for (k, a) in [turn, turn + 2.2, turn + 4.1].into_iter().enumerate() {
+        let side = Vec3::new(a.cos(), 0.0, a.sin()) * r * 0.75;
+        let c = leaves.map(|c| c * (0.84 + 0.1 * k as f32));
+        crown(v, up(0.53 + 0.07 * k as f32) + side, r * 0.72, c);
+    }
+}
+
+/// A lump of leaves: a ball of twenty faces, its corners pushed about.
+fn crown(v: &mut Vec<f32>, mid: Vec3, r: f32, colour: [f32; 3]) {
+    let corner = |k: usize| -> Vec3 {
+        let (y, a, out) = match k {
+            0 => (-0.8, 0.0, 0.0),
+            1..=5 => (-0.35, k as f32 * 1.2566, 0.9),
+            6..=10 => (0.4, k as f32 * 1.2566 + 0.6283, 0.92),
+            _ => (0.95, 0.0, 0.0),
+        };
+        let j = 0.86 + 0.28 * hash(mid.x + k as f32, mid.z, 9);
+        mid + Vec3::new(a.cos() * out, y, a.sin() * out) * r * j
+    };
+    for i in 0..5 {
+        let n = (i + 1) % 5;
+        let (a, b, c, d) = (corner(1 + i), corner(1 + n), corner(6 + i), corner(6 + n));
+        for t in [[corner(0), a, b], [a, c, b], [b, c, d], [c, corner(11), d]] {
+            // The underside is in its own shade.
+            let low = if t[0] == corner(0) { 0.7 } else { 1.0 };
+            tri(v, t[0], t[1], t[2], colour.map(|x| x * low));
+        }
+    }
 }
 
 /// A box round `mid`, `half` its half-size along its own x, y, z, turned `yaw` about Y.

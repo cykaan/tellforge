@@ -940,49 +940,168 @@ pub const COLOURS: [[f32; 3]; PAINTS] = [
     [0.06, 0.06, 0.07], // black
 ];
 
-/// Corners of a car's mesh (eleven boxes).
-pub const CORNERS: u32 = 11 * 36;
-
-/// A car facing +z, standing on y = 0: body, cabin with dark windows, four wheels, and lights that
-/// glow (colours above 1). Vertices as the players take them (position, normal, colour).
+/// A car facing +z, standing on y = 0: a body with a bonnet and a boot, a cabin of glass between
+/// painted pillars, wheels with hubs in dark arches, mirrors, and lights that glow (colours above
+/// 1). Vertices as the players take them (position, normal, colour).
 pub fn car_mesh(paint: [f32; 3]) -> Vec<f32> {
-    let mut v = Vec::new();
-    let mut piece = |size: Vec3, at: Vec3, colour: [f32; 3]| {
-        let cube = crate::effects::cube(colour);
-        for c in cube.as_chunks::<9>().0 {
-            v.extend((Vec3::new(c[0], c[1], c[2]) * size + at).to_array());
+    const GLASS: [f32; 3] = [0.05, 0.07, 0.1];
+    const RUBBER: [f32; 3] = [0.025, 0.025, 0.028];
+    const TRIM: [f32; 3] = [0.05, 0.05, 0.055];
+    const RIM: [f32; 3] = [0.5, 0.52, 0.55];
+    let mut v: Vec<f32> = Vec::new();
+    // Flat, facing away from `from`.
+    let mut face = |p: &[Vec3], from: Vec3, colour: [f32; 3]| {
+        for k in 1..p.len() - 1 {
+            let (a, mut b, mut c) = (p[0], p[k], p[k + 1]);
+            let mut n = (b - a).cross(c - a);
+            if n.length_squared() < 1e-9 {
+                continue;
+            }
+            if n.dot((a + b + c) / 3.0 - from) < 0.0 {
+                std::mem::swap(&mut b, &mut c);
+                n = -n;
+            }
+            let n = n.normalize();
+            for q in [a, b, c] {
+                v.extend(q.to_array());
+                v.extend(n.to_array());
+                v.extend(colour);
+            }
+        }
+    };
+    let at = Vec3::new;
+    let (w, l) = (WIDTH / 2.0, LENGTH / 2.0);
+    // The body from nose to tail: how far along, how high its top is, how wide there.
+    let line = [
+        (l, 0.56, 0.8),
+        (0.965 * l, 0.72, 0.87),
+        (0.5 * l, 0.86, 0.9),
+        (0.42 * l, 0.89, 0.9),
+        (-0.7 * l, 0.93, 0.9),
+        (-0.95 * l, 0.87, 0.87),
+        (-l, 0.6, 0.8),
+    ];
+    let mid = at(0.0, 0.6, 0.0);
+    let ring = |&(z, y, k): &(f32, f32, f32)| {
+        // Floor, belt (the widest), top edge.
+        let belt = (y - 0.14).min(0.68);
+        let low = if z.abs() > 0.96 * l { 0.36 } else { 0.28 };
+        [
+            at(w * k * 0.9, low, z),
+            at(w * (k + 0.1), belt, z),
+            at(w * k * 0.9, y, z),
+        ]
+    };
+    let flip = |p: Vec3| at(-p.x, p.y, p.z);
+    for s in line.windows(2) {
+        let (a, b) = (ring(&s[0]), ring(&s[1]));
+        for k in 0..2 {
+            let q = [a[k], b[k], b[k + 1], a[k + 1]];
+            face(&q, mid, paint);
+            face(&q.map(flip), mid, paint);
+        }
+        face(&[a[2], b[2], flip(b[2]), flip(a[2])], mid, paint);
+        face(&[a[0], b[0], flip(b[0]), flip(a[0])], mid, TRIM);
+    }
+    for e in [&line[0], &line[line.len() - 1]] {
+        let r = ring(e);
+        face(
+            &[r[0], r[1], r[2], flip(r[2]), flip(r[1]), flip(r[0])],
+            mid,
+            paint,
+        );
+    }
+    // The cabin: glass leaning in to a painted roof, pillars at its corners and in the middle.
+    let foot = [at(0.76, 0.88, 0.44 * l), at(0.76, 0.92, -0.72 * l)];
+    let head = [at(0.6, 1.42, 0.13 * l), at(0.6, 1.42, -0.48 * l)];
+    let cab = at(0.0, 1.1, -0.1 * l);
+    let side = [foot[0], foot[1], head[1], head[0]];
+    face(&side, cab, GLASS);
+    face(&side.map(flip), cab, GLASS);
+    for k in 0..2 {
+        face(
+            &[foot[k], head[k], flip(head[k]), flip(foot[k])],
+            cab,
+            GLASS,
+        );
+    }
+    let brow = [at(0.63, 1.41, 0.15 * l), at(0.63, 1.41, -0.5 * l)];
+    let roof = [at(0.54, 1.49, 0.08 * l), at(0.54, 1.49, -0.43 * l)];
+    face(
+        &[roof[0], roof[1], flip(roof[1]), flip(roof[0])],
+        cab,
+        paint,
+    );
+    let edge = [brow[0], brow[1], roof[1], roof[0]];
+    face(&edge, cab, paint);
+    face(&edge.map(flip), cab, paint);
+    for k in 0..2 {
+        face(
+            &[brow[k], roof[k], flip(roof[k]), flip(brow[k])],
+            cab,
+            paint,
+        );
+    }
+    let mut beam = |a: Vec3, b: Vec3, t: f32, colour: [f32; 3]| {
+        let c = (a + b) / 2.0;
+        let ring = |p: Vec3| [(t, t), (t, -t), (-t, -t), (-t, t)].map(|(x, z)| p + at(x, 0.0, z));
+        let (p, q) = (ring(a), ring(b));
+        for k in 0..4 {
+            let n = (k + 1) % 4;
+            face(&[p[k], q[k], q[n], p[n]], c, colour);
+        }
+    };
+    let middle = (at(0.77, 0.9, -0.14 * l), at(0.61, 1.42, -0.17 * l));
+    for (a, b) in [(foot[0], head[0]), (foot[1], head[1]), middle] {
+        beam(a, b, 0.035, paint);
+        beam(flip(a), flip(b), 0.035, paint);
+    }
+    // Wheels: tyre, rim and a dark arch behind, twelve-sided.
+    for (x, z) in [(1.0f32, 0.62f32), (-1.0, 0.62), (1.0, -0.62), (-1.0, -0.62)] {
+        let round = |r: f32, out: f32| -> [Vec3; 12] {
+            std::array::from_fn(|i| {
+                let a = std::f32::consts::TAU * (i as f32 + 0.5) / 12.0;
+                at(x * out, (0.33 + a.sin() * r).max(0.0), z * l + a.cos() * r)
+            })
+        };
+        let hub = at(x * 0.5, 0.33, z * l);
+        let (outer, inner) = (round(0.33, 0.93), round(0.33, 0.68));
+        for i in 0..12 {
+            let n = (i + 1) % 12;
+            face(&[outer[i], inner[i], inner[n], outer[n]], hub, RUBBER);
+        }
+        face(&round(0.41, 0.905), hub, TRIM);
+        face(&outer, hub, RUBBER);
+        face(&round(0.2, 0.94), hub, RIM);
+        face(&round(0.07, 0.945), hub, TRIM);
+    }
+    let mut piece = |size: Vec3, mid: Vec3, colour: [f32; 3]| {
+        for c in crate::effects::cube(colour).as_chunks::<9>().0 {
+            v.extend((at(c[0], c[1], c[2]) * size + mid).to_array());
             v.extend_from_slice(&c[3..9]);
         }
     };
-    let (w, l) = (WIDTH, LENGTH);
-    piece(Vec3::new(w, 0.65, l), Vec3::new(0.0, 0.62, 0.0), paint);
-    piece(
-        Vec3::new(w * 0.86, 0.5, l * 0.5),
-        Vec3::new(0.0, 1.18, -0.15),
-        [0.05, 0.07, 0.1],
-    );
-    piece(
-        Vec3::new(w * 0.8, 0.06, l * 0.46),
-        Vec3::new(0.0, 1.45, -0.15),
-        paint,
-    );
-    for (x, z) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+    // Bumpers, the grille, lights, plates, mirrors.
+    for z in [1.0f32, -1.0] {
+        piece(at(1.56, 0.13, 0.1), at(0.0, 0.41, z * (l - 0.03)), TRIM);
         piece(
-            Vec3::new(0.25, 0.6, 0.6),
-            Vec3::new(x * (w / 2.0 - 0.05), 0.3, z * (l / 2.0 - 0.8)),
-            [0.03, 0.03, 0.03],
+            at(0.42, 0.1, 0.02),
+            at(0.0, 0.42, z * (l + 0.025)),
+            [0.75, 0.75, 0.72],
         );
     }
-    for x in [-0.6, 0.6] {
+    piece(at(0.74, 0.1, 0.04), at(0.0, 0.57, l - 0.02), TRIM);
+    for x in [-0.57, 0.57] {
+        piece(at(0.34, 0.11, 0.08), at(x, 0.61, l - 0.03), [2.0, 1.9, 1.6]);
         piece(
-            Vec3::new(0.32, 0.14, 0.05),
-            Vec3::new(x, 0.72, l / 2.0),
-            [2.0, 1.9, 1.6],
+            at(0.34, 0.12, 0.06),
+            at(x, 0.68, -l + 0.04),
+            [1.6, 0.1, 0.08],
         );
         piece(
-            Vec3::new(0.32, 0.14, 0.05),
-            Vec3::new(x, 0.72, -l / 2.0),
-            [1.6, 0.1, 0.08],
+            at(0.16, 0.1, 0.09),
+            at(x * 1.6, 0.98, 0.33 * l),
+            paint.map(|c| c * 0.9),
         );
     }
     v
@@ -1226,7 +1345,22 @@ mod tests {
         let mut out = Vec::new();
         t.instances(t.cars[0].paint, &mut out);
         assert_eq!(out.len(), 16);
-        assert_eq!(car_mesh(COLOURS[0]).len(), CORNERS as usize * 9);
+        // Its mesh is as long and wide as it is taken to be (its wheels and mirrors a little
+        // over), and stands on the ground.
+        let m = car_mesh(COLOURS[0]);
+        let far = |k: usize| {
+            m.iter()
+                .skip(k)
+                .step_by(9)
+                .fold(0.0f32, |a, b| a.max(b.abs()))
+        };
+        assert!((far(0) - WIDTH / 2.0).abs() < 0.1 && (far(2) - LENGTH / 2.0).abs() < 0.05);
+        assert!(
+            m.iter()
+                .skip(1)
+                .step_by(9)
+                .all(|y| (-0.001..1.5).contains(y))
+        );
         // Someone inside a car's body is put just outside it.
         let mut p = [13.3, 20.5];
         t.push_out(&mut p);

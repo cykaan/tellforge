@@ -413,6 +413,9 @@ is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 - Smooth (2026-12-22): frames of the editor and the game no longer stutter, the editor's tools are in
   tabs. See measurement 120.
 
+- Models (2026-12-22): people with faces, hands and shoes, rounder animals, real cars, cut gems.
+  See measurement 121.
+
 ## Open to contributors
 
 **Every step from here on is open to contributors.** Tellforge's first author has finished his

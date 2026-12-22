@@ -460,6 +460,9 @@ vec3 recolour(vec3 c, vec2 look) {
     if (look == vec2(0.0)) return c;
     float hi = max(c.r, max(c.g, c.b)), lo = min(c.r, min(c.g, c.b));
     float strong = clamp((hi - lo) * 3.0 - 0.4, 0.0, 1.0);
+    // Skin (`form::SKIN`) keeps its colour and gets a tone of its own, light to dark.
+    if (c.r > 0.3 && c.g > c.r * 0.38 && c.g < c.r * 0.64 && c.b > c.g * 0.42 && c.b < c.g * 0.8)
+        return c * mix(1.08, 0.3, pow(fract(look.x * 3.7 + look.y * 0.29 + 0.1), 1.6));
     float a = look.x * 6.2831853;
     vec3 k = vec3(0.57735027);
     vec3 turned = c * cos(a) + cross(k, c) * sin(a) + k * dot(k, c) * (1.0 - cos(a));
@@ -2014,7 +2017,7 @@ impl App {
                 vbuf: upload(
                     &gl,
                     GL::ARRAY_BUFFER,
-                    &rr_play::effects::cube(colour),
+                    &rr_play::effects::floating(colour),
                     GL::STATIC_DRAW,
                 )?,
                 inst: upload(
@@ -2121,7 +2124,7 @@ impl App {
                     vbuf: upload(
                         &gl,
                         GL::ARRAY_BUFFER,
-                        &rr_play::effects::cube(rr_play::rules::GEM),
+                        &rr_play::effects::jewel(rr_play::rules::GEM),
                         GL::STATIC_DRAW,
                     )?,
                     inst: upload(
@@ -2292,7 +2295,7 @@ impl App {
                             vbuf: upload(
                                 &gl,
                                 GL::ARRAY_BUFFER,
-                                &rr_play::effects::cube(colour),
+                                &rr_play::effects::floating(colour),
                                 GL::STATIC_DRAW,
                             )?,
                             inst: upload(
@@ -2342,7 +2345,7 @@ impl App {
                 vbuf: upload(
                     &gl,
                     GL::ARRAY_BUFFER,
-                    &rr_play::effects::cube(colour),
+                    &rr_play::effects::floating(colour),
                     GL::STATIC_DRAW,
                 )?,
                 inst: upload(

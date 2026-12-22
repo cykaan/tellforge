@@ -49,7 +49,7 @@ söyler; `ulaştı bekçi` kuralı da onunla konuşunca olur). Kilitli kapı: `g
   `puan +1`, `puan -2`, `puan = 0` değiştirir; `puan >= 10` (ya da `>`, `<`, `<=`, `=`) bekler.
   Ekrana yazmak için: `söyle Puan: {puan}`.
 - **Birlikte:** `aldı anahtar ve puan >= 3` — ikisi de olunca.
-- **Tekrar eden:** `her 30` her 30 saniyede bir; `her devirdi` her robot devrildiğinde.
+- **Tekrar eden:** `her 30` her 30 saniyede bir; `her devirdi` her yaya devrildiğinde.
 - **Bekleme:** `söyle Koş!; bekle 5; gizle kapı` — `bekle 5`ten sonrakiler 5 saniye sonra olur.
 - **Soru:** `sor Bekçi: Yardım eder misin? / Evet / Hayır` — oyuncu ekranda birini seçer;
   seçtiği `cevap` sayısına yazılır (1, 2, …): `cevap = 1 => göster kapı`.

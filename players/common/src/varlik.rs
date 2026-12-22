@@ -446,7 +446,7 @@ impl Being {
                 tilt,
                 col(c),
                 -len / 2.0 - ct * t * 0.45 + 0.02,
-                mid + bh * 0.15 - st * t * 0.45
+                mid + bh * 0.15 + st * t * 0.45
             ));
             figure += ", kuyruk=kuyruk";
         }

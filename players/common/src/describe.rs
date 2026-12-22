@@ -2810,7 +2810,7 @@ fn told_when(w: &str, l: Lang) -> String {
         },
         _ if w == "her devirdi" => l
             .pick(
-                "her robot devrildiğinde",
+                "her yaya devrildiğinde",
                 "each time a walker is knocked down",
                 "щоразу, як когось збито",
             )
@@ -2941,9 +2941,9 @@ fn told_do(d: &str, l: Lang) -> String {
         Some(("kovalayan", n)) => {
             let n = n.trim_start_matches('+');
             match l {
-                Lang::Tr => format!("{n} robot kovalamaya başlar"),
-                Lang::En => format!("{n} robots start chasing you"),
-                Lang::Uk => format!("{n} роботів починають гнатися за тобою"),
+                Lang::Tr => format!("{n} yaya kovalamaya başlar"),
+                Lang::En => format!("{n} people start chasing you"),
+                Lang::Uk => format!("{n} перехожих починають гнатися за тобою"),
             }
         }
         Some(("can", by)) => {
@@ -3204,14 +3204,14 @@ impl Plan {
             });
         }
         out.push(match l {
-            Lang::Tr => format!("{} robot sokaklarda yürüyor", self.walkers),
+            Lang::Tr => format!("{} yaya sokaklarda yürüyor", self.walkers),
             Lang::En => format!(
                 "{} walking the streets",
-                en_count(self.walkers, "robot", "robots")
+                en_count(self.walkers, "person", "people")
             ),
             Lang::Uk => format!(
                 "{} ходять вулицями",
-                uk_count(self.walkers, "робот", "роботи", "роботів")
+                uk_count(self.walkers, "перехожий", "перехожі", "перехожих")
             ),
         });
         if self.chasers > 0 && self.player {
@@ -3622,13 +3622,13 @@ impl Plan {
             }
             if let Some(lv) = g.lives {
                 s += &match l {
-                    Lang::Tr => format!(", {lv} can (robotlara değersen can gider)"),
+                    Lang::Tr => format!(", {lv} can (yayalara değersen can gider)"),
                     Lang::En => format!(
-                        ", {} (touching a robot costs one)",
+                        ", {} (touching a walker costs one)",
                         en_count(lv as usize, "life", "lives")
                     ),
                     Lang::Uk => format!(
-                        ", {} (дотик до робота забирає одне)",
+                        ", {} (дотик до перехожого забирає одне)",
                         uk_count(lv as usize, "життя", "життя", "життів")
                     ),
                 };
@@ -3847,9 +3847,9 @@ mod tests {
         assert_eq!(p.name(), "Yağmurlu gece taş avı");
         let s = p.summary();
         assert!(
-            s.iter()
-                .any(|l| l
-                    == "Görev: 12 taş topla, 3 dakikada, 3 can (robotlara değersen can gider)")
+            s.iter().any(
+                |l| l == "Görev: 12 taş topla, 3 dakikada, 3 can (yayalara değersen can gider)"
+            )
         );
     }
 
@@ -4033,7 +4033,7 @@ mod tests {
         assert_eq!(p.name(), "Hayatta kal");
         assert!(
             p.summary().iter().any(
-                |l| l == "Görev: dayan, 2 dakika boyunca, 3 can (robotlara değersen can gider)"
+                |l| l == "Görev: dayan, 2 dakika boyunca, 3 can (yayalara değersen can gider)"
             )
         );
         // Getting somewhere, with police after you and a clock.
@@ -4134,7 +4134,7 @@ mod tests {
         assert!(p.unknown.is_empty(), "{:?}", p.unknown);
         assert_eq!(p.name(), "Gece macera");
         assert!(p.summary().contains(
-            &"Kural: anahtar alınınca → kapı ortaya çıkar, 8 robot kovalamaya başlar".into()
+            &"Kural: anahtar alınınca → kapı ortaya çıkar, 8 yaya kovalamaya başlar".into()
         ));
         // The players' rules read what it writes.
         let set = p.settings();
@@ -4336,7 +4336,7 @@ mod tests {
         );
         let sum = p.summary().join("\n");
         assert!(
-            sum.contains("her robot devrildiğinde → 1 puan kazanırsın"),
+            sum.contains("her yaya devrildiğinde → 1 puan kazanırsın"),
             "{sum}"
         );
         assert!(
@@ -4750,9 +4750,8 @@ mod tests {
             "{s:?}"
         );
         assert!(
-            s.iter()
-                .any(|x| x
-                    == "Goal: collect 12 gems in 3 minutes, 3 lives (touching a robot costs one)"),
+            s.iter().any(|x| x
+                == "Goal: collect 12 gems in 3 minutes, 3 lives (touching a walker costs one)"),
             "{s:?}"
         );
         assert_eq!(p.name_in(l), "Rainy night gem hunt");

@@ -21,6 +21,7 @@ pub mod edit;
 pub mod effects;
 pub mod feet;
 pub mod flight;
+pub mod form;
 mod hero;
 pub mod kilik;
 pub mod lamps;
