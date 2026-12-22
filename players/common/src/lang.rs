@@ -1441,19 +1441,49 @@ pub fn to_turkish(text: &str, lang: Lang) -> String {
             toks[c].kind = Kind::Drop;
             continue;
         }
-        let thing = in_part
-            .iter()
-            .copied()
-            .find(|&j| toks[j].kind == Kind::Thing)
-            // "when I find the treasure": a treasure of its own.
-            .or_else(|| {
-                in_part.iter().copied().find(|&j| {
-                    toks[j]
-                        .tr
-                        .first()
-                        .is_some_and(|t| ["hazine", "elmas", "mücevher"].contains(&t.as_str()))
-                })
-            });
+        // "when I collect 2 gems", "after the first gem is taken": how many, then the gems, then the
+        // verb ("2 taş toplayınca").
+        let gem = in_part.iter().copied().find(|&j| {
+            toks[j]
+                .tr
+                .first()
+                .is_some_and(|t| ["taş", "altın", "elmas", "mücevher"].contains(&t.as_str()))
+        });
+        if let (Some(v), Some(g)) = (verb.filter(|&v| toks[v].kind == Kind::Take), gem)
+            && !in_part
+                .iter()
+                .any(|&j| j < g.max(v) && toks[j].kind == Kind::Thing)
+        {
+            let mut told = Vec::new();
+            for &j in in_part.iter().filter(|&&j| j < g && j != v) {
+                match toks[j].raw.as_str() {
+                    "all" | "усі" | "всі" => told.push("bütün".to_string()),
+                    "first" | "перший" | "першого" => told.push("ilk".into()),
+                    "every" | "each" | "кожен" | "кожного" => told.push("her".into()),
+                    _ if toks[j].kind != Kind::Drop => told.append(&mut toks[j].tr),
+                    _ => {}
+                }
+            }
+            // One of its own ("when I find the diamond") is a thing, below.
+            if !told.is_empty() || toks[g].tr[0] == "taş" {
+                told.push(toks[g].tr[0].clone());
+                told.push("toplayınca".into());
+                for &j in in_part.iter().filter(|&&j| j <= g.max(v)) {
+                    toks[j].tr.clear();
+                    toks[j].kind = Kind::Drop;
+                }
+                toks[i].tr = told;
+                continue;
+            }
+        }
+        // The first thing told ("when I find the treasure": a treasure is one of its own).
+        let thing = in_part.iter().copied().find(|&j| {
+            toks[j].kind == Kind::Thing
+                || toks[j]
+                    .tr
+                    .first()
+                    .is_some_and(|t| ["hazine", "elmas", "mücevher"].contains(&t.as_str()))
+        });
         if let (Some(v), Some(t)) = (verb, thing) {
             let when = if toks[v].kind == Kind::Reach {
                 "ulaşınca"

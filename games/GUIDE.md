@@ -29,7 +29,8 @@ Setting names can be written in English, Turkish or Ukrainian. A full example:
 
 ## Rules
 
-When: `took X`, `reached X`, `all`, `caught`, `after 60`, `knocked 5`.
+When: `took X`, `reached X`, `all`, `caught`, `after 60`, `knocked 5`, `gathered 3` (3 gems
+taken).
 Then: `win`, `lose`, `lives +1`, `time +30`, `say text`, `show X`, `hide X`, `chasers +5`, `blow X`,
 `teleport X` (puts you there), `night`, `day`, `weather rain 0.8` (`snow`, `clear`), `speed +50`.
 `after 3` (3 seconds in) is a "when" too. On the page they can be told in plain sentences: "when I
@@ -53,7 +54,7 @@ Inside the game things keep Turkish names (key is `anahtar`, door `kapı`: see `
   for it. To write one on screen: `say Score: {score}`.
 - **Together:** `took anahtar and score >= 3`: both at once.
 - **Again and again:** `every 30` every 30 seconds; `every knocked` each time a walker is
-  knocked down.
+  knocked down; `every gathered` each time a gem is taken.
 - **Waiting:** `say Run!; wait 5; hide kapı`: what comes after `wait 5` happens 5 seconds later.
 - **A question:** `ask Bekçi: Will you help? / Yes / No`: the player picks one on screen; it is
   kept in the number `cevap` (1, 2, …): `cevap = 1 => show kapı`.

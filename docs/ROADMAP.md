@@ -419,6 +419,8 @@ is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 - Smooth on weak graphics cards (2026-12-22): the picture fits the machine by itself. See
   measurement 122.
 
+- Rules about gems (2026-12-22): "when I collect 2 gems it snows". See measurement 123.
+
 ## Open to contributors
 
 **Every step from here on is open to contributors.** Tellforge's first author has finished his
@@ -443,7 +445,7 @@ each step, three languages, both players).
    fired when, shown in the debugger.
 8. **Beings and motion**: fish that swim, snakes that slither, birds that fly; kımıltı sit, stand
    and fall clips.
-9. **Words**: a rule for a number of gems ("when I collect 2 gems it snows"), more ways of saying each thing, a fourth language, Ukrainian adjectives agreeing in
+9. **Words**: more ways of saying each thing, a fourth language, Ukrainian adjectives agreeing in
    summaries.
 10. **Players**: pick one of the two (WebGL2 or wgpu) after measuring on phones, and settle the
     defaults (shadows, smooth edges).

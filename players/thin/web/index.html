@@ -549,6 +549,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       'hepsi': pick3('hepsi alınınca', 'when everything is taken', 'коли все зібрано'),
       'yakalandı': pick3('yakalanınca', 'when caught', 'коли спіймали'),
       'süre': pick3(`${b} saniye geçince`, `after ${b} seconds`, `через ${b} секунд`),
+      'topladı': pick3(`${b} taş toplanınca`, `when ${b} gems are taken`, `коли зібрано камінців: ${b}`),
       'devirdi': pick3(`${b} yaya devrilince`, `when ${b} people are knocked down`, `коли збито ${b} перехожих`),
     })[a],
     did: (v, n = '') => ({
@@ -1769,7 +1770,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       const when = select([
         ...things.filter(t => t.kind === 'item').map(t => ['aldı ' + t.name, L.when('aldı', t.name)]),
         ...things.filter(t => t.kind === 'zone' || t.kind === 'person').map(t => ['ulaştı ' + t.name, L.when('ulaştı', t.name)]),
-        ...[['hepsi', ''], ['yakalandı', ''], ['süre', '60'], ['süre', '120'], ['devirdi', '5']].map(([a, b]) => [(a + ' ' + b).trim(), L.when(a, b)]),
+        ...[['hepsi', ''], ['yakalandı', ''], ['süre', '60'], ['süre', '120'], ['topladı', '1'], ['topladı', '3'], ['topladı', '5'], ['devirdi', '5']].map(([a, b]) => [(a + ' ' + b).trim(), L.when(a, b)]),
       ]);
       const then = select([
         ['kazan', L.did('kazan')], ['kaybet', L.did('kaybet')],
