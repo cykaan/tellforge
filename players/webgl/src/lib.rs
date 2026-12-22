@@ -84,6 +84,8 @@ struct Config {
     cars: usize,
     /// A helicopter parked near the character's start, to fly.
     heli: bool,
+    /// Neon signs on the buildings (`rr_play::neon`).
+    neon: bool,
     /// The character's model file (another one when the page plays as someone else).
     hero_file: String,
     /// How many walkers chase the character once it is near (the first ones).
@@ -292,6 +294,7 @@ fn game_config() -> Config {
                 )
             }),
             heli: get(&c, "heli").is_some_and(|v| v.is_truthy()),
+            neon: get(&c, "neon").is_some_and(|v| v.is_truthy()),
             hero_file: get(&c, "hero_file")
                 .and_then(|v| v.as_string())
                 .filter(|f| f.starts_with("hero") && f.ends_with(".rra") && !f.contains('/'))
@@ -423,6 +426,7 @@ fn game_config() -> Config {
         night: night_asked(false),
         cars: 0,
         heli: false,
+        neon: false,
         hero_file: String::new(),
         chasers: 0,
         chasers_at: Vec::new(),
@@ -615,6 +619,12 @@ vec3 materials(vec3 c, vec3 own, vec3 p, vec3 n, float m, float px) {
 }
 uniform vec4 lamps[12];
 uniform vec3 lamp_colour;
+// Neon signs near the camera (where, how strong) and their colours; and a driven car's headlights
+// (between them, on or off; the way they point).
+uniform vec4 neon[12];
+uniform vec3 neon_colour[12];
+uniform vec4 beam;
+uniform vec3 beam_way;
 uniform float clock; // seconds, for water that moves
 // Water (its own colour, set in rr_play::built::WATER): little waves that move and catch the sun
 // and the sky.
@@ -643,6 +653,54 @@ vec3 lamplight(vec3 n) {
         sum += fall * (0.35 + 0.65 * max(dot(n, l * inversesqrt(r2)), 0.0));
     }
     return lamp_colour * sum * 2.2;
+}
+vec3 neonlight(vec3 n) {
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 12; i++) {
+        vec4 L = neon[i];
+        if (L.w <= 0.0) continue;
+        vec3 l = L.xyz - v_world;
+        float r2 = dot(l, l);
+        float fall = L.w * max(1.0 - r2 / 500.0, 0.0) / (1.0 + r2 * 0.09);
+        sum += neon_colour[i] * fall * (0.4 + 0.6 * max(dot(n, l * inversesqrt(r2)), 0.0));
+    }
+    return sum * 0.55;
+}
+// The headlights: two cones side by side, dipped to the road.
+vec3 headlight(vec3 n) {
+    if (beam.w <= 0.0) return vec3(0.0);
+    vec3 right = normalize(vec3(-beam_way.z, 0.0, beam_way.x));
+    float sum = 0.0;
+    for (int i = 0; i < 2; i++) {
+        vec3 l = beam.xyz + right * (i == 0 ? 0.57 : -0.57) - v_world;
+        float r = max(length(l), 0.001);
+        vec3 w = l / r;
+        float cone = smoothstep(0.9, 0.985, dot(-w, beam_way));
+        sum += cone * clamp(1.0 - r / 48.0, 0.0, 1.0) / (1.0 + r * r * 0.006) * (0.35 + 0.65 * max(dot(n, w), 0.0));
+    }
+    // (Bright on the road at a low look, not blinding on a wall.)
+    return vec3(1.0, 0.93, 0.78) * 7.0 * sum / (1.0 + 4.0 * sum);
+}
+// A light seen in the wet road: a long streak under it, towards the eye.
+vec3 streaks(vec3 to_eye, vec3 n, float rough) {
+    vec3 r = reflect(-to_eye, n);
+    vec2 flat_ = normalize(r.xz + vec2(1e-5));
+    vec3 sum = vec3(0.0);
+    for (int i = 0; i < 24; i++) {
+        vec4 L = i < 12 ? neon[i] : lamps[i - 12];
+        if (L.w <= 0.0) continue;
+        vec3 l = L.xyz - v_world;
+        float far = max(length(l.xz), 0.1);
+        float across = l.x * flat_.y - l.z * flat_.x;
+        float ahead = dot(l.xz, flat_);
+        if (ahead <= 0.0) continue;
+        float up = (r.y / max(length(r.xz), 0.01)) * far - l.y;
+        float wide = 0.5 + far * 0.035 * rough;
+        float tall = 2.0 + far * 0.22 * rough;
+        float k = L.w * exp(-across * across / (wide * wide) - up * up / (tall * tall));
+        sum += (i < 12 ? neon_colour[i] : lamp_colour * 0.8) * k;
+    }
+    return sum;
 }
 // How much of the sun reaches this point: 0 in shadow, 1 in the light, soft at the edges. Near
 // the camera from the finer map, blending into the other towards its edge.
@@ -697,7 +755,7 @@ void main() {
         base = mix(base, vec3(0.9, 0.92, 0.96), clamp(cover * (on_road ? 0.5 : 0.95), 0.0, 1.0));
     }
 
-    vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n));
+    vec3 c = base * (around + 1.0 * d * lit * sun_colour + lamplight(n) + (night > 0.5 ? neonlight(n) + headlight(n) : vec3(0.0)));
     vec3 to_eye = normalize(eye - v_world);
     // A soft sheen of the sun on everything.
     c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 20.0) * 0.05 * lit;
@@ -711,6 +769,11 @@ void main() {
         c *= mix(1.0, 0.6, w);
         c = mix(c, sky_horizon * 0.75, w * (0.04 + 0.5 * fres) * (0.25 + 0.75 * puddle));
         c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 60.0) * w * lit * 0.8;
+        if (night > 0.5) {
+            // The road's grain breaks the streaks up a little; puddles hold them still.
+            float grain = 0.6 + 0.8 * noise3(v_world * vec3(3.1, 0.0, 3.1));
+            c += streaks(to_eye, n, mix(1.0, 0.5, puddle)) * w * (0.12 + 0.5 * fres) * mix(grain, 1.3, puddle);
+        }
     }
     // Glass: the sky in it, more at a low look, and the sun's glint.
     if (v_mat > 7.5 && detail > 0.5) {
@@ -718,6 +781,18 @@ void main() {
         float fres = pow(1.0 - max(dot(n, to_eye), 0.0), 3.0);
         c = mix(c, sky_horizon * 0.8, 0.12 + 0.45 * fres);
         c += sun_colour * pow(max(dot(reflect(-sun, n), to_eye), 0.0), 90.0) * lit * 1.5;
+    }
+    // Lit windows at night: some of them, each room its own light.
+    float window = 0.0;
+    if (v_mat > 7.5 && night > 0.5 && abs(n.y) < 0.35) {
+        vec2 room = vec2(floor(along(v_world, n) / 3.2) + floor(dot(v_world, n) * 0.5) * 17.0, floor(v_world.y / 3.0));
+        float who = h21(room);
+        if (who < 0.42) {
+            float tone = h21(room + 9.0);
+            vec3 light = tone < 0.6 ? vec3(1.0, 0.74, 0.42) : tone < 0.88 ? vec3(0.85, 0.92, 1.0) : vec3(0.55, 0.75, 1.0);
+            window = 0.35 + 0.65 * h21(room + 5.0);
+            c += light * window * 0.75;
+        }
     }
     // Colours above 1 glow (a lamp's head): at night drawn as they are, by day as pale glass.
     if (max(col.r, max(col.g, col.b)) > 1.0)
@@ -738,7 +813,7 @@ void main() {
     // glints brighter than white. Less through the haze.
     float own = max(col.r, max(col.g, col.b)) > 1.0 ? (night > 0.5 ? 1.0 : 0.3) : 0.0;
     float shine = clamp((max(c.r, max(c.g, c.b)) - 0.9) * 2.0, 0.0, 1.0);
-    float glows = max(own, shine) * (1.0 - haze);
+    float glows = max(max(own, shine), window * 0.35) * (1.0 - haze);
     // Model colours are linear; the screen wants sRGB (wgpu does this step by itself).
     o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), glows);
 }"#;
@@ -795,6 +870,33 @@ void main() {
     c += vec3(1.0, 0.9, 0.7) * disc;
     // The sun itself glows (alpha, for the glow pass).
     o = vec4(mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), clamp(disc * 1.5, 0.0, 1.0));
+}"#;
+
+/// Soft puffs of smoke: squares that face the camera, round and ragged, blended over the picture.
+const PUFF_VS: &str = r#"#version 300 es
+layout(location=0) in vec4 at; layout(location=1) in vec4 colour;
+uniform mat4 view_proj;
+uniform vec3 right, up;
+out vec2 v_at; flat out vec4 v_colour; flat out float v_own;
+void main() {
+    vec2 c = vec2(float(gl_VertexID & 1), float(gl_VertexID >> 1)) * 2.0 - 1.0;
+    v_at = c; v_colour = colour; v_own = fract(at.x * 7.31 + at.z * 3.17);
+    gl_Position = view_proj * vec4(at.xyz + (right * c.x + up * c.y) * at.w, 1.0);
+}"#;
+
+const PUFF_FS: &str = r#"#version 300 es
+precision mediump float;
+in vec2 v_at; flat in vec4 v_colour; flat in float v_own;
+out vec4 o;
+void main() {
+    float a = atan(v_at.y, v_at.x);
+    float edge = 0.86 + 0.08 * sin(a * 3.0 + v_own * 40.0) + 0.06 * sin(a * 7.0 - v_own * 60.0);
+    float r = length(v_at) / edge;
+    float k = 1.0 - smoothstep(0.15, 1.0, r);
+    if (k <= 0.0) discard;
+    // Lighter towards the top, so it is round.
+    vec3 c = v_colour.rgb * (0.86 + 0.22 * v_at.y);
+    o = vec4(mix(c * 12.92, 1.055 * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)), k * v_colour.a);
 }"#;
 
 /// The passes after the picture is drawn: one triangle over the whole screen.
@@ -1294,6 +1396,8 @@ struct Shading {
     near_on: WebGlUniformLocation,
     eye: WebGlUniformLocation,
     lamps: WebGlUniformLocation,
+    neon: [WebGlUniformLocation; 2],
+    beam: [WebGlUniformLocation; 2],
 }
 
 /// The sun's depth picture of the scene, and the program that draws it.
@@ -1304,6 +1408,67 @@ struct Shadow {
     near: (web_sys::WebGlFramebuffer, web_sys::WebGlTexture),
     prog: WebGlProgram,
     light_vp: WebGlUniformLocation,
+}
+
+/// Draws the soft puffs: the program, its camera's settings, its layout and the puffs' buffer.
+struct Puffs {
+    prog: WebGlProgram,
+    view_proj: WebGlUniformLocation,
+    way: [WebGlUniformLocation; 2],
+    vao: web_sys::WebGlVertexArrayObject,
+    buf: WebGlBuffer,
+}
+
+impl Puffs {
+    fn new(gl: &GL) -> Result<Puffs, JsValue> {
+        let prog = program(gl, PUFF_VS, PUFF_FS)?;
+        let at = |n: &str| gl.get_uniform_location(&prog, n).ok_or("puffs: no setting");
+        let (view_proj, way) = (at("view_proj")?, [at("right")?, at("up")?]);
+        let room = vec![0.0; rr_play::debris::PUFFS * 8];
+        let buf = upload(gl, GL::ARRAY_BUFFER, &room, GL::DYNAMIC_DRAW)?;
+        let vao = gl.create_vertex_array().ok_or("no vertex array")?;
+        gl.bind_vertex_array(Some(&vao));
+        gl.bind_buffer(GL::ARRAY_BUFFER, Some(&buf));
+        for k in 0..2 {
+            gl.enable_vertex_attrib_array(k);
+            gl.vertex_attrib_pointer_with_i32(k, 4, GL::FLOAT, false, 32, 16 * k as i32);
+            gl.vertex_attrib_divisor(k, 1);
+        }
+        gl.bind_vertex_array(None);
+        Ok(Puffs {
+            prog,
+            view_proj,
+            way,
+            vao,
+            buf,
+        })
+    }
+
+    /// Over the finished picture, hidden by what is before them. (The glow kept in the picture's
+    /// alpha is dimmed behind them.)
+    fn draw(&self, gl: &GL, puffs: &[f32], vp: Mat4, eye: Vec3, at: Vec3) {
+        let ahead = (at - eye).normalize_or_zero();
+        let right = ahead.cross(Vec3::Y).normalize_or_zero();
+        let up = right.cross(ahead);
+        gl.use_program(Some(&self.prog));
+        gl.uniform_matrix4fv_with_f32_array(Some(&self.view_proj), false, &vp.to_cols_array());
+        for (l, v) in self.way.iter().zip([right, up]) {
+            gl.uniform3f(Some(l), v.x, v.y, v.z);
+        }
+        gl.bind_buffer(GL::ARRAY_BUFFER, Some(&self.buf));
+        refill(gl, puffs);
+        gl.bind_vertex_array(Some(&self.vao));
+        gl.enable(GL::BLEND);
+        gl.blend_func_separate(
+            GL::SRC_ALPHA,
+            GL::ONE_MINUS_SRC_ALPHA,
+            GL::ZERO,
+            GL::ONE_MINUS_SRC_ALPHA,
+        );
+        gl.draw_arrays_instanced(GL::TRIANGLE_STRIP, 0, 4, (puffs.len() / 8) as i32);
+        gl.disable(GL::BLEND);
+        gl.bind_vertex_array(None);
+    }
 }
 
 struct Sky {
@@ -1401,6 +1566,10 @@ struct App {
     /// Night, and the street lamps with their mesh.
     night: bool,
     lamps: Option<(rr_play::lamps::Lamps, Part)>,
+    /// Smoke, drawn soft.
+    puffs: Puffs,
+    /// Neon signs on the buildings, one mesh.
+    neon: Option<(rr_play::neon::Neon, Part)>,
     /// Bits of things broken (a lamp's glass, a car's paint), with a box mesh for each kind.
     debris: (rr_play::debris::Debris, Vec<Part>),
     /// Which cells could be walked on before anything was built: the walkers' and the
@@ -1483,6 +1652,8 @@ struct App {
     /// Seconds till the tyres squeal again, and whether the driven car was rolling and on its
     /// roof (to hear and tell when that starts).
     squeal: f32,
+    /// The drift car was put on the road (see `Script::drift`).
+    drifting: bool,
     rolled: (bool, bool),
     /// The bag and task list last told to the page (it is told again only on a change).
     board: String,
@@ -1794,8 +1965,9 @@ impl App {
             }
             _ => Vec::new(),
         };
+        let drifts = cfg.script.as_deref().is_some_and(rr_play::script::drifts);
         let traffic = match walkers.ground() {
-            Some(g) if cfg.cars > 0 && !road_bits.is_empty() => Some(
+            Some(g) if (cfg.cars > 0 || drifts) && !road_bits.is_empty() => Some(
                 rr_play::traffic::Traffic::new(g, &road_bits, cfg.cars, 0xca75),
             ),
             _ => None,
@@ -2039,6 +2211,8 @@ impl App {
             near_on: place(&prog, "near_on")?,
             eye: place(&prog, "eye")?,
             lamps: place(&prog, "lamps")?,
+            neon: [place(&prog, "neon")?, place(&prog, "neon_colour")?],
+            beam: [place(&prog, "beam")?, place(&prog, "beam_way")?],
             prog,
         };
 
@@ -2162,6 +2336,27 @@ impl App {
         } else {
             None
         };
+        let neon = match (cfg.neon, walkers.ground()) {
+            (true, Some(g)) => {
+                let signs = rr_play::neon::Neon::of(&map, g);
+                log(&format!("rr-neon {}", signs.lights.len()));
+                let part = Part {
+                    node: 0,
+                    count: (signs.mesh.len() / 9) as i32,
+                    vbuf: upload(&gl, GL::ARRAY_BUFFER, &signs.mesh, GL::STATIC_DRAW)?,
+                    inst: upload(
+                        &gl,
+                        GL::ARRAY_BUFFER,
+                        &Mat4::IDENTITY.to_cols_array(),
+                        GL::STATIC_DRAW,
+                    )?,
+                    vao: Default::default(),
+                };
+                (part.count > 0).then_some((signs, part))
+            }
+            _ => None,
+        };
+        let puffs = Puffs::new(&gl)?;
         let mut debris_parts = Vec::new();
         for v in rr_play::debris::meshes() {
             debris_parts.push(Part {
@@ -2562,6 +2757,8 @@ impl App {
             snow,
             night: cfg.night,
             lamps,
+            puffs,
+            neon,
             debris: (
                 rr_play::debris::Debris::with_lines(road_lines),
                 debris_parts,
@@ -2593,6 +2790,7 @@ impl App {
             props_wait,
             knocked_now: 0,
             squeal: 0.0,
+            drifting: false,
             rolled: (false, false),
             board: String::new(),
             streak: None,
@@ -2847,9 +3045,15 @@ impl App {
             self.drew(part.count as u64 * lamps.places.len() as u64 / 3);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, lamps.places.len() as i32);
         }
+        if let Some((_, part)) = &self.neon {
+            bind_part(gl, part);
+            self.drew(part.count as u64 / 3);
+            gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
+        }
         for (kind, part) in self.debris.1.iter().enumerate() {
             let n = self.debris.0.count(kind);
-            if n > 0 {
+            // (Smoke is drawn soft, last of all.)
+            if n > 0 && !rr_play::debris::Debris::is_soft(kind) {
                 bind_part(gl, part);
                 self.drew(part.count as u64 * n as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n as i32);
@@ -3012,6 +3216,10 @@ impl App {
                     gems: game.total(),
                     gems_taken: game.total() > 0 && game.taken() == game.total(),
                     gathered: game.taken(),
+                    drift: match (self.driving, &mut self.traffic) {
+                        (Some(i), Some((t, _))) => t.earned(i),
+                        _ => 0.0,
+                    },
                     keys: keys_down(),
                     debug: rr_play::debug::on(),
                     walkers: {
@@ -4118,6 +4326,18 @@ impl App {
                     .heli
                     .as_ref()
                     .is_some_and(|(h, ..)| h.near(hero.pos, ground));
+            // A drift game: the character starts in its drift car.
+            if !self.drifting
+                && self.script.as_ref().is_some_and(|s| s.0.drift)
+                && let Some((t, _)) = &mut self.traffic
+            {
+                self.drifting = true;
+                if let Some(i) = t.drift_car(hero.pos) {
+                    t.take(i);
+                    self.driving = Some(i);
+                    log(&format!("rr-drift {:.1?}", t.cars[i].pos));
+                }
+            }
             let up = !self.stumble.down();
             let state = match (self.driving, self.flying, near_heli, near_car) {
                 (Some(_), ..) => 2,
@@ -4201,7 +4421,13 @@ impl App {
             } else if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
                 let (gas, steer) = rr_play::traffic::whole(input.ahead, input.right);
                 let before = t.cars[i].ride.vel;
+                if let Some(d) = &mut t.cars[i].ride.drift {
+                    d.handbrake = rr_play::lift() > 0.0;
+                }
                 let bumped = t.drive(i, dt, gas, steer, input.run, ground);
+                if t.cars[i].ride.drift.is_some() {
+                    self.debris.0.tyres(&t.cars[i], dt);
+                }
                 // Into a barrel, hard enough: it goes up.
                 if bumped.max(t.cars[i].speed.abs()) >= rr_play::barrels::CAR_SETS_OFF {
                     for b in rr_play::barrels::by_car(&self.built, &t.cars[i]) {
@@ -4275,6 +4501,10 @@ impl App {
                     let at = [c.pos[0], c.y, c.pos[1], c.speed, r.slide, r.roll];
                     let mut v: Vec<f64> = at.iter().map(|&x| f64::from(x)).collect();
                     v.push(f64::from(u8::from(r.wrecked)));
+                    // A drift car: this slide's points, its multiplier, slides lost (for the page).
+                    if let Some(d) = r.drift {
+                        v.extend([d.points, d.times(), d.lost as f32].map(f64::from));
+                    }
                     let _ = js_sys::Reflect::set(
                         &w,
                         &"RR_RIDE".into(),
@@ -4676,6 +4906,11 @@ impl App {
                 (near, f) => (rr_play::camera(self.map_lo, self.map_hi, f, near), near),
             },
         };
+        // The page may put the camera where it likes, for filming a game.
+        let car = self
+            .driving
+            .and_then(|i| self.traffic.as_ref()?.0.cars.get(i));
+        let (eye, at) = rr_play::edit::film_camera(car).unwrap_or((eye, at));
         #[allow(deprecated)]
         let vp =
             Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
@@ -4779,6 +5014,25 @@ impl App {
             let lit = lamps.nearest(at);
             gl.uniform4fv_with_f32_array(Some(&self.main.lamps), lit.as_flattened());
         }
+        if let (true, Some((signs, _))) = (self.night, &self.neon) {
+            let (lit, colours) = signs.nearest(at + (at - eye).normalize_or_zero() * 12.0);
+            gl.uniform4fv_with_f32_array(Some(&self.main.neon[0]), lit.as_flattened());
+            gl.uniform3fv_with_f32_array(Some(&self.main.neon[1]), colours.as_flattened());
+        }
+        // The driven car's headlights, on at night.
+        let beam = match (self.night, self.driving, &self.traffic) {
+            (true, Some(i), Some((t, _))) => t.beam(i),
+            _ => None,
+        };
+        let (b, way) = beam.unwrap_or_default();
+        gl.uniform4f(
+            Some(&self.main.beam[0]),
+            b.x,
+            b.y,
+            b.z,
+            if beam.is_some() { 1.0 } else { 0.0 },
+        );
+        gl.uniform3f(Some(&self.main.beam[1]), way.x, way.y, way.z);
         gl.active_texture(GL::TEXTURE0);
         gl.bind_texture(GL::TEXTURE_2D, Some(&self.shadow.tex));
         self.draw_scene(false);
@@ -4797,6 +5051,22 @@ impl App {
         gl.depth_mask(false);
         self.drew(1);
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
+        let mut soft = std::mem::take(&mut self.mats);
+        soft.clear();
+        let air = if self.night { 0.26 } else { 0.8 };
+        self.debris.0.soft(
+            eye,
+            |p| match (self.night, &self.neon) {
+                (true, Some((signs, _))) => signs.light_at(p).map(|x| (x + air).min(1.0)),
+                _ => [air; 3],
+            },
+            &mut soft,
+        );
+        if !soft.is_empty() {
+            self.drew(2 * (soft.len() / 8) as u64);
+            self.puffs.draw(gl, &soft, vp, eye, at);
+        }
+        self.mats = soft;
         gl.depth_mask(true);
         gl.depth_func(GL::LESS);
         // 3. After the picture: the glow over it, onto the screen.

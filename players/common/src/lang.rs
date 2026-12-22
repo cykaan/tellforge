@@ -239,6 +239,10 @@ const EN: &[(&str, &str, Kind)] = &[
     ("traffic", "trafik", Kind::Plain),
     ("drive", "süreyim", Kind::Plain),
     ("driving", "süreyim", Kind::Plain),
+    ("drift", "drift", Kind::Plain),
+    ("neon", "neon", Kind::Plain),
+    ("drifting", "drift", Kind::Plain),
+    ("drifts", "drift", Kind::Plain),
     // Who plays.
     ("play", "oyna", Kind::As),
     ("playing", "oyna", Kind::As),
@@ -659,6 +663,10 @@ const EN_DROP: &[&str] = &[
     "places",
     "way",
     "using",
+    "lights",
+    "signs",
+    "neonlit",
+    "lit",
     "use",
     "inside",
     "outside",
@@ -837,6 +845,8 @@ const UK: &[(&str, &str, Kind)] = &[
     // Cars.
     ("машин", "araba", Kind::Plain),
     ("автомобіл", "araba", Kind::Plain),
+    ("дрифт", "drift", Kind::Plain),
+    ("неон", "neon", Kind::Plain),
     ("авто", "araba", Kind::Plain),
     ("транспорт", "araç", Kind::Plain),
     ("трафік", "trafik", Kind::Plain),
@@ -1197,6 +1207,8 @@ const UK_EXACT: &[(&str, &str, Kind)] = &[
     ("до", "", Kind::Drop),
     ("з", "", Kind::Drop),
     ("із", "", Kind::Drop),
+    ("під", "", Kind::Drop),
+    ("вивіск", "", Kind::Drop),
     ("зі", "", Kind::Drop),
     ("по", "", Kind::Drop),
     ("про", "", Kind::Drop),
@@ -1274,8 +1286,8 @@ fn uk_word(w: &str) -> Option<(String, Kind)> {
     }
     // Little words ("за", "як", "не", "і") are whole words only.
     const WHOLE: &[&str] = &[
-        "за", "як", "не", "ні", "і", "й", "та", "чи", "без", "або", "але", "час", "пес", "кіт",
-        "меч", "ніж", "мет", "лік", "код", "хв", "сек", "зір", "їж", "тих",
+        "за", "під", "як", "не", "ні", "і", "й", "та", "чи", "без", "або", "але", "час", "пес",
+        "кіт", "меч", "ніж", "мет", "лік", "код", "хв", "сек", "зір", "їж", "тих",
     ];
     UK.iter()
         .filter(|(k, _, _)| {

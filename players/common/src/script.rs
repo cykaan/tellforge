@@ -44,6 +44,9 @@
 //!
 //! Every other rule happens once.
 //!
+//! - **Drifting:** a line `drift` puts the character in a drift car. The number `drift` is then the
+//!   points its slides earned, for rules such as `drift >= 3000 => win`.
+//!
 //! - **Code:** after a line `kod` (`code`, `код`), the rest is the game's own code, a language
 //!   with `if`, loops, lists and functions (see [`crate::code`]). Its events (`olay aldı X { … }`)
 //!   are rules like the others.
@@ -266,6 +269,14 @@ pub const MADE: usize = 64;
 /// The number a choice is kept in.
 pub const ANSWER: &str = "cevap";
 
+/// The number drift points are kept in.
+pub const DRIFT: &str = "drift";
+
+/// Whether a game's lines have the character drive a drift car.
+pub fn drifts(text: &str) -> bool {
+    text.lines().any(|l| l.trim() == DRIFT)
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rule {
     pub when: When,
@@ -287,6 +298,8 @@ pub struct Seen {
     pub gems_taken: bool,
     /// How many of them are taken.
     pub gathered: usize,
+    /// Drift points earned this step (see `traffic::Drift`): they go to the number `drift`.
+    pub drift: f32,
     /// The keys held down now (see `key_name`).
     pub keys: Vec<String>,
     /// Where the walkers are (x, y, z), for the game's own code.
@@ -331,6 +344,8 @@ pub struct Script {
     pub actions: Vec<String>,
     /// Props the game's lines put down, for the player to take (`take_props`).
     pub(crate) props: Vec<PropAsk>,
+    /// The character drives a drift car (a line `drift`).
+    pub drift: bool,
 }
 
 /// What a task asks.
@@ -752,6 +767,7 @@ impl Script {
                         met: false,
                     });
                 }
+                "drift" => s.drift = true,
                 "rule" => {
                     let Some((w, t)) = rest.split_once("=>") else {
                         return Err(format!("rule: when => then: {line:?}"));
@@ -779,6 +795,9 @@ impl Script {
         s.declared = s.things.len();
         // Every number the rules name, at 0, in their order.
         let mut names: Vec<String> = Vec::new();
+        if s.drift {
+            names.push(DRIFT.to_string());
+        }
         for r in &s.rules {
             let mut w = Vec::new();
             r.when.names(&mut w);
@@ -876,6 +895,11 @@ impl Script {
         out.clear();
         self.clock += dt;
         self.knocked += seen.knocked;
+        if self.drift
+            && let Some(n) = self.numbers.iter_mut().find(|n| n.0 == DRIFT)
+        {
+            n.1 += seen.drift;
+        }
         let mut took: Vec<String> = Vec::new();
         let mut reached: Vec<String> = Vec::new();
         let bag = self.bag.clone();

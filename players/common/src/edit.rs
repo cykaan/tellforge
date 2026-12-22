@@ -104,6 +104,43 @@ pub fn page_camera() -> Option<(Vec3, Vec3)> {
     None
 }
 
+/// A camera the page sets for filming, in `window.RR_CAM`: where it is and what it looks at (x y z
+/// each), then 0 for places in the world, 1 for places round the driven car (to its right, up,
+/// ahead of it), 2 the same but turned the way a drift car goes.
+#[cfg(target_arch = "wasm32")]
+pub fn film_camera(car: Option<&crate::traffic::Car>) -> Option<(Vec3, Vec3)> {
+    let v = js_sys::Reflect::get(&js_sys::global(), &"RR_CAM".into()).ok()?;
+    if !js_sys::Array::is_array(&v) {
+        return None;
+    }
+    let v: Vec<f32> = js_sys::Array::from(&v)
+        .iter()
+        .filter_map(|x| x.as_f64().map(|x| x as f32))
+        .collect();
+    film_place(&v, car)
+}
+
+/// `film_camera` from its numbers.
+pub fn film_place(v: &[f32], car: Option<&crate::traffic::Car>) -> Option<(Vec3, Vec3)> {
+    let [a, b, c, d, e, f, how] = *v else {
+        return None;
+    };
+    let (eye, at) = (Vec3::new(a, b, c), Vec3::new(d, e, f));
+    if how < 0.5 {
+        return Some((eye, at));
+    }
+    let car = car?;
+    let yaw = match car.ride.drift {
+        Some(d) if how > 1.5 => d.view(),
+        _ => car.yaw,
+    };
+    let (s, co) = yaw.sin_cos();
+    let o = Vec3::new(car.pos[0], car.y, car.pos[1]);
+    let put =
+        |p: Vec3| o + Vec3::new(-co, 0.0, s) * p.x + Vec3::Y * p.y + Vec3::new(s, 0.0, co) * p.z;
+    Some((put(eye), put(at)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +184,17 @@ mod tests {
         let vp = Mat4::perspective_rh_gl(0.2, 1.0, 1.0, 2000.0)
             * Mat4::look_at_rh(eye, Vec3::new(50.0, 0.0, 50.0), -Vec3::Z);
         assert!(pick(vp, eye, [0.0, 0.0], &g).is_none());
+    }
+
+    #[test]
+    fn a_film_camera_rides_with_the_car() {
+        let mut c = crate::traffic::Car::parked([10.0, 20.0], std::f32::consts::FRAC_PI_2, 0);
+        c.y = 1.0;
+        // Facing +x: ahead is +x, its right is +z.
+        let v = [2.0, 1.0, 5.0, 0.0, 0.0, 0.0, 1.0];
+        let (eye, at) = film_place(&v, Some(&c)).unwrap();
+        assert!((eye - Vec3::new(15.0, 2.0, 22.0)).length() < 1e-4, "{eye}");
+        assert!((at - Vec3::new(10.0, 1.0, 20.0)).length() < 1e-4);
+        assert!(film_place(&v, None).is_none() && film_place(&[1.0], Some(&c)).is_none());
     }
 }

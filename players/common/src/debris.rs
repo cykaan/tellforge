@@ -17,7 +17,7 @@ const SINKS: f32 = 2.0;
 const FALL: f32 = 9.8;
 
 /// What bits are made of: their colour (above 1 glows).
-pub const KINDS: [[f32; 3]; 21] = [
+pub const KINDS: [[f32; 3]; 23] = [
     [0.12, 0.12, 0.13], // dark metal (a lamp's post)
     [0.75, 0.88, 0.95], // glass
     [2.0, 1.7, 1.2],    // a lamp's glowing head
@@ -26,6 +26,7 @@ pub const KINDS: [[f32; 3]; 21] = [
     [0.08, 0.18, 0.45],
     [0.75, 0.75, 0.72],
     [0.06, 0.06, 0.07],
+    [1.0, 0.17, 0.015],
     crate::built::WALL, // a wall built in the editor
     // Fire and smoke (puffs, not bits): flame, embers, thick smoke, thin smoke.
     [3.2, 1.5, 0.35],
@@ -46,6 +47,8 @@ pub const KINDS: [[f32; 3]; 21] = [
     [0.55, 0.36, 0.18],
     // A door on hinges (see `props`): dark wood.
     [0.36, 0.2, 0.1],
+    // Tyre smoke: white.
+    [0.82, 0.83, 0.86],
 ];
 pub const METAL: usize = 0;
 pub const GLASS: usize = 1;
@@ -58,7 +61,7 @@ pub const EMBER: usize = WALL + 2;
 pub const SMOKE: usize = WALL + 3;
 pub const HAZE: usize = WALL + 4;
 /// At most this many puffs of fire and smoke at once (new ones wait for room).
-pub const PUFFS: usize = 200;
+pub const PUFFS: usize = 420;
 /// The first of the debug view's kinds (see `debug`).
 pub const MARK: usize = HAZE + 1;
 /// The kind of the roads' middle lines.
@@ -67,6 +70,8 @@ pub const LINE: usize = MARK + 5;
 pub const BALL: usize = LINE + 1;
 pub const CRATE: usize = LINE + 2;
 pub const DOOR: usize = LINE + 3;
+/// White smoke off sliding tyres (puffs).
+pub const TYRE: usize = LINE + 4;
 /// At most this many debug marks of each kind.
 pub const MARKS: usize = 1200;
 /// How many of one kind the players make room for: bits, puffs and marks together.
@@ -230,6 +235,35 @@ impl Debris {
         }
     }
 
+    /// Smoke off a car's back tyres for `dt` seconds while it slides on the ground: the more the
+    /// harder it slides, left hanging where the wheels were.
+    pub fn tyres(&mut self, car: &crate::traffic::Car, dt: f32) {
+        let r = &car.ride;
+        if r.air || r.wrecked || r.rolling() || r.slide < 1.5 {
+            return;
+        }
+        let k = (r.slide / 7.0).clamp(0.2, 1.0);
+        let (s, co) = car.yaw.sin_cos();
+        for side in [-0.75f32, 0.75] {
+            let mut owed = dt * 55.0 * k + self.rand();
+            while owed >= 1.0 {
+                owed -= 1.0;
+                // Spread along where the wheel went this frame, not in lumps.
+                let back = self.rand() * dt;
+                let at = Vec3::new(
+                    car.pos[0] - s * 1.3 + co * side - r.vel[0] * back,
+                    car.y + 0.25,
+                    car.pos[1] - co * 1.3 - s * side - r.vel[1] * back,
+                );
+                let before = self.puffs.len();
+                self.puff(at, 0.5, 0.26 + 0.2 * k, 0.95, 1.7, TYRE);
+                if let Some(p) = self.puffs.get_mut(before) {
+                    p.vel += Vec3::new(r.vel[0], 0.0, r.vel[1]) * 0.25;
+                }
+            }
+        }
+    }
+
     /// An explosion at `at`, `size` metres across: a flash of flame balls thrown out every way,
     /// embers, a cloud of black smoke rising after, and bits of metal.
     pub fn explode(&mut self, at: Vec3, size: f32) {
@@ -317,7 +351,7 @@ impl Debris {
         for p in &mut self.puffs {
             p.age += dt;
             // Fire rises fast and dies quickly; smoke drifts up and spreads; all slow down.
-            let lift = if p.kind == SMOKE || p.kind == HAZE {
+            let lift = if matches!(p.kind, SMOKE | HAZE | TYRE) {
                 0.6
             } else {
                 2.0
@@ -329,6 +363,32 @@ impl Debris {
         }
         self.puffs.retain(|p| p.age < p.life);
         self.next %= self.bits.len().max(1);
+    }
+
+    /// Smoke as soft round puffs, for a player that can draw them so: the kinds drawn that way.
+    pub fn is_soft(kind: usize) -> bool {
+        matches!(kind, SMOKE | HAZE | TYRE)
+    }
+
+    /// The soft puffs, the farthest from `eye` first: where and how big (a radius), then a colour
+    /// times `light` at that place, and how thick (0 to 1). Eight floats each.
+    pub fn soft(&self, eye: Vec3, light: impl Fn(Vec3) -> [f32; 3], out: &mut Vec<f32>) {
+        let mut by: Vec<(f32, &Puff)> = self
+            .puffs
+            .iter()
+            .filter(|p| Self::is_soft(p.kind))
+            .map(|p| (p.pos.distance_squared(eye), p))
+            .collect();
+        by.sort_by(|a, b| b.0.total_cmp(&a.0));
+        for (_, p) in by {
+            let k = p.age / p.life;
+            // In at once, then thinner and thinner; not a wall right before the camera.
+            let near = ((p.pos.distance(eye) - 1.5) / 3.0).clamp(0.0, 1.0);
+            let thick = (k * 12.0).min(1.0) * (1.0 - k) * near;
+            let (c, l) = (KINDS[p.kind], light(p.pos));
+            out.extend([p.pos.x, p.pos.y, p.pos.z, p.size * 0.95]);
+            out.extend([c[0] * l[0], c[1] * l[1], c[2] * l[2], thick * 0.6]);
+        }
     }
 
     /// The bits of `kind` as matrices (16 floats each), appended to `out`.
