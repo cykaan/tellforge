@@ -92,6 +92,10 @@ pub struct Plan {
     /// bulunca kapı açılsın").
     pub things: Vec<Told>,
     pub rules: Vec<ToldRule>,
+    /// Neon signs on the buildings (see `neon`).
+    pub neon: bool,
+    /// A drift game: the player starts in a drift car, its slides give points.
+    pub drift: bool,
     /// Balls, crates, hinged doors and chains to knock about ("ball", "crate", "door",
     /// "chain"), and how many, put down around the start.
     pub props: Vec<(&'static str, usize)>,
@@ -143,6 +147,8 @@ impl Default for Plan {
             unknown: Vec::new(),
             things: Vec::new(),
             rules: Vec::new(),
+            drift: false,
+            neon: false,
         }
     }
 }
@@ -715,6 +721,14 @@ fn props_told(w: &[Word], used: &mut [bool], not_part: &[bool]) -> Vec<(&'static
 
 /// Words that carry no setting ("bir", "olsun", "istiyorum"...): not listed as not understood.
 const PLAIN: &[&str] = &[
+    "yap",
+    "yapayım",
+    "ışıklı",
+    "ışıkları",
+    "tabela",
+    "tabelalar",
+    "yapalım",
+    "yapmak",
     "bir",
     "ve",
     "ile",
@@ -2265,8 +2279,13 @@ pub fn place_of(text: &str) -> (String, Option<String>) {
             let mut j = i + 1;
             let mut name = Vec::new();
             while j < words.len() && capital(&clean(words[j].1)) {
-                name.push(clean(words[j].1));
-                if words[j].1.trim_end().ends_with([',', '.', ';', '!', '?']) {
+                let raw = words[j].1.trim_end();
+                // "Shibuya, Tokyo": the town it is in goes with it, or another Shibuya is found.
+                let more = raw.ends_with(',')
+                    && words.get(j + 1).is_some_and(|n| capital(&clean(n.1)))
+                    && !name.iter().any(|n: &String| n.ends_with(','));
+                name.push(clean(words[j].1) + if more { "," } else { "" });
+                if raw.ends_with([',', '.', ';', '!', '?']) && !more {
                     break;
                 }
                 j += 1;
@@ -2339,7 +2358,13 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
     }
     // Things to knock about, before the story takes "kapı" for a door of its own.
     p.props = props_told(&w, &mut used, &not_part);
-    let (things, rules) = story(&w, &mut used, lines);
+    let drift = w
+        .iter()
+        .any(|x| is_drift(x) && !not_part.get(x.part).is_some_and(|n| *n));
+    let (things, mut rules) = story(&w, &mut used, lines);
+    if drift {
+        drift_rules(&w, &mut used, &mut rules);
+    }
     let ruled = !things.is_empty() || !rules.is_empty();
     p.things = things;
     p.rules = rules;
@@ -2526,9 +2551,22 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         {
             p.walkers = 15;
         }
+        // Neon signs: they are for the night, unless the day was asked for.
+        else if is(word, &["neon"]) {
+            p.neon = !not;
+        }
+        // Drifting: in a car from the start (see `drift_rules`).
+        else if is_drift(word) {
+            p.drift = !not;
+            p.player |= !not;
+        }
         // Cars.
         else if is(word, &["araba", "araç", "otomobil", "taşıt"]) {
-            p.cars = if not {
+            // ("drift arabası": the one driven, not more on the roads.)
+            let own = drift && !not && much(&w, i, &mut used.clone()).is_none();
+            p.cars = if own {
+                p.cars
+            } else if not {
                 0
             } else {
                 match much(&w, i, &mut used) {
@@ -2553,7 +2591,7 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         ) {
             // Driving: a character to play, and cars to get into.
             p.player = true;
-            p.cars = p.cars.max(12);
+            p.cars = p.cars.max(if drift { 0 } else { 12 });
         }
         // Someone to play as, or only watching.
         else if is(
@@ -2612,7 +2650,11 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
                 }
             }
         } else if is(word, &["topla", "biriktir"]) || eq(word, &["bul", "bulayım", "bulmak"]) {
-            if !not && !goal_off {
+            // ("5000 drift puanı topla" is not about gems.)
+            let points = drift
+                && w.iter()
+                    .any(|x| x.part == word.part && counted(x).is_some());
+            if !not && !goal_off && !points {
                 p.goal.get_or_insert(new_goal(10));
                 gems_said = true;
             }
@@ -2892,6 +2934,10 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
             p.player = true;
         }
     }
+    // A drift game wants room: few people about unless they were asked for.
+    if p.drift && p.walkers == Plan::default().walkers {
+        p.walkers = 20;
+    }
     // Within what the engine and the maps allow.
     p.walkers = p.walkers.clamp(1, 400);
     p.cars = p.cars.min(60);
@@ -2924,8 +2970,51 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
     p
 }
 
+/// "drift", "driftle", "dirift", "drifting" (said in Turkish by then).
+fn is_drift(w: &Word) -> bool {
+    ["drift", "dirift"].iter().any(|s| w.text.starts_with(s))
+}
+
+/// A drift game's rules: points told ("5000 puanda kazanayım", "5000 drift puanı") are drift
+/// points; none told, 3000 win.
+fn drift_rules(w: &[Word], used: &mut [bool], rules: &mut Vec<ToldRule>) {
+    for r in rules.iter_mut() {
+        if let Some(n) = r.when.strip_prefix("puan ") {
+            r.when = format!("drift {n}");
+        }
+    }
+    if rules.iter().any(|r| r.then.iter().any(|t| t == "kazan")) {
+        return;
+    }
+    let mut goal = 3000;
+    for (i, x) in w.iter().enumerate() {
+        if counted(x) != Some("puan") {
+            continue;
+        }
+        used[i] = true;
+        for back in 1..=3 {
+            if let Some((n, len)) = i.checked_sub(back).and_then(|s| number_at(w, s)) {
+                goal = n.clamp(100, 1_000_000);
+                used[i - back..i - back + len].fill(true);
+                break;
+            }
+        }
+    }
+    rules.push(ToldRule {
+        when: format!("drift >= {goal}"),
+        then: vec!["kazan".into()],
+    });
+}
+
 /// A rule's "when", said plainly.
 fn told_when(w: &str, l: Lang) -> String {
+    if let Some(n) = w.strip_prefix("drift >= ") {
+        return match l {
+            Lang::Tr => format!("{n} drift puanında"),
+            Lang::En => format!("at {n} drift points"),
+            Lang::Uk => format!("{n} очок за дрифт"),
+        };
+    }
     match w.split_once(' ') {
         Some(("aldı", n)) => {
             let n = thing_name(n, l);
@@ -3574,7 +3663,27 @@ impl Plan {
                 ),
             });
         }
-        out.push(match (self.cars, self.player, l) {
+        if self.neon {
+            out.push(
+                l.pick(
+                    "Binalarda parlayan neon tabelalar",
+                    "Glowing neon signs on the buildings",
+                    "Неонові вивіски на будинках",
+                )
+                .to_string(),
+            );
+        }
+        if self.drift {
+            out.push(
+                l.pick(
+                    "Turuncu bir drift arabasındasın: gaz + direksiyonla kay, Space el freni; uzun kayış puanı katlar, çarparsan o kayış yanar",
+                    "You are in an orange drift car: gas + steering to slide, Space is the handbrake; long slides multiply the points, a crash loses them",
+                    "Ти в помаранчевій дрифт-машині: газ + кермо — ковзай, Space — ручник; довге ковзання множить очки, удар їх спалює",
+                )
+                .to_string(),
+            );
+        }
+        out.push(match (self.cars, self.player && !self.drift, l) {
             (0, _, _) => l.pick("Araba yok", "No cars", "Машин немає").to_string(),
             (n, true, Lang::Tr) => format!(
                 "{n} araba yollarda; birine yaklaşıp E ile (ya da 🚗 Bin) binip sürebilirsin"
@@ -3812,6 +3921,7 @@ impl Plan {
                 parts.push(l.pick("", "night", "нічна"));
             }
             parts.push(match (self.goal, self.base) {
+                _ if self.drift => l.pick("", "drift", "дрифт"),
                 (Some(g), _) if g.ordered => l.pick("", "race", "гонка"),
                 (Some(g), _) if g.reach => l.pick("", "escape", "втеча"),
                 (Some(g), _) if g.collect == 0 && !self.rules.is_empty() => {
@@ -3836,6 +3946,7 @@ impl Plan {
             parts.push("gece");
         }
         parts.push(match (self.goal, self.base) {
+            _ if self.drift => "drift",
             (Some(g), _) if g.ordered => "yarış",
             (Some(g), _) if g.reach => "kaçış",
             (Some(g), _) if g.collect == 0 && !self.rules.is_empty() => "macera",
@@ -3897,6 +4008,9 @@ impl Plan {
             }
             None => s += ",\"goal\":null",
         }
+        if self.neon {
+            s += ",\"neon\":true";
+        }
         s += if self.heli {
             ",\"heli\":true"
         } else {
@@ -3926,6 +4040,9 @@ impl Plan {
         // The story, as the players' rules read it (things placed on the map when it opens).
         if !self.rules.is_empty() {
             let mut text = props;
+            if self.drift {
+                text += "drift\\n";
+            }
             for t in &self.things {
                 text += &format!(
                     "thing {} {} @{} {}{}{}\\n",
@@ -5066,6 +5183,11 @@ mod tests {
                 "Collect 5 gems at night",
             ),
             ("In Rome, police chase me", Some("Rome"), "police chase me"),
+            (
+                "Drift game in Shibuya, Tokyo at night",
+                Some("Shibuya, Tokyo"),
+                "Drift game at night",
+            ),
             // Not places: no capital, or a capital that starts the sentence with no ending.
             (
                 "gece mahallede 3 taş topla",
@@ -5098,6 +5220,37 @@ mod tests {
         let (p, _) = describe_in("Collect 5 gems in Paris at night", None);
         assert_eq!((p.place.as_deref(), p.night), (Some("Paris"), true));
         assert!(!describe("gece 3 taş topla").settings().contains("place"));
+    }
+
+    #[test]
+    fn a_drift_game_is_told_in_three_languages() {
+        for (text, points, place) in [
+            ("Tokyo Shibuya'da gece drift oyunu", 3000, true),
+            ("Tokyo'da drift yapayım, 5000 puanda kazanayım", 5000, true),
+            ("drift arabası süreyim, 8000 drift puanı topla", 8000, false),
+            (
+                "Drift game in Shibuya, Tokyo, at night, in the rain",
+                3000,
+                true,
+            ),
+            ("I want to drift, 5000 points to win", 5000, false),
+            ("Нічний дрифт під дощем", 3000, false),
+        ] {
+            let (p, l) = describe_in(text, None);
+            assert!(p.drift && p.player && p.cars == 0, "{text}: {p:?}");
+            assert_eq!(p.goal.map(|g| g.collect), Some(0), "{text}");
+            assert_eq!(p.rules[0].when, format!("drift >= {points}"), "{text}");
+            assert_eq!(p.place.is_some(), place, "{text}");
+            assert!(p.unknown.is_empty(), "{text}: {:?}", p.unknown);
+            let s = p.settings_in(l);
+            assert!(s.contains("\"script\":\"drift\\nrule drift >= "), "{s}");
+        }
+        let p = describe("neon ışıklı Tokyo'da gece drift");
+        assert!(p.neon && p.settings().contains(",\"neon\":true"));
+        assert!(p.unknown.is_empty(), "{:?}", p.unknown);
+        let p = describe("drift, 10 araba, 2 dakika");
+        assert_eq!((p.cars, p.goal.unwrap().seconds), (10, Some(120.0)));
+        assert!(!describe("araba süreyim").drift);
     }
 
     #[test]

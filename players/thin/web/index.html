@@ -43,6 +43,14 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 .driving #acts button:not(.car):not(.lift){display:none}
 #acts .lift{display:none}
 .flying #acts .lift{display:block}
+.drifting #acts .lift:not(.down){display:block}
+#drift{position:fixed;left:50%;top:22%;transform:translateX(-50%);text-align:center;color:#fff;font:italic 900 clamp(34px,8vmin,64px)/1 system-ui,sans-serif;letter-spacing:-.02em;text-shadow:0 3px 0 #0a101c,0 0 24px rgba(255,106,26,.9);pointer-events:none;z-index:3;white-space:nowrap}
+#drift[hidden]{display:none}
+#drift small{display:block;font-size:.42em;letter-spacing:.14em;color:#ffb37a;margin-bottom:.2em}
+#drift i{color:#ff8a4a}
+#drift.end{animation:drift 1.3s ease-out forwards}
+#drift.lost{color:#ff6a6a}
+@keyframes drift{0%{transform:translateX(-50%) scale(1.25)}20%{transform:translateX(-50%)}70%{opacity:1}100%{opacity:0;transform:translateX(-50%) translateY(-30px)}}
 #acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
 /* Settings, pause and sound, side by side whatever their words are. */
 #corner{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));display:flex;gap:8px;z-index:2}
@@ -443,6 +451,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     gemsOf: (a, b) => pick3(`${a} / ${b} taş`, `${a} / ${b} gems`, `${a} / ${b} камінців`),
     up: pick3('▲ Yüksel', '▲ Up', '▲ Вгору'), down: pick3('▼ Alçal', '▼ Down', '▼ Вниз'),
     drive: pick3('Sür: W/↑ gaz · S/↓ fren, geri · A D/← → direksiyon · Shift hızlı · E in', 'Drive: W/↑ gas · S/↓ brake, reverse · A D/← → steer · Shift faster · E get out', 'Кермуй: W/↑ газ · S/↓ гальмо, назад · A D/← → кермо · Shift швидше · E вийти'),
+    drift: pick3('Drift: W/↑ gaz · A D/← → kaydır · Space el freni · S/↓ fren, geri · Shift hızlı', 'Drift: W/↑ gas · A D/← → slide · Space handbrake · S/↓ brake, reverse · Shift faster', 'Дрифт: W/↑ газ · A D/← → ковзай · Space ручник · S/↓ гальмо, назад · Shift швидше'),
+    handbrake: pick3('🅿 El freni', '🅿 Handbrake', '🅿 Ручник'), crashed: pick3('ÇARPTIN', 'CRASHED', 'УДАР'),
     fly: pick3('Uç: W/↑ ileri · S/↓ geri · A D/← → dön · Space/R yüksel · F/C alçal · Shift hızlı · yere inince E in', 'Fly: W/↑ ahead · S/↓ back · A D/← → turn · Space/R up · F/C down · Shift faster · E gets out once landed', 'Лети: W/↑ вперед · S/↓ назад · A D/← → поворот · Space/R вгору · F/C вниз · Shift швидше · E вийти після посадки'),
     getIn: pick3('Bin', 'Get in', 'Сісти'), getOut: pick3('İn', 'Get out', 'Вийти'),
     pad: pick3('Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler, Select arabaya bin/in', 'Controller connected: left stick walks, a shoulder button runs, right stick turns the camera, A B X Y are the moves, Select gets in or out', 'Геймпад підключено: лівий стік — ходьба, плечова кнопка — біг, правий стік — камера, A B X Y — рухи, Select — сісти/вийти'),
@@ -866,7 +876,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (far >= 0) parts.push(`<span><i style="transform:rotate(${way}rad)">⬆</i> ${Math.round(far)} m</span>`);
         const html = parts.map(p => p.startsWith('<span') ? p : `<span>${p}</span>`).join('');
         if (html !== told) { told = html; box.innerHTML = html; }
-        box.hidden = false;
+        box.hidden = !html;
         if (state > 0 && !over) {
           over = true;
           forgetProgress();   // a game that is over is not gone on with
@@ -949,9 +959,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     car.onpointerdown = e => { e.preventDefault(); window.RR_CAR = 1; };
     car.onkeydown = e => { if (e.code === 'Enter') window.RR_CAR = 1; };
     $('acts').append(car);
-    // Up and down while flying, held.
+    // Up and down while flying, held; in a drift car the first is the handbrake.
+    let up;
     for (const [text, way] of [[L.up, 1], [L.down, -1]]) {
-      const b = document.createElement('button'); b.textContent = text; b.className = 'lift';
+      const b = document.createElement('button'); b.textContent = text; b.className = way > 0 ? 'lift' : 'lift down'; if (way > 0) up = b;
       b.onpointerdown = e => { e.preventDefault(); lifting = way; set(); };
       b.onpointerup = b.onpointercancel = b.onpointerleave = () => { lifting = 0; set(); };
       $('acts').append(b);
@@ -960,7 +971,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     const watchCar = () => {
       const d = window.RR_DRIVE | 0;
       if (d !== drive) {
-        if (d === 2) $('msg').textContent = L.drive;
+        const slides = d === 2 && window.RR_RIDE && RR_RIDE.length > 7;
+        document.body.classList.toggle('drifting', !!slides);
+        up.textContent = slides ? L.handbrake : L.up;
+        if (d === 2) $('msg').textContent = slides ? L.drift : L.drive;
         else if (d === 4) $('msg').textContent = L.fly;
         else if (drive === 2 || drive === 4) $('msg').textContent = hint;
         drive = d; car.hidden = d === 0;
@@ -971,6 +985,29 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       requestAnimationFrame(watchCar);
     };
     watchCar();
+    // The slide going on in a drift car: its points and multiplier, then what it earned.
+    const slide = document.createElement('div'); slide.id = 'drift'; slide.hidden = true; document.body.append(slide);
+    let going = 0, lost = 0;
+    const put = (small, big, cls) => {
+      slide.className = cls; slide.hidden = false; slide.textContent = '';
+      const s = document.createElement('small'); s.textContent = small; slide.append(s, ...big);
+    };
+    const watchSlide = () => {
+      const r = window.RR_RIDE;
+      if (r && r.length > 7) {
+        const pts = Math.round(r[7]), k = r[8];
+        if (pts > 0 && (window.RR_DRIVE | 0) === 2) {
+          const times = document.createElement('i'); times.textContent = k > 1 ? ' ×' + k : '';
+          put('DRIFT', [String(pts), times], ''); going = pts * k;
+        } else if (going) {
+          if (r[9] > lost) put(L.crashed, ['✕'], 'end lost'); else put('DRIFT', ['+' + Math.round(going)], 'end');
+          going = 0;
+        }
+        lost = r[9];
+      }
+      requestAnimationFrame(watchSlide);
+    };
+    watchSlide();
     names.forEach((n, i) => {
       const b = document.createElement('button'), k = document.createElement('kbd');
       k.textContent = i + 1; b.append(k, N(n));
@@ -995,7 +1032,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         [0, 1, 2, 3].forEach(i => { if (down(i) && !held[i] && !window.RR_PAUSE) act(i + 1); held[i] = down(i); });
         if (down(9) && !held[9] && $('end').hidden) pause(!window.RR_PAUSE);
         if (down(8) && !held[8] && !window.RR_PAUSE) window.RR_CAR = 1;
-        if (document.body.classList.contains('flying')) lifting = down(0) ? 1 : down(1) ? -1 : 0;
+        if (document.body.classList.contains('flying') || document.body.classList.contains('drifting')) lifting = down(0) ? 1 : down(1) ? -1 : 0;
         held[8] = down(8);
         held[9] = down(9);
         set();

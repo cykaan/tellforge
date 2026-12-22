@@ -1454,6 +1454,8 @@ struct App {
     /// Seconds till the tyres squeal again, and whether the driven car was rolling and on its
     /// roof (to hear and tell when that starts).
     squeal: f32,
+    /// The drift car was put on the road (see `Script::drift`).
+    drifting: bool,
     rolled: (bool, bool),
     /// The bag and task list last told to the page (it is told again only on a change).
     board: String,
@@ -1732,8 +1734,9 @@ impl App {
             }
             _ => Vec::new(),
         };
+        let drifts = cfg.script.as_deref().is_some_and(rr_play::script::drifts);
         let traffic = match walkers.ground() {
-            Some(g) if cfg.cars > 0 && !road_bits.is_empty() => Some(
+            Some(g) if (cfg.cars > 0 || drifts) && !road_bits.is_empty() => Some(
                 rr_play::traffic::Traffic::new(g, &road_bits, cfg.cars, 0xca75),
             ),
             _ => None,
@@ -2647,6 +2650,7 @@ impl App {
             props_wait,
             knocked_now: 0,
             squeal: 0.0,
+            drifting: false,
             rolled: (false, false),
             board: String::new(),
             streak: None,
@@ -2969,6 +2973,10 @@ impl App {
                     gems: game.total(),
                     gems_taken: game.total() > 0 && game.taken() == game.total(),
                     gathered: game.taken(),
+                    drift: match (self.driving, &mut self.traffic) {
+                        (Some(i), Some((t, _))) => t.earned(i),
+                        _ => 0.0,
+                    },
                     keys: keys_down(),
                     debug: rr_play::debug::on(),
                     walkers: {
@@ -4002,6 +4010,18 @@ impl App {
                     .heli
                     .as_ref()
                     .is_some_and(|(h, ..)| h.near(hero.pos, ground));
+            // A drift game: the character starts in its drift car.
+            if !self.drifting
+                && self.script.as_ref().is_some_and(|s| s.0.drift)
+                && let Some((t, _)) = &mut self.traffic
+            {
+                self.drifting = true;
+                if let Some(i) = t.drift_car(hero.pos) {
+                    t.take(i);
+                    self.driving = Some(i);
+                    log(&format!("rr-drift {:.1?}", t.cars[i].pos));
+                }
+            }
             let up = !self.stumble.down();
             let state = match (self.driving, self.flying, near_heli, near_car) {
                 (Some(_), ..) => 2,
@@ -4085,7 +4105,13 @@ impl App {
             } else if let (Some(i), Some((t, _))) = (self.driving, &mut self.traffic) {
                 let (gas, steer) = rr_play::traffic::whole(input.ahead, input.right);
                 let before = t.cars[i].ride.vel;
+                if let Some(d) = &mut t.cars[i].ride.drift {
+                    d.handbrake = rr_play::lift() > 0.0;
+                }
                 let bumped = t.drive(i, dt, gas, steer, input.run, ground);
+                if t.cars[i].ride.drift.is_some() {
+                    self.debris.0.tyres(&t.cars[i], dt);
+                }
                 // Into a barrel, hard enough: it goes up.
                 if bumped.max(t.cars[i].speed.abs()) >= rr_play::barrels::CAR_SETS_OFF {
                     for b in rr_play::barrels::by_car(&self.built, &t.cars[i]) {
@@ -4159,6 +4185,10 @@ impl App {
                     let at = [c.pos[0], c.y, c.pos[1], c.speed, r.slide, r.roll];
                     let mut v: Vec<f64> = at.iter().map(|&x| f64::from(x)).collect();
                     v.push(f64::from(u8::from(r.wrecked)));
+                    // A drift car: this slide's points, its multiplier, slides lost (for the page).
+                    if let Some(d) = r.drift {
+                        v.extend([d.points, d.times(), d.lost as f32].map(f64::from));
+                    }
                     let _ = js_sys::Reflect::set(
                         &w,
                         &"RR_RIDE".into(),

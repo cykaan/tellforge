@@ -40,8 +40,17 @@ const TRIP: f32 = 3.0;
 const SCRAPE: f32 = 7.0;
 const FALL: f32 = 9.8;
 /// Skid marks kept on the ground (the oldest go first), and how far apart, metres.
-pub const MARKS: usize = 400;
+pub const MARKS: usize = 900;
 const MARK_EVERY: f32 = 0.35;
+/// A drift car: how hard its tyres hold sideways, how fast full lock turns it (radians a second),
+/// how strongly it comes back in line with the way it goes, and how hard it pulls.
+const DRIFT_GRIP: f32 = 9.5;
+const DRIFT_TURN: f32 = 2.1;
+const DRIFT_LINE: f32 = 2.2;
+const DRIFT_GAS: f32 = 9.0;
+/// A slide counts from this fast sideways (metres per second), and ends this long after (seconds).
+const DRIFT_FROM: f32 = 2.5;
+const DRIFT_ENDS: f32 = 0.9;
 /// How near the character must stand to a car's side to get in, metres.
 pub const REACH: f32 = 1.8;
 /// A car is this long and wide, metres (its body; see `car_mesh`).
@@ -93,11 +102,62 @@ pub struct Ride {
     pub wrecked: bool,
     /// Metres gone since the last skid mark.
     marked: f32,
+    /// Set up for drifting: it slides easily, holds a slide on the gas and never rolls over.
+    pub drift: Option<Drift>,
     /// How hurt it is (the hits it took, metres per second, added up; on its roof it is done
     /// for), seconds it has burnt, and whether it has blown up.
     pub damage: f32,
     pub burnt: f32,
     pub blown: bool,
+}
+
+/// A drift car's slide and its points.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Drift {
+    /// Pulled by the player: the back wheels lock and let go.
+    pub handbrake: bool,
+    /// How fast it turns just now (radians a second).
+    turn: f32,
+    /// Which way the camera looks (radians): between where it points and where it goes.
+    view: f32,
+    /// This slide's points so far, how long it has gone on, and how long ago it last slid.
+    pub points: f32,
+    pub time: f32,
+    since: f32,
+    /// Points of the slides that ended well, not yet taken by the game.
+    pub earned: f32,
+    /// Slides lost by running into something.
+    pub lost: u32,
+}
+
+impl Drift {
+    /// Which way it is seen from behind (radians): see `Traffic::camera`.
+    pub fn view(&self) -> f32 {
+        self.view
+    }
+
+    /// What the slide's points are multiplied by: one more every two seconds, five at most.
+    pub fn times(&self) -> f32 {
+        (1.0 + (self.time / 2.0).floor()).min(5.0)
+    }
+
+    /// `dt` seconds on: sliding `side` m/s sideways at `speed`, or run into something (`hit`).
+    fn count(&mut self, dt: f32, side: f32, speed: f32, hit: bool) {
+        if hit && self.points > 0.0 {
+            self.lost += 1;
+            (self.points, self.time) = (0.0, 0.0);
+        } else if side > DRIFT_FROM && speed > 4.0 {
+            self.points += side * speed * dt * 1.5;
+            self.time += dt;
+            self.since = 0.0;
+        } else if self.points > 0.0 {
+            self.since += dt;
+            if self.since > DRIFT_ENDS {
+                self.earned += (self.points * self.times()).round();
+                (self.points, self.time) = (0.0, 0.0);
+            }
+        }
+    }
 }
 
 impl Ride {
@@ -132,7 +192,9 @@ pub struct Traffic {
 const PLAN_CELLS: usize = 2_000;
 
 /// How many colours cars come in (one mesh each).
-pub const PAINTS: usize = 4;
+pub const PAINTS: usize = 5;
+/// The drift car's own colour: no other car has it.
+pub const DRIFT_PAINT: usize = PAINTS - 1;
 
 impl Traffic {
     /// `count` cars on the cells of `ground` that `road` (one bit per cell) says are road.
@@ -196,7 +258,7 @@ impl Traffic {
                 speed: 0.0,
                 way: Vec::new(),
                 next: 0,
-                paint: k % PAINTS,
+                paint: k % DRIFT_PAINT,
                 waited: 0.0,
                 blocked: 0.0,
                 kept: false,
@@ -497,6 +559,67 @@ impl Traffic {
         }
     }
 
+    /// Puts a drift car on the road for the character to drive: on the widest piece of road not too
+    /// far from `at`, facing its longest way. Gives its number (none if there is no room).
+    pub fn drift_car(&mut self, at: [f32; 2]) -> Option<usize> {
+        let r = &self.roads;
+        let on = |x: f32, z: f32| r.cell_of([x, z]).is_some_and(|c| self.wide[c]);
+        let clear = |p: [f32; 2], a: f32, most: f32| {
+            let mut d = 0.0;
+            while d < most && on(p[0] + a.sin() * d, p[1] + a.cos() * d) {
+                d += 1.0;
+            }
+            d
+        };
+        let ways = |n: usize| (0..n).map(move |k| k as f32 * std::f32::consts::TAU / n as f32);
+        // The nearest road decides which stretch: one it can be driven from.
+        let near = |c: &usize| dist(r.centre(*c), at);
+        let home = *self
+            .cells
+            .iter()
+            .min_by(|a, b| near(a).total_cmp(&near(b)))?;
+        let (area, reach) = (self.areas[home], near(&home) + 120.0);
+        let mut best: Option<(f32, [f32; 2], f32)> = None;
+        for &c in &self.cells {
+            let p = r.centre(c);
+            if self.areas[c] != area
+                || dist(p, at) > reach
+                || self.cars.iter().any(|o| dist(o.pos, p) < LENGTH * 2.0)
+            {
+                continue;
+            }
+            // Room round it, and the longest straight ahead with some behind.
+            let room = ways(8).map(|a| clear(p, a, 10.0)).fold(f32::MAX, f32::min);
+            if room < 2.0 {
+                continue;
+            }
+            let (long, yaw) = ways(24)
+                .map(|a| (clear(p, a, 70.0), a))
+                .max_by(|a, b| a.0.total_cmp(&b.0))?;
+            let score = room * 2.0 + long * 0.5 - dist(p, at) * 0.1;
+            if best.is_none_or(|b| score > b.0) {
+                best = Some((score, p, yaw));
+            }
+        }
+        let (_, p, yaw) = best?;
+        let mut car = Car::parked(p, yaw, DRIFT_PAINT);
+        car.y = r.height_at(p).unwrap_or(0.0);
+        car.ride.drift = Some(Drift {
+            view: yaw,
+            ..Drift::default()
+        });
+        self.cars.push(car);
+        Some(self.cars.len() - 1)
+    }
+
+    /// Points of car `i`'s slides that ended well since this was last asked.
+    pub fn earned(&mut self, i: usize) -> f32 {
+        self.cars
+            .get_mut(i)
+            .and_then(|c| c.ride.drift.as_mut())
+            .map_or(0.0, |d| std::mem::take(&mut d.earned))
+    }
+
     /// Drives car `i` `dt` seconds on: `gas` forward (below 0, brake then back), `steer` to the
     /// right (-1 to 1), `fast` for top speed. It stays on `ground` (where people can walk: roads,
     /// squares, open land) and bounces off anything else, and off the other cars. Turning hard
@@ -590,8 +713,24 @@ impl Traffic {
     pub fn camera(&self, i: usize) -> Option<(Vec3, Vec3)> {
         let c = self.cars.get(i)?;
         let at = Vec3::new(c.pos[0], c.y + 1.2, c.pos[1]);
+        // A drift is seen from behind where it goes, lower and nearer, so the slide shows.
+        if let Some(d) = c.ride.drift {
+            let ahead = Vec3::new(d.view.sin(), 0.0, d.view.cos());
+            return Some((at - ahead * 8.2 + Vec3::Y * 2.1, at + ahead * 2.5));
+        }
         let behind = Vec3::new(c.yaw.sin(), 0.0, c.yaw.cos()) * -8.0;
         Some((at + behind + Vec3::Y * 2.6, at))
+    }
+
+    /// Car `i`'s headlights: between them, and the way they point (a little down). None once it is
+    /// wrecked.
+    pub fn beam(&self, i: usize) -> Option<(Vec3, Vec3)> {
+        let c = self.cars.get(i).filter(|c| !c.ride.wrecked)?;
+        let m = c.matrix();
+        Some((
+            m.transform_point3(Vec3::new(0.0, 0.61, LENGTH / 2.0 + 0.1)),
+            m.transform_vector3(Vec3::new(0.0, -0.045, 1.0)).normalize(),
+        ))
     }
 
     /// Where the cars are and how they move (x, z each), for people to keep clear of.
@@ -632,7 +771,7 @@ impl Traffic {
 
     /// How many matrices `instances` may give for one paint at most.
     pub fn most(&self) -> usize {
-        self.cars.len().max(MARKS)
+        (self.cars.len() + 1).max(MARKS)
     }
 }
 
@@ -707,8 +846,15 @@ fn ride_step(
             if f < -0.2 {
                 braking = true;
                 toward(f, 0.0, DRIVE_BRAKE * dt)
+            } else if r.drift.is_some_and(|d| d.handbrake) {
+                toward(f, 0.0, COAST * dt)
             } else {
-                toward(f, top * gas.min(1.0), DRIVE_GAS * dt)
+                let pull = if r.drift.is_some() {
+                    DRIFT_GAS
+                } else {
+                    DRIVE_GAS
+                };
+                toward(f, top * gas.min(1.0), pull * dt)
             }
         } else if gas < -0.1 {
             if f > 0.2 {
@@ -727,7 +873,22 @@ fn ride_step(
         // sideways normally, hard with run).
         let rate = (f / WHEELBASE * STEER).clamp(-most, most)
             / (1.0 + side.abs() / if fast { 18.0 } else { 3.0 });
-        c.yaw -= steer.clamp(-1.0, 1.0) * rate * dt;
+        let turn = match &mut r.drift {
+            None => steer.clamp(-1.0, 1.0) * rate,
+            // Set up for drifting: full lock turns it faster than the tyres turn its way, so the
+            // back comes round; it settles at an angle, held on the gas, and straightens by
+            // itself when let go. (Slowly it turns like any car.)
+            Some(d) => {
+                let angle = side.atan2(f.abs().max(1.0));
+                let most = (f.abs() / WHEELBASE * STEER).min(1.0);
+                let (more, line) = if d.handbrake { (1.35, 0.5) } else { (1.0, 1.0) };
+                let want = steer.clamp(-1.0, 1.0) * DRIFT_TURN * more * f.signum()
+                    + angle * DRIFT_LINE * line;
+                d.turn = toward(d.turn, want * most, dt * 9.0);
+                d.turn
+            }
+        };
+        c.yaw -= turn * dt;
         // The car turned under its motion: what went ahead now goes partly sideways.
         let (s2, co2) = c.yaw.sin_cos();
         let v = [fwd[0] * f + right[0] * side, fwd[1] * f + right[1] * side];
@@ -735,20 +896,21 @@ fn ride_step(
         f = v[0] * fwd2[0] + v[1] * fwd2[1];
         side = v[0] * right2[0] + v[1] * right2[1];
         // The tyres take the sideways part back, as far as they hold; a slide scrubs speed.
-        let held = GRIP * dt;
+        let held = dt
+            * match r.drift {
+                None => GRIP,
+                Some(d) if d.handbrake => DRIFT_GRIP * 0.7,
+                Some(_) => DRIFT_GRIP,
+            };
         let slid = (side.abs() - held).max(0.0);
         side = side.signum() * slid;
         f = toward(f, 0.0, slid.min(4.0) * 0.35 * dt);
-        r.lean = toward(
-            r.lean,
-            (-steer * f * rate * 0.004).clamp(-0.08, 0.08),
-            dt * 0.6,
-        );
+        r.lean = toward(r.lean, (-turn * f * 0.004).clamp(-0.08, 0.08), dt * 0.6);
         r.vel = [
             fwd2[0] * f + right2[0] * side,
             fwd2[1] * f + right2[1] * side,
         ];
-        if side.abs() > ROLL_SLIDE {
+        if side.abs() > ROLL_SLIDE && r.drift.is_none() {
             start_roll(r, side);
         }
     } else {
@@ -822,7 +984,7 @@ fn ride_step(
                 r.vy = 0.0;
                 r.air = false;
                 // Landing hard while sliding trips it over.
-                if r.slide > TRIP && hit > 0.0 && !r.rolling() {
+                if r.slide > TRIP && hit > 0.0 && !r.rolling() && r.drift.is_none() {
                     start_roll(r, side);
                 }
             }
@@ -869,7 +1031,7 @@ fn ride_step(
         // trips it over.
         let sp = r.vel[0].hypot(r.vel[1]);
         hit = sp;
-        if r.slide > TRIP && !r.rolling() && !r.wrecked {
+        if r.slide > TRIP && !r.rolling() && !r.wrecked && r.drift.is_none() {
             start_roll(r, side);
             r.vel = [-r.vel[0] * 0.2, -r.vel[1] * 0.2];
         } else {
@@ -877,8 +1039,19 @@ fn ride_step(
         }
     }
     c.speed = r.vel[0] * c.yaw.sin() + r.vel[1] * c.yaw.cos();
-    // Hard knocks hurt it; on its roof it is done for.
-    if hit > 4.0 {
+    // A slide's points; the camera comes round to where it goes.
+    if let Some(d) = &mut r.drift {
+        let sp = r.vel[0].hypot(r.vel[1]);
+        d.count(dt, r.slide, sp, hit > 2.0);
+        let goes = if sp > 2.0 && c.speed > 0.0 {
+            c.yaw + turn_to(c.yaw, r.vel[0].atan2(r.vel[1])) * 0.75
+        } else {
+            c.yaw
+        };
+        d.view += turn_to(d.view, goes) * (dt * 5.0).min(1.0);
+    }
+    // Hard knocks hurt it (a drift car only loses its slide); on its roof it is done for.
+    if hit > 4.0 && r.drift.is_none() {
         r.damage += hit;
     }
     if r.wrecked {
@@ -908,7 +1081,7 @@ fn start_roll(r: &mut Ride, side: f32) {
 pub fn mark_mesh() -> Vec<f32> {
     let mut v = Vec::new();
     for c in crate::effects::cube([0.02, 0.02, 0.02]).as_chunks::<9>().0 {
-        v.extend((Vec3::new(c[0], c[1], c[2]) * Vec3::new(0.24, 0.01, 0.5)).to_array());
+        v.extend((Vec3::new(c[0], c[1], c[2]) * Vec3::new(0.24, 0.01, 0.72)).to_array());
         v.extend_from_slice(&c[3..9]);
     }
     v
@@ -917,6 +1090,7 @@ pub fn mark_mesh() -> Vec<f32> {
 /// The meshes `instances` draws, by paint: the cars', then the skid marks'.
 pub fn meshes() -> Vec<Vec<f32>> {
     let mut m: Vec<Vec<f32>> = COLOURS.iter().map(|p| car_mesh(*p)).collect();
+    drift_kit(&mut m[DRIFT_PAINT]);
     m.push(mark_mesh());
     m
 }
@@ -938,7 +1112,33 @@ pub const COLOURS: [[f32; 3]; PAINTS] = [
     [0.08, 0.18, 0.45], // blue
     [0.75, 0.75, 0.72], // white
     [0.06, 0.06, 0.07], // black
+    [1.0, 0.17, 0.015], // the drift car's orange
 ];
+
+/// What makes a car a drift car: a wing over the boot, black stripes, skirts, and a glow under it.
+fn drift_kit(v: &mut Vec<f32>) {
+    const BLACK: [f32; 3] = [0.03, 0.03, 0.035];
+    const GLOW: [f32; 3] = [0.1, 1.5, 2.2];
+    let l = LENGTH / 2.0;
+    let mut piece = |size: [f32; 3], mid: [f32; 3], colour: [f32; 3]| {
+        for c in crate::effects::cube(colour).as_chunks::<9>().0 {
+            let at = Vec3::new(c[0], c[1], c[2]) * Vec3::from(size) + Vec3::from(mid);
+            v.extend(at.to_array());
+            v.extend_from_slice(&c[3..9]);
+        }
+    };
+    piece([1.62, 0.045, 0.34], [0.0, 1.27, -l + 0.16], BLACK);
+    for x in [-1.0f32, 1.0] {
+        piece([0.04, 0.24, 0.4], [x * 0.81, 1.24, -l + 0.16], BLACK);
+        piece([0.05, 0.36, 0.12], [x * 0.5, 1.08, -l + 0.22], BLACK);
+        // Stripes along the bonnet and the roof; skirts, with the glow behind them.
+        piece([0.16, 0.02, 0.86], [x * 0.17, 0.885, 0.7 * l], BLACK);
+        piece([0.16, 0.02, 1.02], [x * 0.17, 1.49, -0.175 * l], BLACK);
+        piece([0.06, 0.12, 1.75], [x * 0.88, 0.24, 0.0], BLACK);
+        piece([0.05, 0.04, 1.7], [x * 0.8, 0.16, 0.0], GLOW);
+    }
+    piece([1.5, 0.05, 0.2], [0.0, 0.29, l + 0.02], BLACK);
+}
 
 /// A car facing +z, standing on y = 0: a body with a bonnet and a boot, a cabin of glass between
 /// painted pillars, wheels with hubs in dark arches, mirrors, and lights that glow (colours above
@@ -1441,6 +1641,61 @@ mod tests {
         assert_eq!(whole(0.0, 0.0), (0.0, 0.0));
         let (g, s) = whole(0.4, -0.2);
         assert!((g - 0.4472).abs() < 1e-3 && (s + 0.2236).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_drift_car_holds_a_slide_earns_points_and_loses_them_in_a_crash() {
+        let g = field(false);
+        let mut t = driven(&g, [100.0, 60.0]);
+        t.cars[0].ride.drift = Some(Drift::default());
+        for _ in 0..40 {
+            t.drive(0, 0.05, 1.0, 0.0, false, &g);
+        }
+        assert!(t.cars[0].ride.slide < 0.5);
+        // Full lock on the gas: it slides at an angle and keeps on, never rolling over.
+        let (mut least, mut most) = (f32::MAX, 0.0f32);
+        for k in 0..120 {
+            t.drive(0, 0.05, 1.0, 1.0, false, &g);
+            let r = &t.cars[0].ride;
+            assert!(!r.rolling() && !r.wrecked);
+            let sp = r.vel[0].hypot(r.vel[1]);
+            let angle = (r.slide / sp.max(0.1)).asin().to_degrees();
+            if k > 30 {
+                (least, most) = (least.min(angle), most.max(angle));
+                assert!(sp > 5.0, "too slow: {sp}");
+            }
+        }
+        assert!(least > 15.0 && most < 70.0, "{least} to {most} degrees");
+        let d = t.cars[0].ride.drift.unwrap();
+        assert!(d.points > 100.0 && d.times() >= 3.0, "{d:?}");
+        assert_eq!(t.earned(0), 0.0, "not before the slide ends");
+        // Let go: it straightens, and the points are its own, once.
+        for _ in 0..50 {
+            t.drive(0, 0.05, 0.4, 0.0, false, &g);
+        }
+        assert!(t.cars[0].ride.slide < 0.5);
+        assert!(t.earned(0) > 300.0 && t.earned(0) == 0.0);
+        // Into something while sliding: this slide is lost.
+        let mut d = Drift {
+            points: 50.0,
+            ..Drift::default()
+        };
+        d.count(0.1, 5.0, 10.0, true);
+        assert_eq!((d.points, d.earned, d.lost), (0.0, 0.0, 1));
+    }
+
+    #[test]
+    fn a_drift_car_starts_on_the_road_facing_along_it() {
+        let (g, bits) = town();
+        let mut t = Traffic::new(&g, &bits, 0, 5);
+        let i = t.drift_car([45.0, 30.0]).unwrap();
+        t.take(i);
+        let (c, start) = (&t.cars[i], t.cars[i].pos);
+        assert!(t.roads.walkable(t.roads.cell_of(c.pos).unwrap()) && c.paint == DRIFT_PAINT);
+        for _ in 0..50 {
+            t.drive(i, 0.05, 1.0, 0.0, false, &g);
+        }
+        assert!(dist(t.cars[i].pos, start) > 15.0);
     }
 
     #[test]
