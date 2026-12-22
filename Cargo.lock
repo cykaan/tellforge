@@ -4656,6 +4656,7 @@ dependencies = [
 name = "rr-webgl"
 version = "0.0.1"
 dependencies = [
+ "bytemuck",
  "glam 0.33.12",
  "js-sys",
  "rr-audio",

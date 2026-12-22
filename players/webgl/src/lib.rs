@@ -956,10 +956,8 @@ fn picture(gl: &GL, w: i32, h: i32) -> Result<(WebGlFramebuffer, WebGlTexture), 
     Ok((fbo, tex))
 }
 
-/// After the picture is drawn (glow, shade in corners): the picture is drawn off screen, with its
-/// depth; what glows in it is taken out small, blurred and laid back over it, and its corners
-/// shaded, on the screen.
-struct Post {
+/// The pictures the scene goes through, as large as it is drawn: made anew when that changes.
+struct Pictures {
     /// Where the scene is drawn (several samples a pixel when edges are smoothed).
     scene: WebGlFramebuffer,
     /// The scene's picture and depth (the samples blended into them first, when there are
@@ -968,35 +966,19 @@ struct Post {
     pic: WebGlTexture,
     size: [i32; 2],
     /// Glow: two small pictures (a quarter as wide and high), blurred from one to the other.
-    glow: bool,
     small: [(WebGlFramebuffer, WebGlTexture); 2],
     small_size: [i32; 2],
-    bright: WebGlProgram,
-    bright_texel: WebGlUniformLocation,
-    blur: WebGlProgram,
-    blur_step: WebGlUniformLocation,
-    /// Shade in corners: how shut in each pixel is, half as wide and high.
-    /// (blurred into the second picture and back, across and down).
-    ao: Option<(WebGlFramebuffer, WebGlTexture, WebGlProgram)>,
-    ao_blur: (WebGlFramebuffer, WebGlTexture),
+    /// Shade in corners: how shut in each pixel is, half as wide and high (blurred into the
+    /// second picture and back, across and down).
+    ao: [(WebGlFramebuffer, WebGlTexture); 2],
     ao_size: [i32; 2],
     depth: WebGlTexture,
-    compose: WebGlProgram,
-    /// Motion blur: whether, and where its per-frame settings go.
-    smear: bool,
-    reproj: WebGlUniformLocation,
-    smear_k: WebGlUniformLocation,
+    /// The samples' own storage.
+    samples: Vec<web_sys::WebGlRenderbuffer>,
 }
 
-impl Post {
-    fn new(
-        gl: &GL,
-        [w, h]: [i32; 2],
-        smooth: bool,
-        glow: bool,
-        ao: bool,
-        smear: bool,
-    ) -> Result<Post, JsValue> {
+impl Pictures {
+    fn new(gl: &GL, [w, h]: [i32; 2], samples: i32) -> Result<Pictures, JsValue> {
         let (resolve, pic) = picture(gl, w, h)?;
         // The depth, as a texture the shade in corners reads.
         let depth = gl.create_texture().ok_or("no texture")?;
@@ -1018,14 +1000,7 @@ impl Post {
             Some(&depth),
             0,
         );
-        let samples = if smooth {
-            gl.get_parameter(GL::MAX_SAMPLES)?
-                .as_f64()
-                .unwrap_or(0.0)
-                .min(4.0) as i32
-        } else {
-            0
-        };
+        let mut kept = Vec::new();
         let (scene, resolve) = if samples > 1 {
             let scene = gl.create_framebuffer().ok_or("no framebuffer")?;
             gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&scene));
@@ -1037,6 +1012,7 @@ impl Post {
                 gl.bind_renderbuffer(GL::RENDERBUFFER, Some(&rb));
                 gl.renderbuffer_storage_multisample(GL::RENDERBUFFER, samples, format, w, h);
                 gl.framebuffer_renderbuffer(GL::FRAMEBUFFER, at, GL::RENDERBUFFER, Some(&rb));
+                kept.push(rb);
             }
             (scene, Some(resolve))
         } else {
@@ -1052,18 +1028,93 @@ impl Post {
             picture(gl, small_size[0], small_size[1])?,
         ];
         let ao_size = [(w / 2).max(1), (h / 2).max(1)];
-        let (ao_fbo, ao_tex) = picture(gl, ao_size[0], ao_size[1])?;
-        let ao_blur = picture(gl, ao_size[0], ao_size[1])?;
+        let ao = [
+            picture(gl, ao_size[0], ao_size[1])?,
+            picture(gl, ao_size[0], ao_size[1])?,
+        ];
         // Until something is drawn into them, they add no glow and shade nothing.
         gl.clear_color(0.0, 0.0, 0.0, 1.0);
         for f in [&small[0].0, &small[1].0] {
             gl.bind_framebuffer(GL::FRAMEBUFFER, Some(f));
             gl.clear(GL::COLOR_BUFFER_BIT);
         }
-        gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&ao_fbo));
+        gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&ao[0].0));
         gl.clear_color(1.0, 1.0, 1.0, 1.0);
         gl.clear(GL::COLOR_BUFFER_BIT);
+        gl.clear_color(0.0, 0.0, 0.0, 1.0);
         gl.bind_framebuffer(GL::FRAMEBUFFER, None);
+        gl.bind_texture(GL::TEXTURE_2D, None);
+        Ok(Pictures {
+            scene,
+            resolve,
+            pic,
+            size: [w, h],
+            small,
+            small_size,
+            ao,
+            ao_size,
+            depth,
+            samples: kept,
+        })
+    }
+
+    fn free(self, gl: &GL) {
+        gl.delete_framebuffer(Some(&self.scene));
+        gl.delete_framebuffer(self.resolve.as_ref());
+        gl.delete_texture(Some(&self.pic));
+        gl.delete_texture(Some(&self.depth));
+        for (f, t) in self.small.iter().chain(&self.ao) {
+            gl.delete_framebuffer(Some(f));
+            gl.delete_texture(Some(t));
+        }
+        for r in &self.samples {
+            gl.delete_renderbuffer(Some(r));
+        }
+    }
+}
+
+/// After the picture is drawn (glow, shade in corners): the picture is drawn off screen, with its
+/// depth; what glows in it is taken out small, blurred and laid back over it, and its corners
+/// shaded, on the screen.
+struct Post {
+    at: Pictures,
+    /// The most samples a pixel (0: edges are not smoothed).
+    most: i32,
+    glow: bool,
+    bright: WebGlProgram,
+    bright_texel: WebGlUniformLocation,
+    blur: WebGlProgram,
+    blur_step: WebGlUniformLocation,
+    /// Shade in corners: its program, and how large a metre is in the picture.
+    ao: Option<(WebGlProgram, WebGlUniformLocation)>,
+    /// Whether corners are shaded just now (see `rr_play::pace`).
+    corners: bool,
+    compose: WebGlProgram,
+    shade: WebGlUniformLocation,
+    /// Motion blur: whether, and where its per-frame settings go.
+    smear: bool,
+    reproj: WebGlUniformLocation,
+    smear_k: WebGlUniformLocation,
+}
+
+impl Post {
+    fn new(
+        gl: &GL,
+        size: [i32; 2],
+        smooth: bool,
+        glow: bool,
+        ao: bool,
+        smear: bool,
+    ) -> Result<Post, JsValue> {
+        let most = if smooth {
+            gl.get_parameter(GL::MAX_SAMPLES)?
+                .as_f64()
+                .unwrap_or(0.0)
+                .min(4.0) as i32
+        } else {
+            0
+        };
+        let at = Pictures::new(gl, size, most)?;
         let bright = program(gl, FULL_VS, BRIGHT_FS)?;
         let blur = program(gl, FULL_VS, BLUR_FS)?;
         let compose = program(gl, FULL_VS, COMPOSE_FS)?;
@@ -1087,60 +1138,77 @@ impl Post {
             0.0
         };
         gl.uniform1f(Some(&uniform(gl, &compose, "strength")?), strength);
-        let shade = if ao { rr_play::light::AO_STRENGTH } else { 0.0 };
-        gl.uniform1f(Some(&uniform(gl, &compose, "shade")?), shade);
+        let shade = uniform(gl, &compose, "shade")?;
         let ao = if ao {
             let prog = program(gl, FULL_VS, AO_FS)?;
             gl.use_program(Some(&prog));
             gl.uniform1f(Some(&uniform(gl, &prog, "bias")?), rr_play::light::AO_BIAS);
-            // The camera sees 0.8 rad from top to bottom.
-            gl.uniform1f(
-                Some(&uniform(gl, &prog, "focal")?),
-                h as f32 * 0.5 / 0.4f32.tan(),
-            );
+            let focal = uniform(gl, &prog, "focal")?;
             let [r0, r1] = rr_play::light::AO_REACH;
             gl.uniform2f(Some(&uniform(gl, &prog, "reach")?), r0, r1);
             let [f0, f1] = rr_play::light::AO_FADE;
             gl.uniform2f(Some(&uniform(gl, &prog, "fade")?), f0, f1);
-            Some((ao_fbo, ao_tex, prog))
+            Some((prog, focal))
         } else {
-            gl.delete_framebuffer(Some(&ao_fbo));
-            gl.delete_texture(Some(&ao_tex));
             None
         };
-        Ok(Post {
-            scene,
-            resolve,
-            pic,
-            size: [w, h],
+        let p = Post {
+            at,
+            most,
             glow,
-            small,
-            small_size,
             bright_texel: uniform(gl, &bright, "texel")?,
             bright,
             blur_step: uniform(gl, &blur, "step_")?,
             blur,
+            corners: ao.is_some(),
             ao,
-            ao_size,
-            ao_blur,
-            depth,
             compose,
+            shade,
             smear,
             reproj,
             smear_k,
-        })
+        };
+        p.tell_size(gl);
+        Ok(p)
+    }
+
+    /// Tells the programs what depends on the picture's size.
+    fn tell_size(&self, gl: &GL) {
+        if let Some((prog, focal)) = &self.ao {
+            gl.use_program(Some(prog));
+            // The camera sees 0.8 rad from top to bottom.
+            gl.uniform1f(Some(focal), self.at.size[1] as f32 * 0.5 / 0.4f32.tan());
+        }
+        gl.use_program(Some(&self.compose));
+        let k = if self.corners {
+            rr_play::light::AO_STRENGTH
+        } else {
+            0.0
+        };
+        gl.uniform1f(Some(&self.shade), k);
+    }
+
+    /// Draws at another size from now on, more or less plainly. The old pictures stay if the new
+    /// ones cannot be made.
+    fn refit(&mut self, gl: &GL, size: [i32; 2], level: rr_play::pace::Level) {
+        let Ok(new) = Pictures::new(gl, size, level.samples.min(self.most)) else {
+            return;
+        };
+        std::mem::replace(&mut self.at, new).free(gl);
+        self.corners = self.ao.is_some() && level.corners;
+        self.tell_size(gl);
     }
 
     /// After the scene is drawn into `scene`: its corners shaded, its glow, and smeared as the
     /// camera moved (`reproj`, the share of it `smear_k`), onto the screen.
     fn finish(&self, gl: &GL, reproj: Mat4, smear_k: f32) {
-        let [w, h] = self.size;
-        let [sw, sh] = self.small_size;
-        if let Some(r) = &self.resolve {
-            gl.bind_framebuffer(GL::READ_FRAMEBUFFER, Some(&self.scene));
+        let [w, h] = self.at.size;
+        let [sw, sh] = self.at.small_size;
+        if let Some(r) = &self.at.resolve {
+            gl.bind_framebuffer(GL::READ_FRAMEBUFFER, Some(&self.at.scene));
             gl.bind_framebuffer(GL::DRAW_FRAMEBUFFER, Some(r));
             let what = GL::COLOR_BUFFER_BIT
-                | if self.ao.is_some() || self.smear {
+                | if self.corners || self.smear {
                     GL::DEPTH_BUFFER_BIT
                 } else {
                     0
@@ -1151,37 +1219,37 @@ impl Post {
         gl.depth_mask(false);
         gl.active_texture(GL::TEXTURE0);
         // How shut in each pixel is.
-        if let Some((fbo, tex, prog)) = &self.ao {
-            let [aw, ah] = self.ao_size;
-            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(fbo));
+        if let (Some((prog, _)), true) = (&self.ao, self.corners) {
+            let [aw, ah] = self.at.ao_size;
+            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.at.ao[0].0));
             gl.viewport(0, 0, aw, ah);
             gl.use_program(Some(prog));
-            gl.bind_texture(GL::TEXTURE_2D, Some(&self.depth));
+            gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.depth));
             gl.draw_arrays(GL::TRIANGLES, 0, 3);
             // Blurred across and down, so the ways each pixel looked blend into one shade.
             gl.use_program(Some(&self.blur));
-            let pics = [(fbo, tex), (&self.ao_blur.0, &self.ao_blur.1)];
+            let pics = &self.at.ao;
             for (from, to, d) in [(0, 1, [1.0f32, 0.0]), (1, 0, [0.0, 1.0])] {
-                gl.bind_framebuffer(GL::FRAMEBUFFER, Some(pics[to].0));
-                gl.bind_texture(GL::TEXTURE_2D, Some(pics[from].1));
+                gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&pics[to].0));
+                gl.bind_texture(GL::TEXTURE_2D, Some(&pics[from].1));
                 gl.uniform2f(Some(&self.blur_step), d[0] / aw as f32, d[1] / ah as f32);
                 gl.draw_arrays(GL::TRIANGLES, 0, 3);
             }
         }
         if self.glow {
             // What glows, small.
-            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.small[0].0));
+            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.at.small[0].0));
             gl.viewport(0, 0, sw, sh);
             gl.use_program(Some(&self.bright));
             gl.uniform2f(Some(&self.bright_texel), 1.0 / w as f32, 1.0 / h as f32);
-            gl.bind_texture(GL::TEXTURE_2D, Some(&self.pic));
+            gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.pic));
             gl.draw_arrays(GL::TRIANGLES, 0, 3);
             // Blurred across and down, twice (wider each time).
             gl.use_program(Some(&self.blur));
             for spread in [1.0f32, 2.0] {
                 for (from, to, d) in [(0, 1, [1.0f32, 0.0]), (1, 0, [0.0, 1.0])] {
-                    gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.small[to].0));
-                    gl.bind_texture(GL::TEXTURE_2D, Some(&self.small[from].1));
+                    gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.at.small[to].0));
+                    gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.small[from].1));
                     gl.uniform2f(
                         Some(&self.blur_step),
                         d[0] * spread / sw as f32,
@@ -1197,13 +1265,13 @@ impl Post {
         gl.use_program(Some(&self.compose));
         gl.uniform_matrix4fv_with_f32_array(Some(&self.reproj), false, &reproj.to_cols_array());
         gl.uniform1f(Some(&self.smear_k), if self.smear { smear_k } else { 0.0 });
-        gl.bind_texture(GL::TEXTURE_2D, Some(&self.pic));
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.pic));
         gl.active_texture(GL::TEXTURE3);
-        gl.bind_texture(GL::TEXTURE_2D, Some(&self.depth));
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.depth));
         gl.active_texture(GL::TEXTURE1);
-        gl.bind_texture(GL::TEXTURE_2D, Some(&self.small[0].1));
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.small[0].1));
         gl.active_texture(GL::TEXTURE2);
-        gl.bind_texture(GL::TEXTURE_2D, self.ao.as_ref().map(|a| &a.1));
+        gl.bind_texture(GL::TEXTURE_2D, Some(&self.at.ao[0].1));
         gl.draw_arrays(GL::TRIANGLES, 0, 3);
         gl.bind_texture(GL::TEXTURE_2D, None);
         gl.active_texture(GL::TEXTURE1);
@@ -1250,6 +1318,8 @@ struct Part {
     vbuf: WebGlBuffer,
     inst: WebGlBuffer,
     count: i32,
+    /// Its layout for drawing, made at its first draw (see `bind_part`).
+    vao: std::cell::OnceCell<web_sys::WebGlVertexArrayObject>,
 }
 
 /// The falling boxes: the physics world and one mesh drawn for every box.
@@ -1265,6 +1335,15 @@ struct App {
     gl: GL,
     width: u32,
     height: u32,
+    canvas: web_sys::HtmlCanvasElement,
+    /// How finely this machine draws smoothly, the level drawn at, frames so far, and how long
+    /// the last one took the processor (ms).
+    pace: rr_play::pace::Pace,
+    level: usize,
+    fitted: u32,
+    /// The sun's far view its shadow map was last drawn in.
+    far_sun: Option<Mat4>,
+    worked: f64,
     main: Shading,
     shadow: Shadow,
     /// Glow and shade in corners: the picture drawn off screen first (none when both are off,
@@ -1477,6 +1556,27 @@ fn upload(gl: &GL, target: u32, data: &[f32], usage: u32) -> Result<WebGlBuffer,
     Ok(b)
 }
 
+/// New contents for the start of the bound buffer, straight from memory (no copy left behind for
+/// the browser to clear away).
+fn refill(gl: &GL, data: &[f32]) {
+    gl.buffer_sub_data_with_i32_and_u8_array(GL::ARRAY_BUFFER, 0, bytemuck::cast_slice(data));
+}
+
+/// A part's vertices and its copies' matrices, ready to draw: how they are laid out is told once
+/// and kept (a vertex array), not sixteen calls each time.
+fn bind_part(gl: &GL, part: &Part) {
+    if let Some(v) = part.vao.get() {
+        gl.bind_vertex_array(Some(v));
+        return;
+    }
+    let v = gl.create_vertex_array();
+    gl.bind_vertex_array(v.as_ref());
+    lay_out(gl, &part.vbuf, Some(&part.inst), 0);
+    if let Some(v) = v {
+        let _ = part.vao.set(v);
+    }
+}
+
 /// Vertex layout: position, normal, colour (9 floats) from `vbuf`, model matrix per robot from
 /// `inst` (or one fixed identity matrix for the map).
 fn bind(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>) {
@@ -1485,6 +1585,11 @@ fn bind(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>) {
 
 /// As `bind`, with the matrices starting at the `first`-th one.
 fn bind_from(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>, first: usize) {
+    gl.bind_vertex_array(None);
+    lay_out(gl, vbuf, inst, first);
+}
+
+fn lay_out(gl: &GL, vbuf: &WebGlBuffer, inst: Option<&WebGlBuffer>, first: usize) {
     gl.bind_buffer(GL::ARRAY_BUFFER, Some(vbuf));
     for (loc, off) in [(0, 0), (1, 12), (2, 24)] {
         gl.enable_vertex_attrib_array(loc);
@@ -1537,6 +1642,9 @@ impl App {
         // is not needed.
         let post = cfg.glow || cfg.ao || cfg.blur;
         js_sys::Reflect::set(&opts, &"antialias".into(), &(cfg.smooth && !post).into())?;
+        // The strong graphics card, where there are two; and a picture nothing shows through.
+        js_sys::Reflect::set(&opts, &"powerPreference".into(), &"high-performance".into())?;
+        js_sys::Reflect::set(&opts, &"alpha".into(), &false.into())?;
         let gl: GL = canvas
             .get_context_with_context_options("webgl2", &opts)?
             .ok_or("WebGL2 is not available")?
@@ -1710,6 +1818,7 @@ impl App {
                             &vec![0.0; t.most().max(1) * 16],
                             GL::DYNAMIC_DRAW,
                         )?,
+                        vao: Default::default(),
                     });
                 }
                 Some((t, meshes))
@@ -1756,6 +1865,7 @@ impl App {
                                 count: (v.len() / 9) as i32,
                                 vbuf: upload(&gl, GL::ARRAY_BUFFER, &v, GL::STATIC_DRAW)?,
                                 inst: upload(&gl, GL::ARRAY_BUFFER, &[0.0; 16], GL::DYNAMIC_DRAW)?,
+                                vao: Default::default(),
                             })
                         };
                         Some((
@@ -1788,6 +1898,7 @@ impl App {
                         &vec![0.0; n.max(1) * 16],
                         GL::DYNAMIC_DRAW,
                     )?,
+                    vao: Default::default(),
                 })
             };
             model.parts.iter().map(part).collect()
@@ -1845,6 +1956,7 @@ impl App {
                         &vec![0.0; count * 16],
                         GL::DYNAMIC_DRAW,
                     )?,
+                    vao: Default::default(),
                 };
                 Some(Boxes {
                     world,
@@ -2026,6 +2138,7 @@ impl App {
                     &vec![0.0; most.max(1) * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
+                vao: Default::default(),
             })
         };
         let flake_mesh = mesh(
@@ -2043,6 +2156,7 @@ impl App {
                 count: (post.len() / 9) as i32,
                 vbuf: upload(&gl, GL::ARRAY_BUFFER, &post, GL::STATIC_DRAW)?,
                 inst: upload(&gl, GL::ARRAY_BUFFER, &m, GL::STATIC_DRAW)?,
+                vao: Default::default(),
             };
             Some((lamps, part))
         } else {
@@ -2060,6 +2174,7 @@ impl App {
                     &vec![0.0; rr_play::debris::ROOM * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
+                vao: Default::default(),
             });
         }
         let rain = match cfg.weather {
@@ -2096,6 +2211,7 @@ impl App {
                     &vec![0.0; (mark_cap * rr_play::MARK_PARTS + 1) * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
+                vao: Default::default(),
             })
         } else {
             None
@@ -2133,6 +2249,7 @@ impl App {
                         &vec![0.0; game.total().max(1) * 16],
                         GL::DYNAMIC_DRAW,
                     )?,
+                    vao: Default::default(),
                 };
                 Some((game, part))
             }
@@ -2237,6 +2354,7 @@ impl App {
                     count: (v.len() / 9) as i32,
                     vbuf: upload(&gl, GL::ARRAY_BUFFER, &v, GL::STATIC_DRAW)?,
                     inst: upload(&gl, GL::ARRAY_BUFFER, &[0.0f32; 16], GL::DYNAMIC_DRAW)?,
+                    vao: Default::default(),
                 },
             ));
         }
@@ -2304,6 +2422,7 @@ impl App {
                                 &vec![0.0; most.max(1) * 16],
                                 GL::DYNAMIC_DRAW,
                             )?,
+                            vao: Default::default(),
                         })
                     };
                     Some((
@@ -2354,6 +2473,7 @@ impl App {
                     &vec![0.0; BUILT_MOST * 16],
                     GL::DYNAMIC_DRAW,
                 )?,
+                vao: Default::default(),
             })
         };
         let lprog = program(&gl, LID_VS, LID_FS)?;
@@ -2382,6 +2502,7 @@ impl App {
                 &Mat4::IDENTITY.to_cols_array(),
                 GL::STATIC_DRAW,
             )?,
+            vao: Default::default(),
         };
         let built_parts = [
             built_part(rr_play::built::WALL)?,
@@ -2392,6 +2513,12 @@ impl App {
             gl,
             width,
             height,
+            canvas,
+            pace: rr_play::pace::Pace::default(),
+            fitted: 0,
+            far_sun: None,
+            worked: 0.0,
+            level: 0,
             main,
             shadow,
             post,
@@ -2503,11 +2630,7 @@ impl App {
         if let Some((h, body, rotor)) = &self.heli {
             for (part, m) in [(body, h.body()), (rotor, h.rotor())] {
                 gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-                gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    GL::ARRAY_BUFFER,
-                    0,
-                    &js_sys::Float32Array::from(&m[..]),
-                );
+                refill(gl, &m[..]);
             }
         }
         for (kind, part) in self.debris.1.iter().enumerate() {
@@ -2515,11 +2638,7 @@ impl App {
             self.debris.0.instances(kind, &mut self.mats);
             if !self.mats.is_empty() {
                 gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-                gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    GL::ARRAY_BUFFER,
-                    0,
-                    &js_sys::Float32Array::from(self.mats.as_slice()),
-                );
+                refill(gl, self.mats.as_slice());
             }
         }
         // Lamps knocked over move as they fall.
@@ -2529,11 +2648,7 @@ impl App {
             self.mats.clear();
             lamps.instances(&mut self.mats);
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-            gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(self.mats.as_slice()),
-            );
+            refill(gl, self.mats.as_slice());
         }
         if let Some((t, meshes)) = &self.traffic {
             for (paint, mesh) in meshes.iter().enumerate() {
@@ -2541,11 +2656,7 @@ impl App {
                 t.instances(paint, &mut self.mats);
                 if !self.mats.is_empty() {
                     gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
-                    gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                        GL::ARRAY_BUFFER,
-                        0,
-                        &js_sys::Float32Array::from(self.mats.as_slice()),
-                    );
+                    refill(gl, self.mats.as_slice());
                 }
             }
         }
@@ -2560,21 +2671,13 @@ impl App {
             }
             self.mark_count = self.mats.len() / 16;
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-            gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(self.mats.as_slice()),
-            );
+            refill(gl, self.mats.as_slice());
         }
         for part in &self.parts {
             self.mats.clear();
             self.walkers.instances(part.node, &mut self.mats);
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-            gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(self.mats.as_slice()),
-            );
+            refill(gl, self.mats.as_slice());
         }
         if let Some((hero, ground, parts)) = &self.hero {
             // On foot (not down, not swimming) its feet go onto sloping ground.
@@ -2602,11 +2705,7 @@ impl App {
                 }
                 .to_cols_array();
                 gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-                gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    GL::ARRAY_BUFFER,
-                    0,
-                    &js_sys::Float32Array::from(&m[..]),
-                );
+                refill(gl, &m[..]);
             }
         }
         #[cfg(feature = "physics")]
@@ -2621,11 +2720,7 @@ impl App {
                 self.mats.extend(m.to_cols_array());
             }
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&b.mesh.inst));
-            gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(self.mats.as_slice()),
-            );
+            refill(gl, self.mats.as_slice());
         }
     }
 
@@ -2662,7 +2757,7 @@ impl App {
         let (near, all) = (self.walkers.shaded(), self.walkers.drawn());
         for (part, plain) in self.parts.iter().zip(&self.plain) {
             if near > 0 {
-                bind(gl, &part.vbuf, Some(&part.inst));
+                bind_part(gl, part);
                 self.drew(part.count as u64 * near as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, near as i32);
             }
@@ -2678,7 +2773,7 @@ impl App {
             && (now() / 100.0) as i64 % 2 == 0;
         if let (Some((_, _, parts)), false) = (&self.hero, blink) {
             for part in parts {
-                bind(gl, &part.vbuf, Some(&part.inst));
+                bind_part(gl, part);
                 self.drew(part.count as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
             }
@@ -2686,53 +2781,53 @@ impl App {
         if let Some((game, part)) = &self.game
             && game.left() > 0
         {
-            bind(gl, &part.vbuf, Some(&part.inst));
+            bind_part(gl, part);
             self.drew(12 * game.left() as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, game.left() as i32);
         }
         if let Some(part) = &self.marks
             && self.mark_count > 0
         {
-            bind(gl, &part.vbuf, Some(&part.inst));
+            bind_part(gl, part);
             self.drew(12 * self.mark_count as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, self.mark_count as i32);
         }
         for &(k, _) in &self.look_draw {
             let part = &self.looks[k].1;
-            bind(gl, &part.vbuf, Some(&part.inst));
+            bind_part(gl, part);
             self.drew(part.count as u64 / 3);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
         }
         if let Some((_, items, zones, counts)) = &self.script {
             for (mesh, n) in [(items, counts[0]), (zones, counts[1])] {
                 if n > 0 {
-                    bind(gl, &mesh.vbuf, Some(&mesh.inst));
+                    bind_part(gl, mesh);
                     self.drew(12 * n as u64);
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
                 }
             }
         }
         if self.hills.1 > 0 {
-            bind(gl, &self.hills.0.vbuf, Some(&self.hills.0.inst));
+            bind_part(gl, &self.hills.0);
             self.drew(u64::from(self.hills.1) / 3);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, self.hills.1 as i32, 1);
         }
         for (part, &n) in self.built_parts.iter().zip(&self.built_counts) {
             if n > 0 {
-                bind(gl, &part.vbuf, Some(&part.inst));
+                bind_part(gl, part);
                 self.drew(12 * n as u64);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
             }
         }
         #[cfg(feature = "physics")]
         if let Some(b) = &self.boxes {
-            bind(gl, &b.mesh.vbuf, Some(&b.mesh.inst));
+            bind_part(gl, &b.mesh);
             self.drew(12 * b.poses.len() as u64);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, b.poses.len() as i32);
         }
         if let Some((_, body, rotor)) = &self.heli {
             for part in [body, rotor] {
-                bind(gl, &part.vbuf, Some(&part.inst));
+                bind_part(gl, part);
                 self.drew(part.count as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, 1);
             }
@@ -2741,21 +2836,21 @@ impl App {
             for (paint, mesh) in meshes.iter().enumerate() {
                 let n = t.count(paint);
                 if n > 0 {
-                    bind(gl, &mesh.vbuf, Some(&mesh.inst));
+                    bind_part(gl, mesh);
                     self.drew(mesh.count as u64 * n as u64 / 3);
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, mesh.count, n as i32);
                 }
             }
         }
         if let Some((lamps, part)) = &self.lamps {
-            bind(gl, &part.vbuf, Some(&part.inst));
+            bind_part(gl, part);
             self.drew(part.count as u64 * lamps.places.len() as u64 / 3);
             gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, lamps.places.len() as i32);
         }
         for (kind, part) in self.debris.1.iter().enumerate() {
             let n = self.debris.0.count(kind);
             if n > 0 {
-                bind(gl, &part.vbuf, Some(&part.inst));
+                bind_part(gl, part);
                 self.drew(part.count as u64 * n as u64 / 3);
                 gl.draw_arrays_instanced(GL::TRIANGLES, 0, part.count, n as i32);
             }
@@ -2767,7 +2862,7 @@ impl App {
                 (&self.dust_mesh, self.effects.dust_count()),
             ] {
                 if n > 0 {
-                    bind(gl, &mesh.vbuf, Some(&mesh.inst));
+                    bind_part(gl, mesh);
                     self.drew(12 * n as u64);
                     gl.draw_arrays_instanced(GL::TRIANGLES, 0, 36, n as i32);
                 }
@@ -2895,11 +2990,7 @@ impl App {
         game.instances(&mut self.mats);
         if !self.mats.is_empty() {
             self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
-            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(self.mats.as_slice()),
-            );
+            refill(&self.gl, self.mats.as_slice());
         }
         // Rules of the game's own: what the character took or reached, what the rules then do.
         let mut said = Vec::new();
@@ -3016,11 +3107,7 @@ impl App {
                     continue;
                 }
                 self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
-                self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    GL::ARRAY_BUFFER,
-                    0,
-                    &js_sys::Float32Array::from(self.mats.as_slice()),
-                );
+                refill(&self.gl, self.mats.as_slice());
             }
         }
         // Things drawn as models of their own.
@@ -3035,11 +3122,7 @@ impl App {
                 };
                 let part = &self.looks[k].1;
                 self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.inst));
-                self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    GL::ARRAY_BUFFER,
-                    0,
-                    &js_sys::Float32Array::from(&m.to_cols_array()[..]),
-                );
+                refill(&self.gl, &m.to_cols_array()[..]);
                 self.look_draw.push((k, i));
             }
         }
@@ -3175,6 +3258,7 @@ impl App {
         ) {
             self.flake_mesh.vbuf = v;
             self.flake_mesh.inst = i;
+            self.flake_mesh.vao = Default::default();
         }
         let look = rr_play::light::Sky::of(kind, night);
         let fog = rr_play::light::fog_density(self.map_lo, self.map_hi) + look.mist;
@@ -3283,22 +3367,14 @@ impl App {
         if !mesh.is_empty() {
             self.gl
                 .bind_buffer(GL::ARRAY_BUFFER, Some(&self.hills.0.vbuf));
-            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(mesh),
-            );
+            refill(&self.gl, mesh);
         }
         let lid = rr_play::built::pit_lids(&self.built);
         let lid = &lid[..lid.len().min(LIDS_MOST) / 27 * 27];
         self.lids.3 = (lid.len() / 9) as i32;
         if !lid.is_empty() {
             self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&self.lids.2));
-            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(lid),
-            );
+            refill(&self.gl, lid);
         }
         for (k, (kind, _)) in rr_play::built::KINDS.into_iter().enumerate() {
             let mats: Vec<f32> = self
@@ -3312,11 +3388,7 @@ impl App {
             if !mats.is_empty() {
                 self.gl
                     .bind_buffer(GL::ARRAY_BUFFER, Some(&self.built_parts[k].inst));
-                self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                    GL::ARRAY_BUFFER,
-                    0,
-                    &js_sys::Float32Array::from(&mats[..]),
-                );
+                refill(&self.gl, &mats[..]);
             }
         }
         if let Some((_, ground, _)) = &mut self.hero {
@@ -3653,11 +3725,7 @@ impl App {
                 continue;
             }
             gl.bind_buffer(GL::ARRAY_BUFFER, Some(&mesh.inst));
-            gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(self.mats.as_slice()),
-            );
+            refill(gl, self.mats.as_slice());
         }
     }
 
@@ -3880,11 +3948,7 @@ impl App {
                 continue;
             };
             self.gl.bind_buffer(GL::ARRAY_BUFFER, Some(&part.vbuf));
-            self.gl.buffer_sub_data_with_i32_and_array_buffer_view(
-                GL::ARRAY_BUFFER,
-                0,
-                &js_sys::Float32Array::from(&buf[..]),
-            );
+            refill(&self.gl, &buf[..]);
             // Played once to its end (a door now open): where it is solid has changed.
             if *on && !m.looped() && before < m.length() && *t >= m.length() {
                 ended.push(*k);
@@ -3958,6 +4022,45 @@ impl App {
     /// One frame. `shown` is the time the browser gives the frame (when the screen shows it): it
     /// goes on evenly from picture to picture, where the clock read here is early or late by
     /// however busy the page was, and things moved by it shake.
+    /// Before a frame, `gap` ms after the last: the picture as large and as fine as this machine
+    /// draws smoothly (`rr_play::pace`; the page's `window.RR_QUALITY` "high" or "low" settles it
+    /// instead), and as large as the window is now.
+    fn fit(&mut self, gap: f64) {
+        self.fitted += 1;
+        let changed = self.pace.frame(gap, self.worked);
+        // How large the page is, is looked at now and then only: asking makes it lay itself out.
+        if !changed && self.fitted % 20 != 1 {
+            return;
+        }
+        let Some(w) = web_sys::window() else { return };
+        let asked = js_sys::Reflect::get(&w, &"RR_QUALITY".into())
+            .ok()
+            .and_then(|v| v.as_string());
+        let levels = rr_play::pace::LEVELS;
+        let (at, level) = match asked.as_deref() {
+            Some("high") => (0, levels[0]),
+            Some("low") => (3, levels[3]),
+            _ => (self.pace.at(), self.pace.level()),
+        };
+        let dpr = w.device_pixel_ratio().clamp(1.0, 2.0) * f64::from(level.scale);
+        let size = |n: i32| ((f64::from(n.max(1)) * dpr) as u32).max(1);
+        let (width, height) = (
+            size(self.canvas.client_width()),
+            size(self.canvas.client_height()),
+        );
+        if (width, height, at) == (self.width, self.height, self.level) {
+            return;
+        }
+        (self.width, self.height, self.level) = (width, height, at);
+        self.canvas.set_width(width);
+        self.canvas.set_height(height);
+        if let Some(p) = &mut self.post {
+            p.refit(&self.gl, [width as i32, height as i32], level);
+        }
+        let _ = js_sys::Reflect::set(&w, &"RR_LEVEL".into(), &(at as u32).into());
+        log(&format!("rr-fit level={at} {width}x{height}"));
+    }
+
     fn frame(&mut self, shown: f64) {
         use rr_play::light;
         let now_ms = shown.max(self.last);
@@ -3976,8 +4079,11 @@ impl App {
         if !paused {
             self.ticks += 1;
         }
+        let gap = now_ms - self.last;
         self.last = now_ms;
-        self.prof.start(now());
+        let began = now();
+        self.fit(gap);
+        self.prof.start(began);
         self.move_looks(dt);
         self.walkers
             .update((((now_ms - self.start) / 1000.0) as f32).max(0.0), dt);
@@ -4574,12 +4680,19 @@ impl App {
             Mat4::perspective_rh_gl(0.8, aspect, 1.0, 2000.0) * Mat4::look_at_rh(eye, at, Vec3::Y);
         let (centre, half) = light::shadow_area(self.map_lo, self.map_hi, close.then_some(at));
         let reach = self.map_hi.y - self.map_lo.y + 20.0;
-        let light_vp = light::shadow_matrix(centre, half, reach, true);
+        let mut light_vp = light::shadow_matrix(centre, half, reach, true);
         // Following the character: a finer shadow map near the camera too.
         let near_vp = (close && self.shadows && self.near_shadows).then(|| {
             let (c, h) = light::near_shadow_area(eye, at);
             light::shadow_matrix(c, h, reach, true)
         });
+        // Drawn plainly for want of speed, the far shadows are drawn anew every third frame only
+        // (the near ones, where a lag would show, every frame).
+        let old = self
+            .far_sun
+            .filter(|_| self.level >= 2 && near_vp.is_some() && !self.fitted.is_multiple_of(3));
+        light_vp = old.unwrap_or(light_vp);
+        self.far_sun = Some(light_vp);
         self.prof.lap(Stage::Upload, now());
         self.hear(eye, at);
         self.prof.lap(Stage::Sound, now());
@@ -4599,10 +4712,8 @@ impl App {
 
         // 1. The sun's view: depth only, into the shadow map (unless shadows are off).
         if self.shadows {
-            gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow.fbo));
             let size = light::SHADOW_SIZE as i32;
             gl.viewport(0, 0, size, size);
-            gl.clear(GL::DEPTH_BUFFER_BIT);
             gl.use_program(Some(&self.shadow.prog));
             gl.uniform_matrix4fv_with_f32_array(
                 Some(&self.shadow.light_vp),
@@ -4611,7 +4722,11 @@ impl App {
             );
             gl.enable(GL::POLYGON_OFFSET_FILL);
             gl.polygon_offset(2.0, 4.0);
-            self.draw_scene(true);
+            if old.is_none() {
+                gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow.fbo));
+                gl.clear(GL::DEPTH_BUFFER_BIT);
+                self.draw_scene(true);
+            }
             // The finer map near the camera: the same, in the sun's nearer view.
             if let Some(nv) = near_vp {
                 gl.bind_framebuffer(GL::FRAMEBUFFER, Some(&self.shadow.near.0));
@@ -4631,7 +4746,7 @@ impl App {
 
         // 2. The picture: the scene, lit, shadowed and hazy; then the sky, only where nothing else
         //    is (drawn last at the far end of the depth range, so covered pixels cost nothing).
-        gl.bind_framebuffer(GL::FRAMEBUFFER, self.post.as_ref().map(|b| &b.scene));
+        gl.bind_framebuffer(GL::FRAMEBUFFER, self.post.as_ref().map(|b| &b.at.scene));
         gl.viewport(0, 0, self.width as i32, self.height as i32);
         gl.color_mask(true, true, true, true);
         gl.clear(GL::COLOR_BUFFER_BIT | GL::DEPTH_BUFFER_BIT);
@@ -4673,6 +4788,7 @@ impl App {
             &vp.inverse().to_cols_array(),
         );
         gl.uniform3f(Some(&self.sky.eye), eye.x, eye.y, eye.z);
+        gl.bind_vertex_array(None);
         for loc in 0..7 {
             gl.disable_vertex_attrib_array(loc);
         }
@@ -4693,6 +4809,7 @@ impl App {
         let _ = dt;
 
         let ms = now();
+        self.worked = ms - began;
         self.prof.lap(Stage::Draw, ms);
         let [d, t] = self.tally.take();
         self.prof.drew_all(d, t);

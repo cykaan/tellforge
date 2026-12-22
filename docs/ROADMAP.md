@@ -416,6 +416,9 @@ is playing together. [CONTRIBUTING](../CONTRIBUTING.md) lists what is open.
 - Models (2026-12-22): people with faces, hands and shoes, rounder animals, real cars, cut gems.
   See measurement 121.
 
+- Smooth on weak graphics cards (2026-12-22): the picture fits the machine by itself. See
+  measurement 122.
+
 ## Open to contributors
 
 **Every step from here on is open to contributors.** Tellforge's first author has finished his

@@ -29,6 +29,7 @@ pub mod lang;
 pub mod light;
 pub mod limp;
 pub mod markings;
+pub mod pace;
 pub mod pictures;
 pub mod pieces;
 pub mod prof;

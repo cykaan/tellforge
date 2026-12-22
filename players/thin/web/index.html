@@ -62,6 +62,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #pause #save-said{font-size:14px;opacity:.85;min-height:1em}
 #resume{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;max-width:min(92vw,520px);padding:10px 14px;border-radius:12px;background:rgba(10,16,28,.85);color:#fff;font:600 15px system-ui,sans-serif;z-index:3}
 #resume[hidden]{display:none}
+#weak{position:fixed;left:50%;bottom:max(24px,env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;gap:12px;align-items:center;width:min(92vw,640px);padding:12px 16px;border-radius:12px;background:rgba(10,16,28,.92);color:#fff;font:500 14px/1.4 system-ui,sans-serif;z-index:3}
 #resume button{font:inherit;color:#fff;background:#24324a;border:1px solid #3b4d6b;border-radius:8px;padding:6px 12px;cursor:pointer}
 #resume #resume-go{background:#ff6a1a;border-color:#ff6a1a}
 #pause[hidden],#hold[hidden],#gear[hidden],#start[hidden],#settings[hidden]{display:none}
@@ -75,8 +76,8 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #settings #btns{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;max-width:min(92vw,560px)}
 #settings #btns button{min-width:0;min-height:40px;font-size:15px}
 #settings #btns button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
-#settings #set-lang button{min-width:0;min-height:40px;font-size:15px}
-#settings #set-lang button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
+#settings #set-lang button,#settings #set-quality button{min-width:0;min-height:40px;font-size:15px}
+#settings #set-lang button[aria-pressed="true"],#settings #set-quality button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
 #settings #set-done{background:#ff6a1a;border-color:#ff6a1a}
 #say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);max-width:min(90vw,520px);padding:10px 16px;border-radius:12px;background:rgba(10,16,28,.78);color:#fff;font:600 18px system-ui,sans-serif;text-align:center;pointer-events:none;z-index:2}
 #say[hidden]{display:none}
@@ -458,6 +459,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
     tabStory: pick3('Oyun', 'Game', 'Гра'), tabBuild: pick3('Yapı', 'Build', 'Будівлі'), tabNature: pick3('Doğa', 'Nature', 'Природа'),
     tabStreet: pick3('Sokak', 'Street', 'Вулиця'), tabCopy: pick3('Seç ve kopyala', 'Select & copy', 'Вибір і копії'), tabOwn: pick3('Kendi dosyan', 'Your files', 'Твої файли'),
+    quality: pick3('Görüntü', 'Picture', 'Картинка'), qAuto: pick3('Otomatik', 'Automatic', 'Автоматично'), qHigh: pick3('En iyi', 'Best', 'Найкраща'), qLow: pick3('En hızlı', 'Fastest', 'Найшвидша'),
+    card: pick3('Ekran kartı', 'Graphics card', 'Відеокарта'),
+    weakCard: n => pick3(`Oyun zayıf ekran kartında çalışıyor (${n}). Bilgisayarında ikinci, güçlü bir kart varsa: Windows Ayarlar → Sistem → Ekran → Grafik → tarayıcını seç → Yüksek performans. Sonra tarayıcıyı kapatıp aç.`,
+      `The game runs on the weaker graphics card (${n}). If your computer has a second, stronger one: Windows Settings → System → Display → Graphics → pick your browser → High performance. Then close and reopen the browser.`,
+      `Гра працює на слабшій відеокарті (${n}). Якщо в комп’ютері є друга, потужніша: Параметри Windows → Система → Дисплей → Графіка → вибери браузер → Висока продуктивність. Потім перезапусти браузер.`),
+    gotIt: pick3('Tamam', 'Got it', 'Гаразд'),
     language: pick3('Dil', 'Language', 'Мова'),
     madeWith: pick3('Tellforge ile yapıldı', 'Made with Tellforge', 'Зроблено на Tellforge'),
     settings: pick3('⚙ Ayarlar', '⚙ Settings', '⚙ Налаштування'), done: pick3('✓ Tamam', '✓ Done', '✓ Готово'),
@@ -564,6 +571,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   $('pause').setAttribute('aria-label', L.paused); $('pause').querySelector('b').textContent = L.paused;
   $('pause').querySelector('span').textContent = L.pausedHow; $('pause').querySelector('button').textContent = L.resume;
   // The words on how to play go away after a while; an error stays.
+  try { window.RR_QUALITY = window.RR_QUALITY || localStorage.getItem('rr-quality') || 'auto'; } catch (e) {}
   let hush = 0;
   new MutationObserver(() => {
     const m = $('msg'); clearTimeout(hush); m.classList.remove('quiet');
@@ -1007,6 +1015,29 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     $('pause').querySelector('button').onclick = () => pause(false);
     // Settings: the page's buttons (people, view, shadows, weather, day or night, edges, the
     // panels) in a window of their own, from the start screen, the pause screen or the ⚙ button.
+    // The graphics card the browser gave the game, by its name.
+    const card = () => {
+      try {
+        const g = $('rr').getContext('webgl2'), x = g && g.getExtension('WEBGL_debug_renderer_info');
+        const n = x ? String(g.getParameter(x.UNMASKED_RENDERER_WEBGL)) : '';
+        const m = n.match(/^ANGLE \([^,]*, (.*?)(?: \(0x[0-9a-f]+\))?(?: Direct3D.*| OpenGL.*|, .*)?\)$/i);
+        return (m ? m[1] : n).trim();
+      } catch (e) { return ''; }
+    };
+    // Drawn plainly for want of speed, on a computer's weaker card: told once how to give the
+    // browser the stronger one.
+    const weak = setInterval(() => {
+      if (!(window.RR_LEVEL >= 2) || (window.RR_QUALITY || 'auto') !== 'auto' || !matchMedia('(pointer:fine)').matches) return;
+      clearInterval(weak);
+      const n = card();
+      try { if (localStorage.getItem('rr-card')) return; } catch (e) {}
+      if (!/Windows/.test(navigator.userAgent) || !/Intel|UHD|Iris|Radeon(\(TM\))? (Vega|Graphics|\d+M)|Basic Render|SwiftShader/i.test(n) || /Arc\(TM\) [AB]\d/.test(n)) return;
+      const d = document.createElement('div'); d.id = 'weak'; d.setAttribute('role', 'status');
+      const t = document.createElement('span'); t.textContent = L.weakCard(n);
+      const b = document.createElement('button'); b.type = 'button'; b.textContent = L.gotIt;
+      b.onclick = () => { d.remove(); try { localStorage.setItem('rr-card', '1'); } catch (e) {} };
+      d.append(t, b); document.body.append(d);
+    }, 3000);
     const settingsOpen = () => {
       $('set-title').textContent = L.settings; $('set-done').textContent = L.done;
       $('set-list').append($('btns'));
@@ -1032,6 +1063,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
           show(); row.append(b);
         }
         $('set-list').append(row);
+        // How finely the game is drawn: by itself as the machine keeps up, or settled here.
+        const q = document.createElement('div'); q.id = 'set-quality'; q.style.cssText = row.style.cssText;
+        const qh = document.createElement('span'); qh.textContent = L.quality + ':'; q.append(qh);
+        for (const [k, name] of [['auto', L.qAuto], ['high', L.qHigh], ['low', L.qLow]]) {
+          const b = document.createElement('button'); b.type = 'button'; b.textContent = name;
+          b.setAttribute('aria-pressed', k === (window.RR_QUALITY || 'auto'));
+          b.onclick = () => {
+            window.RR_QUALITY = k; try { localStorage.setItem('rr-quality', k); } catch (e) {}
+            q.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b));
+          };
+          q.append(b);
+        }
+        const name = card();
+        if (name) { const c = document.createElement('small'); c.style.cssText = 'flex:1 1 100%;text-align:center;opacity:.75'; c.textContent = `${L.card}: ${name}`; q.append(c); }
+        $('set-list').append(q);
       } else if ($('set-snd')) $('set-snd').textContent = $('snd').textContent;
       $('settings').hidden = false; $('set-done').focus();
     };
