@@ -2358,8 +2358,15 @@ fn build(recipe: &Path, r: &Recipe, o: &Opts) -> Result<(), String> {
             );
         }
         let glb = work.join("model.glb");
+        // Its plain boxes given form first (`rr_play::form`): a face, hands, shoes, paws.
+        let file = dir.join(file);
+        let text =
+            fs::read_to_string(&file).map_err(|e| format!("{who}: {}: {e}", file.display()))?;
+        let formed = work.join("model.kimilti");
+        fs::write(&formed, rr_play::form::give(&text))
+            .map_err(|e| format!("{}: {e}", formed.display()))?;
         let mut c = Command::new(&o.kimilti);
-        c.arg("build").arg(dir.join(file)).arg("-o").arg(&glb);
+        c.arg("build").arg(&formed).arg("-o").arg(&glb);
         c.arg("--quiet");
         if let Some(s) = &o.sculta {
             c.args(["--sculta", s]);

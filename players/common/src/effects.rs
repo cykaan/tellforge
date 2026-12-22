@@ -246,6 +246,39 @@ impl Effects {
     }
 }
 
+/// A cut stone 1 m high in one colour: six facets above, six longer ones below (vertices as
+/// [`cube`]'s, and as many of them).
+pub fn jewel(colour: [f32; 3]) -> Vec<f32> {
+    let at = |i: usize| {
+        let a = std::f32::consts::TAU * i as f32 / 6.0;
+        Vec3::new(a.cos() * 0.46, 0.14, a.sin() * 0.46)
+    };
+    let mut v = Vec::with_capacity(36 * 9);
+    for i in 0..6 {
+        let (a, b) = (at(i), at(i + 1));
+        // Facets by turns a little lighter and darker, so it sparkles as it turns.
+        let c = colour.map(|x| x * if i % 2 == 0 { 1.0 } else { 0.78 });
+        for t in [[b, a, Vec3::Y * 0.5], [a, b, Vec3::Y * -0.5]] {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]).normalize();
+            for p in t {
+                v.extend(p.to_array());
+                v.extend(n.to_array());
+                v.extend(c);
+            }
+        }
+    }
+    v
+}
+
+/// What a floating thing in `colour` is drawn as: a gem a cut stone, anything else a cube.
+pub fn floating(colour: [f32; 3]) -> Vec<f32> {
+    if colour == crate::rules::GEM {
+        jewel(colour)
+    } else {
+        cube(colour)
+    }
+}
+
 /// A box 1 m across in one colour, as the players' vertices (position, normal, colour; 36 corners).
 pub fn cube(colour: [f32; 3]) -> Vec<f32> {
     let mut v = Vec::with_capacity(36 * 9);
@@ -280,6 +313,15 @@ pub fn cube(colour: [f32; 3]) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_jewel_is_closed_and_faces_out() {
+        let v = jewel([1.0, 0.8, 0.1]);
+        assert_eq!(v.len(), cube([1.0; 3]).len());
+        for c in v.as_chunks::<9>().0 {
+            assert!(Vec3::from_slice(&c[..3]).dot(Vec3::from_slice(&c[3..6])) > 0.0);
+        }
+    }
 
     #[test]
     fn rain_falls_and_stays_around_the_camera() {

@@ -10,7 +10,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="claude:search" content="A small 3D game built by the Tellforge engine, running in the browser. It draws a town with walking robots and shows load time and frames per second live. Buttons change the number of robots and the camera distance.">
+<meta name="claude:search" content="A small 3D game built by the Tellforge engine, running in the browser. It draws a town with people walking and shows load time and frames per second live. Buttons change the number of robots and the camera distance.">
 <style>
 :root{color-scheme:dark}
 *{box-sizing:border-box}
@@ -446,7 +446,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     getIn: pick3('Bin', 'Get in', 'Сісти'), getOut: pick3('İn', 'Get out', 'Вийти'),
     pad: pick3('Oyun kolu bağlandı: sol çubuk yürü, omuz tuşu koş, sağ çubuk kamera, A B X Y hareketler, Select arabaya bin/in', 'Controller connected: left stick walks, a shoulder button runs, right stick turns the camera, A B X Y are the moves, Select gets in or out', 'Геймпад підключено: лівий стік — ходьба, плечова кнопка — біг, правий стік — камера, A B X Y — рухи, Select — сісти/вийти'),
     robots: n => pick3(`${n} yaya`, `${n} walkers`, `${n} перехожих`),
-    walking: n => pick3(`${n} robot yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.`, `${n} robots walking. The first seconds are a warm-up; wait 10 s, then look at the average.`, `${n} роботів ходять. Перші секунди — розминка; зачекай 10 с і дивись на середнє.`),
+    walking: n => pick3(`${n} yaya yürüyor. İlk saniyeler ısınma, 10 sn bekleyip ortalamaya bak.`, `${n} people walking. The first seconds are a warm-up; wait 10 s, then look at the average.`, `${n} перехожих ходять. Перші секунди — розминка; зачекай 10 с і дивись на середнє.`),
     error: pick3('Hata: ', 'Error: ', 'Помилка: '), badTold: pick3('Anlatılan oyun okunamadı', 'The told game could not be read', 'Не вдалося прочитати описану гру'),
     farView: pick3('Görüş: uzak', 'View: far', 'Огляд: далекий'), nearView: pick3('Görüş: yakın', 'View: near', 'Огляд: близький'),
     blurOff: pick3('Hareket bulanıklığı: kapalı', 'Motion blur: off', 'Розмиття руху: вимк.'), blurOn: pick3('Hareket bulanıklığı: açık', 'Motion blur: on', 'Розмиття руху: увімк.'),
@@ -542,13 +542,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       'hepsi': pick3('hepsi alınınca', 'when everything is taken', 'коли все зібрано'),
       'yakalandı': pick3('yakalanınca', 'when caught', 'коли спіймали'),
       'süre': pick3(`${b} saniye geçince`, `after ${b} seconds`, `через ${b} секунд`),
-      'devirdi': pick3(`${b} robot devrilince`, `when ${b} robots are knocked down`, `коли збито ${b} роботів`),
+      'devirdi': pick3(`${b} yaya devrilince`, `when ${b} people are knocked down`, `коли збито ${b} перехожих`),
     })[a],
     did: (v, n = '') => ({
       'kazan': pick3('kazanırsın', 'you win', 'перемога'), 'kaybet': pick3('kaybedersin', 'you lose', 'поразка'),
       'göster': pick3(`${N(n)} ortaya çıkar`, `the ${N(n)} appears`, `з'являється: ${N(n)}`),
       'gizle': pick3(`${N(n)} kaybolur`, `the ${N(n)} disappears`, `зникає: ${N(n)}`),
-      'kovalayan': pick3(`${n.replace('+', '')} robot kovalar`, `${n.replace('+', '')} robots chase`, `${n.replace('+', '')} роботів женуться`),
+      'kovalayan': pick3(`${n.replace('+', '')} yaya kovalar`, `${n.replace('+', '')} people chase`, `${n.replace('+', '')} перехожих женуться`),
       'can': pick3('can ' + n, 'lives ' + n, 'життя ' + n), 'süre': pick3(`süre ${n} sn`, `time ${n} s`, `час ${n} с`),
       'söyle': '“' + n + '”',
       'çal': pick3(`🔊 ${n} çalar`, `🔊 ${n} plays`, `🔊 звучить ${n}`),
