@@ -1504,7 +1504,30 @@ fn open_browser(url: &str) {
     }
 }
 
+/// As [`run`], for something fetched from the internet: tried again after each of `waits`
+/// seconds, as the services there are busy for a moment now and then. What is not there at all
+/// is not asked for again.
+fn run_patiently(what: &str, mut cmd: Command, waits: &[u64]) -> Result<(), String> {
+    let mut waits = waits.iter();
+    loop {
+        let Err(e) = run_once(what, &mut cmd) else {
+            return Ok(());
+        };
+        let gone = ["no place", "not found", "bulunamadı", "nothing"]
+            .iter()
+            .any(|w| e.to_lowercase().contains(w));
+        match waits.next() {
+            Some(s) if !gone => std::thread::sleep(std::time::Duration::from_secs(*s)),
+            _ => return Err(e),
+        }
+    }
+}
+
 fn run(what: &str, mut cmd: Command) -> Result<(), String> {
+    run_once(what, &mut cmd)
+}
+
+fn run_once(what: &str, cmd: &mut Command) -> Result<(), String> {
     say::tell(&format!("  {what}..."));
     let out = cmd
         .output()
@@ -2249,7 +2272,9 @@ fn fl0wers_map(
         c.args(["--ruin-level", &l.to_string()]);
     }
     c.args(&r.map.extra);
-    run("map (Fl0wers)", c)?;
+    // A place's streets come from the internet.
+    let waits: &[u64] = if r.map.place.is_some() { &[2, 6] } else { &[] };
+    run_patiently("map (Fl0wers)", c, waits)?;
     let glb = fs::read(&map_glb).map_err(|e| format!("{}: {e}", map_glb.display()))?;
     *painted = paints_roads(&glb);
     map_from_glb(&glb)
@@ -3766,6 +3791,30 @@ mod tests {
     #[test]
     fn names_are_escaped_for_the_page() {
         assert_eq!(json_str("a\"</script>"), "\"a\\\"\\u003c/script>\"");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_busy_service_is_asked_again() {
+        let dir = std::env::temp_dir().join(format!("rr-again-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        // Fails the first time, works the second.
+        let ask = |said: &str| {
+            let mut c = Command::new("sh");
+            c.current_dir(&dir).args([
+                "-c",
+                &format!(
+                    "echo x >> tries; [ $(wc -l < tries) -ge 2 ] || {{ echo '{said}'; exit 1; }}"
+                ),
+            ]);
+            c
+        };
+        assert!(run_patiently("map", ask("ERR: place search: expected value"), &[0, 0]).is_ok());
+        fs::remove_file(dir.join("tries")).unwrap();
+        assert!(run_patiently("map", ask("ERR: no place called that"), &[0, 0]).is_err());
+        assert_eq!(fs::read_to_string(dir.join("tries")).unwrap(), "x\n");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

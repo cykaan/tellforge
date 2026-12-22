@@ -903,9 +903,76 @@ fn counted(w: &Word) -> Option<&'static str> {
         .map(|(_, n)| *n)
 }
 
+/// Words for the game's gems, as rules tell of them.
+fn is_gem(w: &Word) -> bool {
+    is(w, &["taş", "elmas", "altın", "mücevher", "jeton", "coin"])
+        || eq(w, &["para", "parayı", "paraları"])
+}
+
+/// "2 taş toplayınca", "ilk taşı alınca", "her taş topladığımda", "taşların hepsini toplayınca":
+/// the rule's "when" for gems taken, told before the word at `k`, and the words it was told with.
+fn gems_when(w: &[Word], idx: &[usize], k: usize) -> Option<(String, Vec<usize>)> {
+    // "topladıktan sonra": the verb is the word before.
+    let mut told = vec![k];
+    let verb = if eq(&w[k], &["sonra", "zaman"]) {
+        let v = k.checked_sub(1).filter(|v| w[*v].part == w[k].part)?;
+        told.push(v);
+        v
+    } else {
+        k
+    };
+    if !is(&w[verb], &["topla", "bul", "kap", "al"]) {
+        return None;
+    }
+    let g = idx
+        .iter()
+        .copied()
+        .rev()
+        .find(|&i| i < verb && is_gem(&w[i]))?;
+    told.push(g);
+    let all = idx
+        .iter()
+        .copied()
+        .find(|&i| i < verb && is(&w[i], &["hepsi", "bütün", "tüm", "tamam"]));
+    if let Some(a) = all {
+        told.push(a);
+        return Some(("hepsi".into(), told));
+    }
+    let word = |back: usize, what: &[&str]| {
+        g.checked_sub(back)
+            .filter(|&i| w[i].part == w[g].part && eq(&w[i], what))
+    };
+    if let Some(i) = word(1, &["her", "herbir"]).or_else(|| word(2, &["her"])) {
+        told.extend(i..g);
+        return Some(("her topladı".into(), told));
+    }
+    if let Some(i) = word(1, &["ilk", "birinci"]) {
+        told.push(i);
+        return Some(("topladı 1".into(), told));
+    }
+    let number = (1..=3)
+        .filter_map(|b| g.checked_sub(b))
+        .filter(|&s| w[s].part == w[g].part)
+        .find_map(|s| {
+            number_at(w, s)
+                .filter(|&(_, len)| s + len == g)
+                .map(|(n, len)| (s, n, len))
+        });
+    match number {
+        Some((s, n, len)) => {
+            told.extend(s..s + len);
+            Some((format!("topladı {}", n.max(1)), told))
+        }
+        // One gold thing ("altını bulunca") is a treasure of its own.
+        None if is(&w[g], &["taş"]) => Some(("topladı 1".into(), told)),
+        None => None,
+    }
+}
+
 /// A rule about the game's own numbers, told in one part of the story:
 ///
 /// - "her robot devirdiğimde 1 puan (kazanayım)": `her devirdi => puan +1`
+/// - "her taş topladığımda 1 puan": `her topladı => puan +1`
 /// - "her 30 saniyede 5 altın": `her 30 => altın +5`
 /// - "her devirdiğimde 2 puan kaybedeyim": `her devirdi => puan -2`
 /// - "10 puanda / 10 puana ulaşınca kazanayım": `puan >= 10 => kazan` (or `kaybet`)
@@ -959,7 +1026,20 @@ fn counting(w: &[Word], idx: &[usize], used: &mut [bool]) -> Option<ToldRule> {
             };
             Some((i, unit, number_before(i)))
         });
+        let gem = idx
+            .iter()
+            .copied()
+            .find(|&i| i > e && i != ci && is_gem(&w[i]));
         let when = match (knock, clock) {
+            (None, None) if gem.is_some() => {
+                told.extend(gem);
+                told.extend(
+                    idx.iter()
+                        .copied()
+                        .filter(|&i| is(&w[i], &["topla", "bul"])),
+                );
+                "her topladı".to_string()
+            }
             (Some(k), _) => {
                 told.push(k);
                 "her devirdi".to_string()
@@ -1548,6 +1628,19 @@ fn story(
             used[k] = true;
             rules.push(ToldRule {
                 when: "yakalandı".into(),
+                then: Vec::new(),
+            });
+            rule = Some(rules.len() - 1);
+        } else if let Some((gems, told)) = when
+            .filter(|&k| !named.iter().any(|t| t.0 < k))
+            .and_then(|k| gems_when(w, &idx, k))
+        {
+            // "2 taş toplayınca": so many of the game's gems, not how many there are.
+            for i in told {
+                used[i] = true;
+            }
+            rules.push(ToldRule {
+                when: gems,
                 then: Vec::new(),
             });
             rule = Some(rules.len() - 1);
@@ -2686,6 +2779,47 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
     if !goal_off && !gems_said && (survive || chased) && !reach && !race {
         p.goal.get_or_insert(new_goal(0)).collect = 0;
     }
+    // Rules about gems need gems: as many as the last of them waits for, and five at least.
+    // (With a number each gem adds to and a rule waiting for it, enough to get there.)
+    let each: Vec<(&str, f32)> = p
+        .rules
+        .iter()
+        .filter(|r| r.when == "her topladı")
+        .flat_map(|r| &r.then)
+        .filter_map(|t| t.split_once(" +"))
+        .filter_map(|(n, by)| Some((n, by.parse().ok().filter(|b| *b > 0.0)?)))
+        .collect();
+    let any_item = p.things.iter().any(|t| !t.zone);
+    let waited = p
+        .rules
+        .iter()
+        .filter_map(|r| {
+            if let Some((name, n)) = r.when.split_once(" >= ") {
+                let (_, by) = each.iter().find(|e| e.0 == name)?;
+                return Some((n.parse::<f32>().ok()? / by).ceil() as usize);
+            }
+            match r.when.split_once(' ') {
+                Some(("topladı", n)) => n.parse().ok(),
+                Some(("her", "topladı")) => Some(1),
+                // "all the gems": as many as were told, or ten.
+                None if r.when == "hepsi" && !any_item => Some(if gems_said { 1 } else { 10 }),
+                _ => None,
+            }
+        })
+        .max();
+    if let Some(n) = waited
+        && !goal_off
+        && !player_off
+        && !reach
+    {
+        let g = p.goal.get_or_insert(new_goal(0));
+        g.collect = if gems_said {
+            g.collect.max(n)
+        } else {
+            n.max(5)
+        };
+        gems_said = true;
+    }
     // A story: its own rules are the game (gems told too are still to take).
     if ruled && !player_off {
         let g = p.goal.get_or_insert(new_goal(0));
@@ -2699,6 +2833,13 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
                     r.when = "hepsi".into();
                 }
             }
+        }
+        // Only a game's rules win it: gems to take and no word of winning, the last gem does.
+        if gems_said && !race && !p.rules.iter().any(|r| r.then.iter().any(|t| t == "kazan")) {
+            p.rules.push(ToldRule {
+                when: "hepsi".into(),
+                then: vec!["kazan".into()],
+            });
         }
         if p.rules
             .iter()
@@ -2807,6 +2948,21 @@ fn told_when(w: &str, l: Lang) -> String {
             Lang::Tr => format!("{n} saniye sonra"),
             Lang::En => format!("after {n} s"),
             Lang::Uk => format!("через {n} с"),
+        },
+        _ if w == "her topladı" => l
+            .pick(
+                "her taş alındığında",
+                "each time a gem is taken",
+                "щоразу, як узято камінець",
+            )
+            .into(),
+        Some(("topladı", n)) => match (l, n) {
+            (Lang::Tr, "1") => "ilk taş alınınca".into(),
+            (Lang::En, "1") => "when the first gem is taken".into(),
+            (Lang::Uk, "1") => "коли взято перший камінець".into(),
+            (Lang::Tr, _) => format!("{n} taş toplanınca"),
+            (Lang::En, _) => format!("when {n} gems are taken"),
+            (Lang::Uk, _) => format!("коли зібрано камінців: {n}"),
         },
         _ if w == "her devirdi" => l
             .pick(
@@ -4312,6 +4468,52 @@ mod tests {
                 .iter()
                 .any(|r| r.when == "ulaştı kule" && r.then == ["kazan"])
         );
+    }
+
+    #[test]
+    fn rules_about_so_many_gems_are_not_the_goal() {
+        let read = |t: &str| {
+            let p = describe_in(t, None).0;
+            let rules: Vec<String> = (p.rules.iter())
+                .map(|r| format!("{} => {}", r.when, r.then.join("; ")))
+                .collect();
+            (p.goal.unwrap().collect, p.weather.is_some(), rules)
+        };
+        let snow = ["topladı 2 => hava kar 0.7", "hepsi => kazan"];
+        for t in [
+            "5 taş topla, 2 taş toplayınca kar yağsın",
+            "In Messina collect 5 gems, when I collect 2 gems it starts snowing",
+            "Збери 5 каменів, коли зберу 2 камені, піде сніг",
+        ] {
+            let (n, snowy, rules) = read(t);
+            assert_eq!((n, snowy), (5, false), "{t}");
+            assert_eq!(rules, snow, "{t}");
+        }
+        // No number of gems told: enough for the rules.
+        assert_eq!(read("8 taş toplayınca gece olsun").0, 8);
+        assert_eq!(
+            read("her taş topladığımda 1 puan, 12 puanda kazanayım").0,
+            12
+        );
+        for t in [
+            "taşların hepsini toplayınca kapı açılsın, kapıya varınca kazanayım",
+            "Collect 10 gems. When all gems are collected the door opens, reach the door to win",
+        ] {
+            let (n, _, rules) = read(t);
+            assert_eq!(n, 10, "{t}");
+            assert_eq!(
+                rules,
+                ["hepsi => göster kapı", "ulaştı kapı => kazan"],
+                "{t}"
+            );
+        }
+        // A game with rules can still be won by its gems.
+        let (_, _, rules) = read("10 taş topla, 10 saniye sonra kar yağsın");
+        assert_eq!(rules[1], "hepsi => kazan");
+        // Said back as told.
+        let p = describe("5 taş topla, 2 taş toplayınca kar yağsın");
+        let said = p.summary_in(Lang::Tr).join("\n");
+        assert!(said.contains("2 taş toplanınca → "), "{said}");
     }
 
     #[test]

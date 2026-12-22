@@ -2968,6 +2968,7 @@ impl App {
                     knocked: std::mem::take(&mut self.knocked_now),
                     gems: game.total(),
                     gems_taken: game.total() > 0 && game.taken() == game.total(),
+                    gathered: game.taken(),
                     keys: keys_down(),
                     debug: rr_play::debug::on(),
                     walkers: {

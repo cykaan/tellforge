@@ -17,8 +17,9 @@
 //!
 //! What can happen (`when`): `took X` (a thing taken), `reached X` (a place reached), `all`
 //! (every thing to take taken), `caught` (a walker caught the character), `after N` (N seconds
-//! into the game), `knocked N` (N walkers knocked down in all). Turkish words do too: `aldı`,
-//! `ulaştı`, `hepsi`, `yakalandı`, `süre`, `devirdi`.
+//! into the game), `knocked N` (N walkers knocked down in all), `gathered N` (N of the game's gems
+//! taken in all). Turkish words do too: `aldı`, `ulaştı`, `hepsi`, `yakalandı`, `süre`, `devirdi`,
+//! `topladı`.
 //!
 //! What a rule can do (`then`, after `=>`, separated by `;`): `win`, `lose`, `lives +N` / `-N`,
 //! `time +N` / `-N`, `say TEXT`, `show X`, `hide X`, `chasers +N`. In Turkish: `kazan`,
@@ -31,7 +32,8 @@
 //!   number starts at 0 and shows on the screen. `say` writes a number in with `{puan}`.
 //! - **Joined conditions:** `took anahtar and puan >= 3` (`ve`, `і`, `та`): everything at once.
 //! - **Repeating rules:** `every 30` (`her 30`, `кожні 30`) happens every 30 seconds; `every
-//!   knocked` (`her devirdi`, `кожен збито`) each time a walker is knocked down.
+//!   knocked` (`her devirdi`, `кожен збито`) each time a walker is knocked down, `every gathered`
+//!   (`her topladı`, `кожен зібрано`) each time a gem is taken.
 //!
 //! - **Waiting:** `wait 5` (`bekle 5`, `чекати 5`) among a rule's actions puts off the ones after
 //!   it by 5 seconds: `took anahtar => say Koş!; bekle 5; gizle kapı`.
@@ -96,10 +98,14 @@ pub enum When {
     Caught,
     After(f32),
     Knocked(u32),
+    /// So many of the game's gems taken in all.
+    Gathered(u32),
     /// Every so many seconds, again and again.
     Every(f32),
     /// Each time a walker is knocked down.
     EachKnock,
+    /// Each time a gem is taken.
+    EachGem,
     /// A number of the game's own compared with another: name, how, the other.
     Count(String, Cmp, f32),
     /// Everything in the list at once.
@@ -134,7 +140,7 @@ impl When {
     /// Whether it happens again and again (and so the rule does).
     fn repeats(&self) -> bool {
         match self {
-            When::Every(_) | When::EachKnock | When::Key(_) => true,
+            When::Every(_) | When::EachKnock | When::EachGem | When::Key(_) => true,
             When::Both(w) => w.iter().any(When::repeats),
             _ => false,
         }
@@ -279,6 +285,8 @@ pub struct Seen {
     /// The game's gems: how many there are, and whether all are taken (they count for `all`).
     pub gems: usize,
     pub gems_taken: bool,
+    /// How many of them are taken.
+    pub gathered: usize,
     /// The keys held down now (see `key_name`).
     pub keys: Vec<String>,
     /// Where the walkers are (x, y, z), for the game's own code.
@@ -296,6 +304,8 @@ pub struct Script {
     pub rules: Vec<Rule>,
     clock: f32,
     knocked: u32,
+    /// Gems taken as of the last step (none known yet at the start and after a load).
+    gathered: Option<usize>,
     /// The game's own numbers, in the order the rules name them (all start at 0).
     pub numbers: Vec<(String, f32)>,
     /// Actions put off by `wait`: when (seconds into the game) and what.
@@ -429,6 +439,9 @@ const TAKEN: &[&str] = &[
     "sonra",
     "knocked",
     "devirdi",
+    "gathered",
+    "topladı",
+    "зібрано",
     "every",
     "her",
     "кожні",
@@ -526,9 +539,13 @@ fn when(s: &str) -> Result<When, String> {
         "after" | "süre" | "sonra" | "через" => When::After(signed(rest)?),
         "key" | "tuş" | "tuşa" | "клавіша" => When::Key(key_name(&name()?)),
         "knocked" | "devirdi" | "devirince" | "збито" => When::Knocked(signed(rest)? as u32),
+        "gathered" | "collected" | "topladı" | "зібрано" => {
+            When::Gathered(signed(rest)?.max(1.0) as u32)
+        }
         "every" | "her" | "кожні" | "кожен" | "щоразу" => {
             match rest.to_lowercase().as_str() {
                 "knocked" | "devirdi" | "devirişte" | "збито" | "збив" => When::EachKnock,
+                "gathered" | "collected" | "topladı" | "зібрано" => When::EachGem,
                 r => {
                     let n = signed(r)?;
                     if n < 0.5 {
@@ -903,7 +920,14 @@ impl Script {
             .cloned()
             .collect();
         self.keys_before = seen.keys.clone();
+        // Gems taken since the last step; what a loaded game had already is not new.
+        let before = self
+            .gathered
+            .replace(seen.gathered)
+            .unwrap_or(seen.gathered);
         let ctx = Ctx {
+            gathered: seen.gathered as u32,
+            gathered_now: seen.gathered.saturating_sub(before) as u32,
             pressed: &pressed,
             took: &took,
             reached: &reached,
@@ -1884,6 +1908,9 @@ struct Ctx<'a> {
     knocked_now: u32,
     /// Keys gone down this step.
     pressed: &'a [String],
+    /// Gems taken in all, and just now.
+    gathered: u32,
+    gathered_now: u32,
 }
 
 /// How many times `w` happens this step: 0 or 1, more for each walker knocked down just now.
@@ -1898,6 +1925,8 @@ fn times(w: &When, c: &Ctx, numbers: &[(String, f32)], next: f32) -> u32 {
         When::Knocked(k) => (c.knocked >= *k) as u32,
         When::Every(p) => (c.clock >= next.max(*p)) as u32,
         When::EachKnock => c.knocked_now,
+        When::Gathered(k) => (c.gathered >= *k) as u32,
+        When::EachGem => c.gathered_now,
         When::Key(k) => c.pressed.contains(k) as u32,
         When::Count(name, cmp, v) => cmp.holds(n(name), *v) as u32,
         When::Both(all) => all
@@ -2739,6 +2768,37 @@ mod tests {
         // Nonsense is not carried.
         three.carry_in(&[("x".to_string(), f32::NAN)]);
         assert!(three.numbers.iter().all(|n| n.0 != "x"));
+    }
+
+    #[test]
+    fn rules_wait_for_so_many_gems_and_for_each_one() {
+        let mut s = Script::parse(
+            "rule topladı 2 => söyle İki!\nrule her topladı => puan +1\nrule every gathered => lives +1",
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let mut step = |s: &mut Script, n: usize| {
+            let seen = Seen {
+                gems: 5,
+                gathered: n,
+                ..Seen::default()
+            };
+            s.step(0.1, Vec3::ZERO, &seen, &mut out);
+            out.clone()
+        };
+        assert!(step(&mut s, 0).is_empty());
+        assert_eq!(step(&mut s, 1), [Do::Lives(1)]);
+        assert!(step(&mut s, 1).is_empty(), "each gem once");
+        // Two at once count as two.
+        assert_eq!(
+            step(&mut s, 3),
+            [Do::Say("İki!".into()), Do::Lives(1), Do::Lives(1)]
+        );
+        assert_eq!(s.numbers[0], ("puan".into(), 3.0));
+        // Gone on with from a saved game: what was taken before is not new.
+        let mut s = Script::parse("rule her topladı => puan +1").unwrap();
+        step(&mut s, 4);
+        assert_eq!(s.numbers[0].1, 0.0);
     }
 
     #[test]
