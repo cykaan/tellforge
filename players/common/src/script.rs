@@ -1399,13 +1399,31 @@ impl Script {
         })
     }
 
+    /// Whether a place has done all it does: every rule that waits for reaching it has happened,
+    /// so the arrow goes on to what is left.
+    fn done_with(&self, t: &Thing) -> bool {
+        fn waits(w: &When, name: &str) -> bool {
+            match w {
+                When::Reached(n) => n == name,
+                When::Both(all) => all.iter().any(|w| waits(w, name)),
+                _ => false,
+            }
+        }
+        let mut of = self
+            .rules
+            .iter()
+            .filter(|r| waits(&r.when, &t.name))
+            .peekable();
+        of.peek().is_some() && of.all(|r| r.fired)
+    }
+
     /// The nearest thing shown and not taken: how far and which way from where the camera looks
     /// (as `rules::Game::nearest`).
     pub fn nearest(&self, me: Vec3, look: Vec3) -> Option<(f32, f32)> {
         let t = self
             .things
             .iter()
-            .filter(|t| t.shown && !t.taken && !t.met)
+            .filter(|t| t.shown && !t.taken && !t.met && !self.done_with(t))
             .min_by(|a, b| {
                 a.at.distance_squared(me)
                     .total_cmp(&b.at.distance_squared(me))
@@ -2383,11 +2401,13 @@ mod tests {
             &mut out,
         );
         assert_eq!(out, [Do::Lives(-1)]);
+        // The arrow points at the door after the key.
+        assert!(s.nearest(Vec3::ZERO, Vec3::Z).unwrap().0 > 19.0);
         // The door.
         s.step(0.1, Vec3::new(0.0, 0.0, 19.5), &seen, &mut out);
         assert_eq!(out, [Do::Win]);
-        // The arrow pointed at the door after the key.
-        assert!(s.nearest(Vec3::ZERO, Vec3::Z).unwrap().0 > 19.0);
+        // Reached, and nothing else to do there: no longer pointed at.
+        assert!(s.nearest(Vec3::ZERO, Vec3::Z).is_none());
     }
 
     #[test]

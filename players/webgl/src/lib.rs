@@ -3952,9 +3952,12 @@ impl App {
         log(&format!("rr-resolid {name} opened={opened}"));
     }
 
-    fn frame(&mut self) {
+    /// One frame. `shown` is the time the browser gives the frame (when the screen shows it): it
+    /// goes on evenly from picture to picture, where the clock read here is early or late by
+    /// however busy the page was, and things moved by it shake.
+    fn frame(&mut self, shown: f64) {
         use rr_play::light;
-        let now_ms = now();
+        let now_ms = shown.max(self.last);
         let paused = rr_play::paused();
         // Paused, time stands still (the picture is still drawn), unless the page asks for one
         // frame (the debugger's "one frame"): then a sixtieth of a second goes by.
@@ -3971,10 +3974,10 @@ impl App {
             self.ticks += 1;
         }
         self.last = now_ms;
-        self.prof.start(now_ms);
+        self.prof.start(now());
         self.move_looks(dt);
         self.walkers
-            .update(((now_ms - self.start) / 1000.0) as f32, dt);
+            .update((((now_ms - self.start) / 1000.0) as f32).max(0.0), dt);
         self.prof.lap(Stage::Walkers, now());
         let mut hero_guest = None;
         // A built wall the car broke: which, where, how fast the car went.
@@ -4777,7 +4780,7 @@ fn underfoot(
 }
 
 /// The requestAnimationFrame callback, kept alive by itself.
-type FrameLoop = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
+type FrameLoop = Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>>;
 
 #[wasm_bindgen(start)]
 pub fn start() {
@@ -4793,15 +4796,15 @@ pub fn start() {
         };
         let f: FrameLoop = Rc::new(RefCell::new(None));
         let g = f.clone();
-        *g.borrow_mut() = Some(Closure::new(move || {
-            app.borrow_mut().frame();
+        *g.borrow_mut() = Some(Closure::new(move |shown: f64| {
+            app.borrow_mut().frame(shown);
             request_frame(f.borrow().as_ref().unwrap());
         }));
         request_frame(g.borrow().as_ref().unwrap());
     });
 }
 
-fn request_frame(f: &Closure<dyn FnMut()>) {
+fn request_frame(f: &Closure<dyn FnMut(f64)>) {
     web_sys::window()
         .unwrap()
         .request_animation_frame(f.as_ref().unchecked_ref())

@@ -27,8 +27,10 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 /* Someone to play as: a stick and buttons over the game instead of the panel. */
 .play canvas,.play #pad,.play #acts button{touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
 .play #hud{bottom:auto;top:0;right:auto;background:none;padding:max(10px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-left));pointer-events:none;gap:2px;text-shadow:0 1px 3px #000}
-.play #read b{font-size:17px}.play #read div:nth-child(n+2),.play #btns{display:none}
-.play #msg{color:#fff}
+.play #read,.play #btns{display:none}
+/* How to play, for a while; then it leaves the picture to the game. */
+.play #msg{color:#fff;transition:opacity .6s}
+.play #msg.quiet{opacity:0}
 #pad,#acts{display:none}
 .play #pad{display:block;position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));width:132px;height:132px;border-radius:50%;background:rgba(10,16,28,.35);border:2px solid rgba(255,255,255,.35)}
 #pad i{position:absolute;left:39px;top:39px;width:50px;height:50px;border-radius:50%;background:rgba(255,255,255,.75)}
@@ -42,7 +44,9 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #acts .lift{display:none}
 .flying #acts .lift{display:block}
 #acts kbd{font:600 12px system-ui,sans-serif;opacity:.7;margin-right:6px}
-#snd{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
+/* Settings, pause and sound, side by side whatever their words are. */
+#corner{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));display:flex;gap:8px;z-index:2}
+#corner button{min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #snd[hidden]{display:none}
 /* The game's rules: what is left to do, and how it ended. */
 #goal{position:fixed;top:max(10px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);display:flex;gap:14px;align-items:center;padding:6px 14px;border-radius:12px;background:rgba(10,16,28,.6);color:#fff;font:600 17px system-ui,sans-serif;font-variant-numeric:tabular-nums;pointer-events:none;white-space:nowrap}
@@ -74,8 +78,6 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #settings #set-lang button{min-width:0;min-height:40px;font-size:15px}
 #settings #set-lang button[aria-pressed="true"]{background:#2f8f4e;border-color:#2f8f4e}
 #settings #set-done{background:#ff6a1a;border-color:#ff6a1a}
-#gear{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 180px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
-#hold{position:fixed;top:max(10px,env(safe-area-inset-top));right:calc(max(12px,env(safe-area-inset-right)) + 110px);min-height:40px;padding:0 12px;background:rgba(10,16,28,.6);border-color:rgba(255,255,255,.4)}
 #say{position:fixed;left:50%;top:calc(max(10px,env(safe-area-inset-top)) + 64px);transform:translateX(-50%);max-width:min(90vw,520px);padding:10px 16px;border-radius:12px;background:rgba(10,16,28,.78);color:#fff;font:600 18px system-ui,sans-serif;text-align:center;pointer-events:none;z-index:2}
 #say[hidden]{display:none}
 /* A line said by someone ("Polis: Dur!"): their name above it; a tap reads the next line. */
@@ -106,16 +108,30 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #edit{position:fixed;left:0;right:0;bottom:0;padding:12px max(12px,env(safe-area-inset-left)) max(12px,env(safe-area-inset-bottom));background:rgba(10,16,28,.88);color:#fff;display:grid;gap:8px;z-index:2}
 #edit[hidden]{display:none}
 #edit span{color:#ffcfa8}
-#tools{display:flex;gap:8px;flex-wrap:wrap}
+#edit{grid-template-columns:minmax(0,1fr) auto;align-items:center}
+#edit>b{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#edit-say{font-size:14px;line-height:1.3}
+#edit-main{display:flex;gap:8px}
+#edit-main button{min-width:44px}
+#tools{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;min-width:0}
+/* What can be placed, a tab for each kind: one line that scrolls sideways, so the map is seen. */
+#tools .row{flex:1 1 100%;min-width:0;display:flex;gap:8px;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain}
+#tools .row::-webkit-scrollbar{display:none}
+#tools .row>*{flex:0 0 auto}
+#tools .row:empty{display:none}
+#tools .tabs{gap:4px;border-bottom:1px solid #2f3b50}
+#tools .tabs button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:#b9c6d8;padding:0 12px}
+#tools .tabs button[aria-selected=true]{color:#fff;border-bottom-color:#ff6a1a}
+#edit button:focus-visible{outline:2px solid #7fb3ff;outline-offset:-2px}
 #tools button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #tools .model{background:#2b2f45}
-#tools .play{background:#1f8f5a;border-color:#1f8f5a}
+#tools .play,#edit-main .play{background:#1f8f5a;border-color:#1f8f5a}
 #marks{position:fixed;inset:0;pointer-events:none;z-index:1}
 #zoom{position:fixed;left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));display:flex;gap:6px;z-index:2}
 #zoom button{min-width:44px;background:rgba(10,16,28,.75)}
-#marks i{position:absolute;transform:translate(-50%,-100%);font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
+#marks i{position:absolute;left:0;top:0;will-change:transform;font:600 13px system-ui,sans-serif;font-style:normal;white-space:nowrap;padding:3px 7px;border-radius:10px;background:rgba(10,16,28,.8);color:#fff;border:2px solid #fff}
 #marks i.chosen{background:#2a5bd7;border-color:#9cc0ff}
-#marks i.held{background:#ff6a1a;transform:translate(-50%,-110%) scale(1.15)}
+#marks i.held{background:#ff6a1a;scale:1.15}
 #marks i.person{border-color:#c58bff}#marks i.piece{border-color:#b9a78f}#marks i.small{font-size:10px;padding:1px 4px;border-width:1px}
 #tools .del{background:#5a1f24;border-color:#b3434d}
 #marks i.zone{border-color:#2fd6c3}#marks i.item{border-color:#f5c02a}#marks i.start{border-color:#ff6a1a}#marks i.gem{border-color:#ffd84a}#marks i.chaser{border-color:#ff3b30}
@@ -131,7 +147,12 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 #prof button{pointer-events:auto;margin-top:6px;font:inherit;color:#e8eef7;background:#24324a;border:1px solid #3b4d6b;border-radius:6px;padding:3px 8px;cursor:pointer}
 #credits{position:fixed;top:calc(max(10px,env(safe-area-inset-top)) + 46px);right:max(12px,env(safe-area-inset-right));max-width:min(60vw,420px);text-align:right;font-size:11px;line-height:1.35;color:#fff;opacity:.8;text-shadow:0 1px 2px #000;pointer-events:none}
 #credits[hidden]{display:none}
-@media (pointer:fine){.play #pad{display:none}}
+@media (pointer:fine){.play #pad{display:none}.play #acts{gap:6px}#acts button{min-width:84px;min-height:36px;padding:0 10px;font-size:13px;text-align:left}}
+@media (max-width:700px){.play #snd{display:none}
+.play #goal{left:max(12px,env(safe-area-inset-left));top:max(10px,env(safe-area-inset-top));transform:none;min-height:40px;padding:4px 12px;max-width:calc(100vw - 150px);overflow:hidden}
+.play #credits{max-width:150px;font-size:10px}
+.play #board{top:calc(max(10px,env(safe-area-inset-top)) + 50px)}
+.play #hud{top:calc(max(10px,env(safe-area-inset-top)) + 92px);max-width:260px}}
 @media (pointer:coarse){#acts kbd{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .prog-wrap{position:relative;flex:1 1 100%;height:260px;border-radius:10px;border:1px solid #5d6b82;background:#0d1420;overflow:hidden}
@@ -159,6 +180,7 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="marks" aria-hidden="true"></div>
 <div id="edit" hidden>
   <b>Düzenle</b> <span id="edit-say">Yerleştireceğin şeyi seç, sonra haritaya dokun. Sürükle: kaydır; iki parmak ya da + −: yakınlaş.</span>
+  <div id="edit-main"></div>
   <div id="tools"></div>
 </div>
 <div id="goal" hidden role="status"></div>
@@ -170,12 +192,10 @@ button[aria-pressed=true]{background:#ff6a1a;border-color:#ff6a1a}
 <div id="end" hidden role="alertdialog" aria-live="assertive"><b></b><span></span><button>Tekrar oyna</button><button id="next-level" type="button" hidden></button></div>
 <div id="pause" hidden role="dialog" aria-label="Duraklatıldı"><b>Duraklatıldı</b><span>Esc, P ya da kolda Start ile de devam edersin</span><button>Devam et</button><button id="save-game" type="button"></button><button id="pause-set" type="button"></button><span id="save-said" aria-live="polite"></span></div>
 <div id="resume" hidden role="dialog"><span id="resume-text"></span><button id="resume-go" type="button"></button><button id="resume-new" type="button"></button></div>
-<button id="hold" hidden aria-label="Duraklat">Dur</button>
-<button id="gear" hidden type="button">⚙</button>
+<div id="corner"><button id="gear" hidden type="button">⚙</button><button id="hold" hidden aria-label="Duraklat">Dur</button><button id="snd" hidden>Ses: kapalı</button></div>
 <div id="start" hidden role="dialog" aria-modal="true"><h1 id="start-name"></h1><p id="start-what"></p><button id="start-go" type="button"></button><button id="start-new" type="button" hidden></button><button id="start-set" type="button"></button></div>
 <div id="settings" hidden role="dialog" aria-modal="true"><b id="set-title"></b><div id="set-list"></div><button id="set-done" type="button"></button></div>
 <div id="acts"></div>
-<button id="snd" hidden>Ses: kapalı</button>
 <script type="module">
 // Installed as an app, the game keeps its files and starts without the internet (sw.js, made by the
 // factory). Where that is not allowed (a page inside another, no sw.js), it simply runs as a page.
@@ -436,6 +456,8 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     weather: w => pick3('Hava: ', 'Weather: ', 'Погода: ') + ({ clear: pick3('☀ açık', '☀ clear', '☀ ясно'), rain: pick3('🌧 yağmur', '🌧 rain', '🌧 дощ'), snow: pick3('❄ kar', '❄ snow', '❄ сніг') })[w],
     night: pick3('Saat: gece', 'Time: night', 'Час: ніч'), day: pick3('Saat: gündüz', 'Time: day', 'Час: день'),
     debugOn: pick3('🐞 Hata ayıkla: açık', '🐞 Debug: on', '🐞 Налагодження: увімк.'), debugOff: pick3('🐞 Hata ayıkla: kapalı', '🐞 Debug: off', '🐞 Налагодження: вимк.'),
+    tabStory: pick3('Oyun', 'Game', 'Гра'), tabBuild: pick3('Yapı', 'Build', 'Будівлі'), tabNature: pick3('Doğa', 'Nature', 'Природа'),
+    tabStreet: pick3('Sokak', 'Street', 'Вулиця'), tabCopy: pick3('Seç ve kopyala', 'Select & copy', 'Вибір і копії'), tabOwn: pick3('Kendi dosyan', 'Your files', 'Твої файли'),
     language: pick3('Dil', 'Language', 'Мова'),
     madeWith: pick3('Tellforge ile yapıldı', 'Made with Tellforge', 'Зроблено на Tellforge'),
     settings: pick3('⚙ Ayarlar', '⚙ Settings', '⚙ Налаштування'), done: pick3('✓ Tamam', '✓ Done', '✓ Готово'),
@@ -541,6 +563,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   $('end').querySelector('button').textContent = L.again;
   $('pause').setAttribute('aria-label', L.paused); $('pause').querySelector('b').textContent = L.paused;
   $('pause').querySelector('span').textContent = L.pausedHow; $('pause').querySelector('button').textContent = L.resume;
+  // The words on how to play go away after a while; an error stays.
+  let hush = 0;
+  new MutationObserver(() => {
+    const m = $('msg'); clearTimeout(hush); m.classList.remove('quiet');
+    if (!m.textContent.startsWith(L.error)) hush = setTimeout(() => m.classList.add('quiet'), 12000);
+  }).observe($('msg'), {childList: true, characterData: true, subtree: true});
   $('hold').textContent = L.hold; $('hold').setAttribute('aria-label', L.paused); $('snd').textContent = L.soundOff;
   // The language, chosen while paused.
   {
@@ -812,6 +840,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     pane.onclick = flip;
     pane.onkeydown = e => { if (e.code === 'Enter' || e.code === 'Space') { e.preventDefault(); flip(); } };
     addEventListener('keydown', e => { if (e.code === 'Tab' && !e.repeat && document.body.classList.contains('play') && !pane.hidden) { e.preventDefault(); flip(); } });
+    let told = '';
     const tick = () => {
       const r = window.RR_GAME;
       if (r) {
@@ -826,7 +855,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         // Walkers after the character just now.
         if (window.RR_HUNT > 0) parts.push(`<span class="low">⚠ ${window.RR_HUNT}</span>`);
         if (far >= 0) parts.push(`<span><i style="transform:rotate(${way}rad)">⬆</i> ${Math.round(far)} m</span>`);
-        box.innerHTML = parts.join(''); box.hidden = false;
+        const html = parts.map(p => p.startsWith('<span') ? p : `<span>${p}</span>`).join('');
+        if (html !== told) { told = html; box.innerHTML = html; }
+        box.hidden = false;
         if (state > 0 && !over) {
           over = true;
           forgetProgress();   // a game that is over is not gone on with
@@ -1383,8 +1414,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       });
       return when + ' → ' + did.join(', ');
     };
+    // The tools by kind, a tab each; `tab` is the one open.
+    let tab = 'story';
+    const TABS = [['story', '🎯', L.tabStory], ['build', '🧱', L.tabBuild], ['nature', '🌳', L.tabNature], ['street', '🪑', L.tabStreet], ['copy', '⬚', L.tabCopy], ['own', '📦', L.tabOwn]];
     const tools = () => {
-      const box = $('tools'); box.replaceChildren();
+      let box = $('tools');
+      const slid = box.querySelector('.tray'), at0 = slid && slid.dataset.tab === tab ? slid.scrollLeft : 0;
+      box.replaceChildren(); $('edit-main').replaceChildren();
       chosen = chosen.filter(p => pieces.includes(p));
       if (ruling) return rulesPanel(box);
       if (coding) return codePanel(box);
@@ -1451,9 +1487,21 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         box.append(button(L.cancel, () => { choosing = null; say(L.pickThing); tools(); }));
         return;
       }
+      // One line of tabs, one with what the open tab has, and one for what is picked just now.
+      const row = c => { const d = document.createElement('div'); d.className = 'row ' + c; return d; };
+      const tabs = row('tabs'), tray = row('tray'), now = row('now'), main = $('edit-main'), off = row('');
+      tabs.setAttribute('role', 'tablist'); tray.dataset.tab = tab;
+      for (const [id, icon, name] of TABS) {
+        const b = button(icon + ' ' + name, () => { tab = id; tools(); });
+        b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', id === tab); tabs.append(b);
+      }
+      box.append(tabs, tray, now);
+      const on = id => { box = id === tab ? tray : off; };
+      on('story');
       for (const t of [start, ...things]) {
         box.append(button((ICON[t.name] ? ICON[t.name] + ' ' : t.kind === 'zone' ? '📍 ' : t.kind === 'item' ? '🗝 ' : '🚩 ') + N(t.name) + (t.needs ? ' 🔒' : '') + (t.at ? ' ✓' : ''), () => { pick = t; say(L.whereTo(N(t.name))); tools(); }, t === pick));
       }
+      box = now;
       // The picked thing: delete it; lock a place with a thing; what a person says.
       if (things.includes(pick)) {
         const t = pick, at = things.indexOf(t);
@@ -1485,9 +1533,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       }
       [[L.wall, L.wallSay], [L.house, L.houseSay], [L.road, L.roadSay], [L.hill, L.hillSay], [L.tree, L.treeSay], [L.rock, L.rockSay], [L.pond, L.pondSay], [L.river, L.riverSay], [L.pit, L.pitSay], [L.barrel, L.barrelSay], [L.bench, L.benchSay], [L.stall, L.stallSay], [L.fence, L.fenceSay], [L.bin, L.binSay], [L.ball, L.ballSay], [L.crate, L.crateSay], [L.door, L.doorSay], [L.chain, L.chainSay], [L.patch, L.patchSay]].forEach(([label, how], k) => {
         const n = pieces.filter(p => p.kind === k).length;
+        on([0, 1, 2, 12, 16, 18].includes(k) ? 'build' : k >= 3 && k <= 8 ? 'nature' : 'street');
         box.append(button(label + (n ? ' ' + n : ''), () => { pick = BUILD[k]; first = null; say(how); tools(); }, pick === BUILD[k]));
       });
+      on('nature');
       box.append(button(L.forest, () => { pick = FOREST; first = null; say(L.forestSay); tools(); }, pick === FOREST));
+      box = now;
       if (pick === BENCH || pick === STALL) box.append(button(L.turn(turn), () => { turn = (turn + 1) % 4; tools(); }));
       if (pick === ROCK) box.append(button(L.size(size), () => { size = (size + 1) % SIZES.length; tools(); }));
       if (pick === PIT) box.append(button(L.deep(deep), () => { deep = DEEP[(DEEP.indexOf(deep) + 1) % DEEP.length]; tools(); }));
@@ -1548,7 +1599,9 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         });
         del.className = 'del'; box.append(del);
       }
+      on('copy');
       box.append(button(L.select, () => { pick = SELECT; first = null; say(L.selectSay); tools(); }, pick === SELECT));
+      box = now;
       if (chosen.length) {
         box.append(button(L.copy, copySel));
         box.append(button(L.turnAll, () => {
@@ -1564,8 +1617,10 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         const d = button(L.delAll(chosen.length), delSel); d.className = 'del'; box.append(d);
         box.append(button(L.clearSel, () => { chosen = []; say(L.editSay); tools(); }));
       }
+      on('copy');
       if (clip().length) box.append(button(L.paste(clip().length), () => { dropping = clip(); pick = PASTE; say(L.pasteSay); tools(); }, pick === PASTE && !prefabbing));
       box.append(button(L.prefabs(Object.keys(prefabs()).length), () => { prefabbing = true; tools(); }));
+      on('story');
       box.append(button('💎 ' + N('taş') + (gems.length ? ' ' + gems.length : ''), () => { pick = GEM; say(L.gemSay); tools(); }, pick === GEM));
       box.append(button('👹 ' + N('kovalayan') + (chasers.length ? ' ' + chasers.length : ''), () => { pick = CHASER; say(L.chaserSay); tools(); }, pick === CHASER));
       const add = kind => box.append(button(kind === 'zone' ? L.addPlace : L.addThing, () => {
@@ -1574,6 +1629,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       add('item'); add('zone');
       // A sound of one's own (an audio file): kept in this browser, played once to hear it, then
       // chosen in a rule ("🔊 ... çalar").
+      on('own');
       box.append(button(L.addSound + ((plan.sounds || []).length ? ' ' + plan.sounds.length : ''), () => {
         const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'audio/*,.mp3,.wav,.ogg,.m4a'; inp.id = 'sound-file';
         inp.style.display = 'none'; document.body.append(inp);
@@ -1623,6 +1679,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         };
         inp.click();
       }));
+      on('story');
       box.append(button(L.addPerson, () => { choosing = 'person'; say(L.whichPerson); tools(); }));
       // Who to play as: a person, or one of the game's other characters (a rabbit, a dog).
       if (who.length) {
@@ -1636,13 +1693,19 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       }
       box.append(button(L.rulesN(rules.length), () => { ruling = true; tools(); }));
       box.append(button(L.prog(prog ? prog.split('\n').length : 0), () => { coding = true; tools(); }));
-      box.append(button(L.undo, () => {
+      // Always at hand, whatever the tab.
+      box = main;
+      const back = button('↶', () => {
         const last = undo.pop();
         if (!last) return say(L.nothingToUndo);
         last(); say(L.undone); tools();
-      }));
-      box.append(button(L.save, () => { saving = true; tools(); }));
-      const go = button(L.play, play); go.className = 'play'; box.append(go);
+      });
+      back.setAttribute('aria-label', L.undo); back.title = L.undo;
+      const keepIt = button('💾', () => { saving = true; tools(); });
+      keepIt.setAttribute('aria-label', L.save); keepIt.title = L.save;
+      box.append(back, keepIt);
+      const go = button('▶ ' + L.play, play); go.className = 'play'; box.append(go);
+      tray.scrollLeft = at0;
     };
     // Rules chosen from lists: when, then; each made one by one, shown in plain Turkish.
     const rulesPanel = box => {
@@ -1855,12 +1918,32 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // The view: dragged to move, pinched (or the wheel, or the buttons) to zoom; a tap that does
     // not move places. The player takes the camera from window.RR_EYE.
     const view = { x: 0, z: 0, d: 300, lo: null, hi: null };
+    // How much ground the screen's height shows for each metre of `d`, and how much longer that
+    // is along the slanted look than across it.
+    const SEEN = 0.856, LAID = 1.19;
     const aim = () => {
       if (!view.lo) return;
       const [lx, ly, lz] = view.lo, [hx, hy, hz] = view.hi, size = Math.max(hx - lx, hz - lz);
       view.d = Math.min(Math.max(view.d, 15), size * 1.4);
       view.x = Math.min(Math.max(view.x, lx), hx); view.z = Math.min(Math.max(view.z, lz), hz);
-      window.RR_EYE = [view.x, ly + view.d * 0.85, view.z + view.d * 0.55, view.x, ly, view.z];
+      if (!cam || calm.matches) cam = { x: view.x, z: view.z, d: view.d };
+    };
+    // The camera follows the view smoothly (a tenth of a second or so), however fast the screen
+    // draws: `view` is where it is going, `cam` where it is. Called once a frame.
+    let cam = null, camAt = 0;
+    const calm = matchMedia('(prefers-reduced-motion: reduce)');
+    // The tools cover the bottom of the screen: what the view is on is shown in the middle of
+    // what is left above them.
+    let clear = 1;
+    new ResizeObserver(() => { clear = Math.max(0.35, 1 - $('edit').offsetHeight / innerHeight); }).observe($('edit'));
+    const glide = t => {
+      if (!cam) return;
+      const dt = Math.min(Math.max(t - camAt, 0), 100); camAt = t;
+      const k = 1 - Math.exp(-dt / (down.size ? 28 : 85));
+      cam.x += (view.x - cam.x) * k; cam.z += (view.z - cam.z) * k;
+      cam.d *= Math.pow(view.d / cam.d, k);
+      const ly = view.lo[1], z = cam.z + cam.d * SEEN * LAID / 2 * (1 - clear);
+      window.RR_EYE = [cam.x, ly + cam.d * 0.85, z + cam.d * 0.55, cam.x, ly, z];
     };
     const whole = () => {
       const m = window.RR_MAP;
@@ -1871,6 +1954,12 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     };
     whole();
     const zoom = k => { view.d *= k; aim(); };
+    // By the wheel or two fingers: towards the point under them, which stays where it is.
+    const zoomAt = (k, x, y) => {
+      const was = view.d; zoom(k);
+      const g = (was - view.d) * SEEN / innerHeight;
+      view.x += (x - innerWidth / 2) * g; view.z += (y - innerHeight * clear / 2) * g * LAID; aim();
+    };
     const zb = document.createElement('div'); zb.id = 'zoom';
     for (const [t, f, l] of [['+', () => zoom(0.7), L.zoomIn], ['−', () => zoom(1.4), L.zoomOut], [L.all, whole, L.allMap]]) {
       const b = document.createElement('button'); b.textContent = t; b.setAttribute('aria-label', l); b.onclick = f; zb.append(b);
@@ -1881,7 +1970,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
     // Dragging a placed thing: which (its mark's spot), where it was, and the ground asked for.
     let spots = [], drag = null;
     cv.style.touchAction = 'none';
-    cv.addEventListener('wheel', e => { e.preventDefault(); zoom(Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+    cv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(Math.max(-240, Math.min(240, e.deltaY * (e.deltaMode ? 33 : 1))) * 0.0015), e.clientX, e.clientY); }, { passive: false });
     cv.addEventListener('pointerdown', e => {
       cv.setPointerCapture(e.pointerId); down.set(e.pointerId, [e.clientX, e.clientY]);
       if (down.size === 1) {
@@ -1902,12 +1991,13 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
         if (moved > 6) ground(e.clientX, e.clientY, at => { if (drag && at) drag.set(at); });
       } else if (down.size === 1) {
         moved += Math.abs(dx) + Math.abs(dy);
-        const k = view.d * 1.1 / innerHeight;
-        view.x -= dx * k; view.z -= dy * k * 1.6; aim();
+        // The ground stays under the finger.
+        const k = view.d * SEEN / innerHeight;
+        view.x -= dx * k; view.z -= dy * k * LAID; aim();
       } else if (down.size === 2) {
         moved += 99;
         const [a, b] = [...down.values()], now = Math.hypot(a[0] - b[0], a[1] - b[1]);
-        if (pinch > 0 && now > 0) zoom(pinch / now);
+        if (pinch > 0 && now > 0) zoomAt(pinch / now, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2);
         pinch = now;
       }
     });
@@ -2022,56 +2112,76 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       wait();
     };
     // Marks over the map where things are, moved with the camera every frame.
+    // The marks over the map: one label for each thing, kept from frame to frame and only moved,
+    // so that nothing is made or measured while the view moves.
+    const labels = new Map();
+    const listing = () => {
+      const own = t => ({ key: t, obj: t, get: () => t.at, set: at => { t.at = at; } });
+      const listed = (list, i, key) => ({ key, get: () => list[i], set: at => { list[i] = at; } });
+      const nth = {};
+      return [
+        ...[start, ...things].map(t => ({ name: t.name, kind: t.kind, at: t.at, ...own(t) })),
+        ...gems.map((at, i) => ({ name: '💎' + (i + 1), kind: 'gem', at, ...listed(gems, i, 'g' + i) })),
+        ...chasers.map((at, i) => ({ name: '👹' + (i + 1), kind: 'chaser', at, ...listed(chasers, i, 'c' + i) })),
+        // A piece is moved whole: both its points go along. (A hill's mark is at its middle, its
+        // first point; the others' halfway between.)
+        ...pieces.map(p => {
+          const m = markOf(p), up = p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.kind === 5 ? p.h * 0.5 : p.kind === 8 ? 1 : p.kind === 18 ? 0.2 : p.h;
+          nth[p.kind] = (nth[p.kind] || 0) + 1;
+          return {
+            key: p, name: ICONS3[p.kind] + nth[p.kind], kind: 'piece', at: [m[0], m[1] + up, m[2]], obj: p, get: () => markOf(p), small: p.kind >= 4,
+            chosen: chosen.includes(p),
+            // One of the chosen dragged: they all go along, by as much.
+            set: at => {
+              const m = markOf(p), dx = at[0] - m[0], dz = at[2] - m[2], dy = at[1] - m[1];
+              for (const q of chosen.includes(p) ? chosen : [p]) {
+                q.a = [q.a[0] + dx, q.kind === 3 || q.kind === 8 ? q.a[1] : q === p ? at[1] : q.a[1] + dy, q.a[2] + dz]; q.b = [q.b[0] + dx, q.b[1] + dz];
+              }
+            },
+          };
+        }),
+        ...(first ? [{ key: 'first', name: '•', kind: 'start', at: first, get: () => first, set: () => {} }] : []),
+      ];
+    };
+    const put = (e, k, v) => { if (e[k] !== v) { e[k] = v; return true; } return false; };
     const marks = () => {
       const v = window.RR_VIEW, box = $('marks');
-      if (v) {
-        box.replaceChildren();
-        const own = t => ({ obj: t, get: () => t.at, set: at => { t.at = at; } });
-        const listed = (list, i) => ({ get: () => list[i], set: at => { list[i] = at; } });
-        const all = [
-          ...[start, ...things].map(t => ({ ...t, ...own(t) })),
-          ...gems.map((at, i) => ({ name: '💎' + (i + 1), kind: 'gem', at, ...listed(gems, i) })),
-          ...chasers.map((at, i) => ({ name: '👹' + (i + 1), kind: 'chaser', at, ...listed(chasers, i) })),
-          // A piece is moved whole: both its points go along.
-          ...pieces.map((p, i) => {
-            // A hill's mark is at its middle (its first point); the others' halfway between.
-            const mid = () => [3, 4, 5, 6, 8].includes(p.kind) ? [p.a[0], p.a[1], p.a[2]] : [(p.a[0] + p.b[0]) / 2, p.a[1], (p.a[2] + p.b[1]) / 2];
-            const m = mid();
-            return {
-              name: ICONS3[p.kind] + (pieces.filter(x => x.kind === p.kind).indexOf(p) + 1), kind: 'piece', at: [m[0], m[1] + (p.kind === 3 ? Math.min(p.h, 0.25 * Math.max(2, Math.hypot(p.b[0] - p.a[0], p.b[1] - p.a[2]))) : p.kind === 5 ? p.h * 0.5 : p.kind === 8 ? 1 : p.kind === 18 ? 0.2 : p.h), m[2]], obj: p, get: mid, small: p.kind >= 4,
-              chosen: chosen.includes(p),
-              // One of the chosen dragged: they all go along, by as much.
-              set: at => {
-                const m = mid(), dx = at[0] - m[0], dz = at[2] - m[2], dy = at[1] - m[1];
-                for (const q of chosen.includes(p) ? chosen : [p]) {
-                  q.a = [q.a[0] + dx, q.kind === 3 || q.kind === 8 ? q.a[1] : q === p ? at[1] : q.a[1] + dy, q.a[2] + dz]; q.b = [q.b[0] + dx, q.b[1] + dz];
-                }
-              },
-            };
-          }),
-          ...(first ? [{ name: '•', kind: 'start', at: first, get: () => first, set: () => {} }] : []),
-        ];
-        // The player draws what is built: told again only when it changed.
-        const f = JSON.stringify(flat());
-        if (f !== sent) { sent = f; window.RR_BUILT = flat(); window.RR_BUILT_V = (window.RR_BUILT_V || 0) + 1; }
-        const els = [];
-        for (const t of all) {
-          if (!t.at) continue;
-          const [x, y, z] = [t.at[0], t.at[1] + 2, t.at[2]];
-          const w = v[3] * x + v[7] * y + v[11] * z + v[15];
-          if (w <= 0) continue;
-          const sx = (v[0] * x + v[4] * y + v[8] * z + v[12]) / w, sy = (v[1] * x + v[5] * y + v[9] * z + v[13]) / w;
-          const i = document.createElement('i');
-          i.className = t.kind + (t.small ? ' small' : ''); i.textContent = N(t.name);
-          i.style.left = ((sx + 1) / 2 * innerWidth) + 'px'; i.style.top = ((1 - sy) / 2 * innerHeight) + 'px';
-          if (drag && moved > 6 && drag.name === N(t.name)) i.classList.add('held');
-          else if (t.chosen) i.classList.add('chosen');
-          box.append(i); els.push([i, t]);
-        }
-        spots = els.map(([i, t]) => ({ r: i.getBoundingClientRect(), obj: t.obj, get: t.get, set: t.set, name: N(t.name) }));
+      if (!v) return;
+      const all = listing();
+      // The player draws what is built: told again only when it changed.
+      const now = flat(), f = now.join();
+      if (f !== sent) { sent = f; window.RR_BUILT = now; window.RR_BUILT_V = (window.RR_BUILT_V || 0) + 1; }
+      const W = innerWidth, H = innerHeight, gone = new Set(labels.keys());
+      spots = [];
+      for (const t of all) {
+        if (!t.at) continue;
+        const [x, y, z] = [t.at[0], t.at[1] + 2, t.at[2]];
+        const w = v[3] * x + v[7] * y + v[11] * z + v[15];
+        if (w <= 0) continue;
+        const sx = ((v[0] * x + v[4] * y + v[8] * z + v[12]) / w + 1) / 2 * W, sy = (1 - (v[1] * x + v[5] * y + v[9] * z + v[13]) / w) / 2 * H;
+        if (sx < -80 || sx > W + 80 || sy < -40 || sy > H + 60) continue;
+        let l = labels.get(t.key);
+        if (!l) { l = { el: document.createElement('i'), w: 0, h: 0 }; labels.set(t.key, l); box.append(l.el); }
+        gone.delete(t.key);
+        const held = drag && moved > 6 && drag.key === t.key;
+        const c = t.kind + (t.small ? ' small' : '') + (held ? ' held' : t.chosen ? ' chosen' : ''), name = N(t.name);
+        if (put(l, 'c', c)) { l.el.className = c; l.w = 0; }
+        if (put(l, 'name', name)) { l.el.textContent = name; l.w = 0; }
+        // (Its size is asked for only when its words changed.)
+        if (!l.w) { l.w = l.el.offsetWidth; l.h = l.el.offsetHeight; }
+        const at = `translate(${(sx - l.w / 2).toFixed(1)}px,${(sy - l.h).toFixed(1)}px)`;
+        if (put(l, 'at', at)) l.el.style.transform = at;
+        spots.push({ r: { left: sx - l.w / 2, right: sx + l.w / 2, top: sy - l.h, bottom: sy }, key: t.key, obj: t.obj, get: t.get, set: t.set, name });
       }
-      requestAnimationFrame(marks);
+      for (const k of gone) { labels.get(k).el.remove(); labels.delete(k); }
     };
+    // Each frame: the camera a step on (before the player draws), then, the moment the player has
+    // said how it looked, the marks for that same picture (they used to come a frame late, and
+    // swam over the map).
+    let seen = null;
+    Object.defineProperty(window, 'RR_VIEW', { configurable: true, get: () => seen, set: v => { seen = v; queueMicrotask(marks); } });
+    const tick = t => { glide(t); requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
     // Keys for what is chosen: Ctrl+C copies, Ctrl+V pastes (then a tap), Delete deletes, Esc lets go.
     addEventListener('keydown', e => {
       if (!document.body.classList.contains('editing') || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target || {}).tagName || '')) return;
@@ -2082,7 +2192,7 @@ if ('serviceWorker' in navigator && location.protocol !== 'file:') {
       else if ((e.code === 'Delete' || e.code === 'Backspace') && chosen.length) { e.preventDefault(); delSel(); }
       else if (e.code === 'Escape' && (chosen.length || pick === SELECT || pick === PASTE)) { chosen = []; first = null; pick = start; say(L.editSay); tools(); }
     });
-    tools(); marks();
+    tools();
   };
   const bytes = b => Uint8Array.from(atob(b), c => c.charCodeAt(0));
   const log = console.log.bind(console), err = console.error.bind(console);

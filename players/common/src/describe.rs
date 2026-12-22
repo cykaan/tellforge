@@ -2691,6 +2691,14 @@ fn read(text: &str, lines: &[(Option<String>, String)]) -> Plan {
         let g = p.goal.get_or_insert(new_goal(0));
         if !gems_said {
             g.collect = 0;
+        } else if !w.iter().any(|x| is(x, &["kazan", "bitir", "bitsin"])) && p.rules.len() > 1 {
+            // Gems are the goal and winning was not told: a place that already does something of
+            // its own ("kuleye varınca kar yağsın") does not end the game; the last gem does.
+            for r in &mut p.rules {
+                if r.when.starts_with("ulaştı ") && r.then == ["kazan"] {
+                    r.when = "hepsi".into();
+                }
+            }
         }
         if p.rules
             .iter()
@@ -4283,6 +4291,27 @@ mod tests {
             assert!(p.settings().contains("\"base\":\"alan\"") || p.base.name() == "alan");
         }
         assert!(describe("boş bir alanda").summary()[0].starts_with("Boş, düz bir alan"));
+    }
+
+    #[test]
+    fn a_place_that_does_something_does_not_end_a_gem_hunt() {
+        for t in [
+            "Messina'da 5 taş topla, kuleye varınca kar yağsın",
+            "In Messina, collect 5 gems, when I reach the tower it starts snowing",
+        ] {
+            let p = describe_in(t, None).0;
+            assert_eq!(p.goal.unwrap().collect, 5, "{t}");
+            let wins: Vec<_> = p.rules.iter().filter(|r| r.then == ["kazan"]).collect();
+            assert_eq!(wins.len(), 1, "{t}");
+            assert_eq!(wins[0].when, "hepsi", "{t}");
+        }
+        // Told how it is won: as told.
+        let p = describe("5 taş topla, kuleye varınca kazanayım");
+        assert!(
+            p.rules
+                .iter()
+                .any(|r| r.when == "ulaştı kule" && r.then == ["kazan"])
+        );
     }
 
     #[test]
